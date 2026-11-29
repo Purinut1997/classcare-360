@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Building2,
   Check,
   CheckCircle2,
@@ -11,21 +10,17 @@ import {
   Clock,
   Compass,
   ExternalLink,
-  Eye,
   FileSpreadsheet,
   GraduationCap,
   Layers,
   Lightbulb,
   ListChecks,
   Maximize2,
-  Minimize2,
   Play,
-  RotateCcw,
   School,
   Sparkles,
   UserCheck,
   UserPlus,
-  Users,
   Workflow,
   X,
   type LucideIcon,
@@ -79,7 +74,7 @@ export const SETUP_STEPS: SetupStep[] = [
       },
       {
         title: 'กำหนดปีการศึกษาและภาคเรียนปัจจุบัน',
-        desc: 'เช่น ปีการศึกษา 2567 ภาคเรียนที่ 1 หรือ 2 เพื่อให้รอบข้อมูลและการบันทึกเวลาเรียนถูกต้อง',
+        desc: 'เช่น ปีการศึกษา 2568 หรือ 2569 ภาคเรียนที่ 1 หรือ 2 เพื่อให้รอบข้อมูล ตารางสอน และการบันทึกเวลาเรียนถูกต้อง',
       },
     ],
     proTips: [
@@ -183,41 +178,41 @@ export const SETUP_STEPS: SetupStep[] = [
   {
     id: 'daily_and_reports',
     stepNumber: 5,
-    title: 'เริ่มต้นใช้งานกิจวัตร & สมุดคะแนน & ออกแบบข้อสอบ AI & รายงาน 360',
-    shortTitle: 'กิจวัตร, ข้อสอบ AI & รายงาน 360',
+    title: 'เริ่มต้นกิจวัตร, ข้อสอบ OMR/AI, ปพ. & ศูนย์วิชาการ 360',
+    shortTitle: 'กิจวัตร, OMR/AI & ปพ. 360',
     badge: 'พร้อมใช้งานเต็มรูปแบบ',
     badgeColor: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
     icon: GraduationCap,
     estimatedTime: 'ใช้งานได้ทันที!',
-    whyFirst: 'เมื่อเตรียมข้อมูลครบทั้ง 4 ขั้นตอนข้างต้นแล้ว โรงเรียนของคุณพร้อมใช้งานทุกฟังก์ชันได้อย่างสมบูรณ์แบบ 100%',
-    destinationView: '/app/dashboard?view=scores',
-    destinationLabel: 'ไปหน้าระบบบันทึกคะแนน & ข้อสอบ AI',
+    whyFirst: 'เมื่อเตรียมข้อมูลครบทั้ง 4 ขั้นตอนข้างต้นแล้ว โรงเรียนของคุณพร้อมใช้งานทุกโมดูลของ ClassCare 360 ได้อย่างสมบูรณ์ 100%',
+    destinationView: '/app/dashboard?view=omr-scanner',
+    destinationLabel: 'ไปหน้าตรวจข้อสอบ OMR & สตูดิโอข้อสอบ',
     todoList: [
       {
-        title: 'บันทึกการมาเรียนประจำวัน (Morning Routine)',
-        desc: 'เช็กชื่อแถวตอนเช้า มา/สาย/ขาด/ลา ด้วยระบบคลิกเดียวบนแท็บเล็ตหรือมือถือ',
+        title: 'บันทึกการมาเรียน, สุขภาพ, เงินออม & เวรห้องเรียน',
+        desc: 'เช็กชื่อโฮมรูม/รายวิชา บันทึกแปรงฟัน ดื่มนม อาหารกลางวัน น้ำหนัก-ส่วนสูง BMI เงินออม และตารางเวรประจำวัน',
       },
       {
-        title: 'บันทึกเงินออม & ตารางเวรประจำวัน',
-        desc: 'ส่งเสริมวินัยการออมและสร้างความรับผิดชอบในห้องเรียนผ่านระบบกิจกรรม',
+        title: 'ออกข้อสอบ & ตรวจ OMR Vision 3.0 / สอบมือถือ / ควิซสด',
+        desc: 'สร้างข้อสอบครั้งเดียวใช้ได้ 3 ทาง: พิมพ์กระดาษ OMR สแกนด้วยกล้อง (รองรับกระดาษยับ/เอียง/นิ้วบังมุม), สอบออนไลน์บนมือถือ หรือเล่นควิซสด PIN 6 หลัก',
       },
       {
         title: 'ออกแบบข้อสอบกลางภาค/ปลายภาค & รูบริก ด้วย AI สพฐ.',
-        desc: 'ใส่หน่วยการเรียนรู้ได้หลายหน่วย ให้ AI วิเคราะห์ตัวชี้วัด สพฐ. อัตโนมัติ จัดสรรโควตาข้อสอบ และสร้างผัง Test Blueprint พร้อมพิมพ์ชุดนักเรียนและเฉลยละเอียดสำหรับครู',
+        desc: 'ใส่หลายหน่วยการเรียนรู้ ให้ AI วิเคราะห์ตัวชี้วัด สพฐ., สร้างผัง Test Blueprint และใช้ Smart OCR สแกนตารางสอน/ใบเช็กชื่อ/ใบคะแนน',
       },
       {
-        title: 'บันทึกคะแนนเก็บและตัดเกรดอัตโนมัติ',
-        desc: 'กรอกคะแนนสอบกลางภาค/ปลายภาค พร้อมตัดเกรด 0-4 ตามเกณฑ์กระทรวงศึกษาธิการในคลิกเดียว',
+        title: 'บันทึกคะแนนในการ์ดรายวิชา, ตัดเกรด & พิมพ์ ปพ.5 / ปพ.6',
+        desc: 'จัดการการ์ดรายวิชา (1 การ์ด = 1 รหัสวิชา + หมวดซ่อมเสริม) ตัดเกรด 0-4 อัตโนมัติ และออก ปพ.5 / ปพ.6 พร้อมผู้ลงนาม 4 ฝ่าย',
       },
       {
-        title: 'ส่งออกรายงาน ปพ.5 / ปพ.6 และสถิติ 360 องศา',
-        desc: 'พิมพ์เอกสารทางการ ปพ.5, ปพ.6 พร้อมใช้งานส่งฝ่ายวิชาการได้ทันที สวยงาม ถูกต้องตามระเบียบ',
+        title: 'เชื่อมต่อ QR ผู้ปกครอง, เตือนเด็กเสี่ยง & ปิดเทอม/เลื่อนชั้น',
+        desc: 'พิมพ์บัตร QR ให้ผู้ปกครองติดตามบุตรหลาน ตั้งเวลาเตือนเด็กเสี่ยงเข้า Telegram และใช้ศูนย์วิชาการเลื่อนชั้นอัตโนมัติ (Undo ได้ 7 วัน)',
       },
     ],
     proTips: [
-      'ใหม่! ใช้ "ศูนย์ออกแบบข้อสอบ & รูบริก สพฐ." ในหน้าคะแนน เพื่อสร้างข้อสอบกลางภาค/ปลายภาคหลายหน่วยการเรียนรู้ พร้อมวิเคราะห์ตัวชี้วัดและ Test Blueprint อัตโนมัติ',
-      'บนมือถือ สามารถกดปุ่มยกสูง "น้องแคร์ AI" ตรงกลางบาร์ด้านล่าง เพื่อถามคำถามตารางสอน เช่น "บอกตารางสอนวันจันทร์" ได้ตลอดเวลา',
-      'ข้อมูลการเช็กชื่อและคะแนนจะถูกประมวลผลขึ้นกราฟสถิติ 360 องศาบนหน้าภาพรวมแบบ Realtime',
+      'ใหม่! OMR Vision 3.0 แก้ภาพเอียงสูงสุด ~45°, กู้คืนมุมที่ 4 เมื่อนิ้วบัง และปรับตำแหน่งรายแถวสำหรับกระดาษยับเป็นคลื่น พร้อมส่งคะแนนลง ปพ.5 ทันที',
+      'บนมือถือ กดปุ่มยกสูง "น้องแคร์ AI" ตรงกลางบาร์ด้านล่าง เพื่อถามตารางสอน สถิติมาเรียน หรือวิเคราะห์เด็กกลุ่มเสี่ยงได้ตลอดเวลา',
+      'รองรับการเชื่อม Google Drive ของโรงเรียน (BYOS) เพื่อเก็บภาพหลักฐานเยี่ยมบ้าน กสศ.01 แบบ .webp ประหยัดพื้นที่',
     ],
   },
 ];
@@ -230,7 +225,7 @@ interface SetupGuideModalProps {
   session?: AppSessionContext;
 }
 
-export function SetupGuideModal({ isOpen, onClose, session }: SetupGuideModalProps) {
+export function SetupGuideModal({ isOpen, onClose }: SetupGuideModalProps) {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -309,12 +304,6 @@ export function SetupGuideModal({ isOpen, onClose, session }: SetupGuideModalPro
     if (!isCurrentStepPage(targetView)) {
       navigate(withDemoContext(targetView, location.search));
     }
-  };
-
-  const handleGoToStep = (destinationView: string) => {
-    // Switch to floating assistant instead of disappearing
-    setDisplayMode('floating');
-    navigate(withDemoContext(destinationView, location.search));
   };
 
   if (!isOpen && displayMode === 'modal') return null;
