@@ -784,8 +784,8 @@ export function LiveQuizHostPanel({
           /* ===================== MOBILE EXAM HOST DASHBOARD ===================== */
           <div className="grid gap-4 lg:grid-cols-12">
             {/* Left Share Card */}
-            <div className="rounded-2xl border border-[#e5e8e1] bg-white p-5 text-center shadow-2xs lg:col-span-4 space-y-3">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-3 py-1 text-xs font-bold text-sky-800">
+            <div className="exam-bento-card p-5 text-center lg:col-span-4 space-y-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eaf4ff] px-3 py-1 text-xs font-extrabold text-[#1d4ed8]">
                 <Smartphone size={13} aria-hidden="true" />
                 {activeSession.status === 'closed' ? 'ปิดรับคำตอบแล้ว' : 'กำลังเปิดให้นักเรียนสอบบนมือถือ'}
               </span>
@@ -807,7 +807,7 @@ export function LiveQuizHostPanel({
                     setCopiedPin(true);
                     setTimeout(() => setCopiedPin(false), 2000);
                   }}
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#dce3d7] bg-[#fafbf9] text-xs font-bold text-[#1f2924] hover:bg-[#f0f3ee]"
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-[#dce3d7] bg-[#fafbf9] text-xs font-bold text-[#1f2924] hover:bg-[#f0f3ee]"
                 >
                   {copiedPin ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
                   <span>{copiedPin ? 'คัดลอกลิงก์แล้ว!' : 'คัดลอกลิงก์ห้องสอบ'}</span>
@@ -816,7 +816,7 @@ export function LiveQuizHostPanel({
                   href={examPortalUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-900 hover:bg-sky-100"
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-[#cfe4fc] bg-[#eaf4ff] text-xs font-extrabold text-[#1d4ed8] hover:bg-[#dcebff]"
                 >
                   <ExternalLink size={14} aria-hidden="true" />
                   <span>เปิดหน้าจอสอบฝั่งนักเรียน (ทดสอบ)</span>
@@ -825,7 +825,7 @@ export function LiveQuizHostPanel({
                   <button
                     type="button"
                     onClick={() => void handleUpdateState({ status: 'closed' })}
-                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 text-xs font-extrabold text-rose-700 hover:bg-rose-100"
                   >
                     <StopCircle size={14} aria-hidden="true" />
                     <span>ปิดรับคำตอบ</span>
@@ -835,7 +835,7 @@ export function LiveQuizHostPanel({
             </div>
 
             {/* Right Live Submissions Table */}
-            <div className="rounded-2xl border border-[#e5e8e1] bg-white p-5 shadow-2xs lg:col-span-8 flex flex-col justify-between">
+            <div className="exam-bento-card p-5 lg:col-span-8 flex flex-col justify-between">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -851,7 +851,7 @@ export function LiveQuizHostPanel({
                     type="button"
                     disabled={isSyncingScores || submissions.length === 0}
                     onClick={() => void handleSyncToGradebook()}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#2f7d5b] px-4 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1c573d] disabled:opacity-45"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#2f7d5b] px-4 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-45"
                   >
                     <DatabaseZap size={14} aria-hidden="true" />
                     <span>{isSyncingScores ? 'กำลังลงคะแนน...' : 'นำคะแนนลงสมุดคะแนนทันที'}</span>

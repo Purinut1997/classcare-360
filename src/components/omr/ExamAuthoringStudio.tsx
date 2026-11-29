@@ -24,6 +24,7 @@ import {
   buildDefaultQuestionsFromOmrConfig,
   getChoiceDisplayLabel,
   normalizeChoiceKey,
+  parseQuickPasteAnswerKeys,
   syncQuestionsToOmrConfig,
 } from '../../lib/hybridExamService';
 import type { AppSessionContext } from '../../types/core';
@@ -108,41 +109,6 @@ function escapePrintHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function parseQuickPasteAnswerKeys(input: string, totalQuestions: number): Record<number, string> {
-  const result: Record<number, string> = {};
-  if (!input || !input.trim()) return result;
-
-  const thaiMap: Record<string, string> = { ก: 'A', ข: 'B', ค: 'C', ง: 'D', จ: 'E' };
-  const engMap: Record<string, string> = { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E' };
-  const numMap: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
-
-  const indexedMatches = Array.from(
-    input.matchAll(/(?:^|[^\d])(\d{1,3})\s*[:.)\-=]\s*([ก-จa-eA-E1-5])/gi),
-  );
-  if (indexedMatches.length > 0) {
-    for (const match of indexedMatches) {
-      const qNum = parseInt(match[1], 10);
-      const rawChoice = match[2];
-      const mapped = thaiMap[rawChoice] || engMap[rawChoice.toUpperCase()] || numMap[rawChoice];
-      if (qNum >= 1 && qNum <= totalQuestions && mapped) {
-        result[qNum] = mapped;
-      }
-    }
-    if (Object.keys(result).length > 0) return result;
-  }
-
-  let q = 1;
-  for (const ch of input) {
-    if (q > totalQuestions) break;
-    const mapped = thaiMap[ch] || engMap[ch.toUpperCase()];
-    if (mapped) {
-      result[q] = mapped;
-      q += 1;
-    }
-  }
-  return result;
 }
 
 export function ExamAuthoringStudio({

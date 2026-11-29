@@ -1,20 +1,52 @@
 import type { AnswerSheetConfig, ScannedExamResult, ExamQuestionItem } from '../types/omr';
 
 export function getExamReadiness(config: AnswerSheetConfig) {
-  const count = config.totalQuestions;
-  const validCount = Number.isInteger(count) && count > 0 && count <= 100;
   const choices = 'ABCDE'.slice(0, config.choicesCount).split('');
   const missing: number[] = [];
   let points = 0;
   const invalidPoints: number[] = [];
-  if (validCount) for (let n = 1; n <= count; n++) {
-    const accepted = config.multiAnswerKeys?.[n];
-    const keyed = config.bonusQuestions?.[n] || (accepted?.length ? accepted.every((key) => choices.includes(key)) : choices.includes(config.answerKeys?.[n]));
-    if (!keyed) missing.push(n);
-    const value = config.pointsPerQuestion?.[n] ?? 1;
-    if (!Number.isFinite(value) || value < 0) invalidPoints.push(n);
-    else points += value;
+
+  const hasAuthoredQuestions = Array.isArray(config.questions) && config.questions.length > 0;
+  const count = hasAuthoredQuestions ? config.questions!.length : config.totalQuestions;
+  const validCount = Number.isInteger(count) && count > 0 && count <= 100;
+
+  if (hasAuthoredQuestions && validCount) {
+    for (const q of config.questions!) {
+      const isBonus = Boolean(config.bonusQuestions?.[q.number]);
+      let keyed = isBonus;
+      if (!keyed) {
+        if (q.type === 'single_choice') {
+          keyed = Boolean(q.correctChoice && choices.includes(q.correctChoice.toUpperCase()));
+        } else if (q.type === 'multiple_choice') {
+          keyed = Boolean(
+            q.correctChoices &&
+              q.correctChoices.length > 0 &&
+              q.correctChoices.every((k) => choices.includes(k.toUpperCase())),
+          );
+        } else if (q.type === 'short_answer') {
+          keyed = Boolean(q.acceptedTextAnswers && q.acceptedTextAnswers.length > 0);
+        } else {
+          keyed = true; // essay graded manually
+        }
+      }
+      if (!keyed) missing.push(q.number);
+      const value = q.points ?? config.pointsPerQuestion?.[q.number] ?? 1;
+      if (!Number.isFinite(value) || value < 0) invalidPoints.push(q.number);
+      else points += value;
+    }
+  } else if (validCount) {
+    for (let n = 1; n <= count; n++) {
+      const accepted = config.multiAnswerKeys?.[n];
+      const keyed =
+        config.bonusQuestions?.[n] ||
+        (accepted?.length ? accepted.every((key) => choices.includes(key)) : choices.includes(config.answerKeys?.[n]));
+      if (!keyed) missing.push(n);
+      const value = config.pointsPerQuestion?.[n] ?? 1;
+      if (!Number.isFinite(value) || value < 0) invalidPoints.push(n);
+      else points += value;
+    }
   }
+
   const issues = [
     ...(!config.title?.trim() ? ['ยังไม่มีชื่อข้อสอบ'] : []),
     ...(!validCount ? ['จำนวนข้อต้องเป็นจำนวนเต็ม 1–100 ข้อ'] : []),
@@ -22,9 +54,11 @@ export function getExamReadiness(config: AnswerSheetConfig) {
     ...(missing.length ? [`ยังไม่ตั้งเฉลย ${missing.length} ข้อ`] : []),
     ...(invalidPoints.length ? [`คะแนนรายข้อไม่ถูกต้อง ${invalidPoints.length} ข้อ`] : []),
     ...(validCount && points <= 0 ? ['คะแนนรวมต้องมากกว่า 0'] : []),
-    ...((!Number.isFinite(config.totalScore) || Math.abs(config.totalScore - points) > .001) ? ['คะแนนรวมไม่ตรงกับคะแนนรายข้อ'] : []),
+    ...((!Number.isFinite(config.totalScore) || Math.abs(config.totalScore - points) > 0.001)
+      ? ['คะแนนรวมไม่ตรงกับคะแนนรายข้อ']
+      : []),
   ];
-  return { ready: issues.length === 0, issues, missing, invalidPoints, keyedCount: validCount ? count - missing.length : 0, points };
+  return { ready: issues.length === 0, issues, missing, invalidPoints, keyedCount: validCount ? count - missing.length : 0, points: Math.round(points * 100) / 100 };
 }
 
 export function canAutoSaveOmrResult(result: ScannedExamResult, hasAssessment: boolean, ready: boolean) {

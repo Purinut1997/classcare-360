@@ -39,7 +39,13 @@ import {
 } from 'lucide-react';
 import type { AnswerSheetConfig, AnswerSheetLayout, ChoiceLabelType, StudentIdFormat, ExamBankTemplate } from '../../types/omr';
 import { CHOICE_KEYS_ABCD, generateSyntheticFilledSheet, getChoiceLabel } from '../../lib/omrEngine';
-import { buildDefaultQuestionsFromOmrConfig, syncQuestionsToOmrConfig } from '../../lib/hybridExamService';
+import {
+  buildDefaultQuestionsFromOmrConfig,
+  getChoiceDisplayLabel,
+  normalizeChoiceKey,
+  parseQuickPasteAnswerKeys as parseQuickPasteKeys,
+  syncQuestionsToOmrConfig,
+} from '../../lib/hybridExamService';
 import {
   getExamBankTemplates,
   saveExamBankTemplate,
@@ -52,60 +58,6 @@ import {
   deleteCloudExamTemplate,
 } from '../../lib/omrExamBankStorage';
 import { PrintableAnswerSheet } from './PrintableAnswerSheet';
-
-/** Helper to parse raw text/pasted strings into answer keys dictionary */
-function parseQuickPasteKeys(input: string, totalQuestions: number): Record<number, string> {
-  const result: Record<number, string> = {};
-  if (!input || !input.trim()) return result;
-
-  const thaiMap: Record<string, string> = {
-    'ก': 'A', 'ข': 'B', 'ค': 'C', 'ง': 'D', 'จ': 'E',
-    'ไ': 'A',
-  };
-  const engMap: Record<string, string> = {
-    'A': 'A', 'B': 'B', 'C': 'C', 'D': 'D', 'E': 'E',
-  };
-  const numMap: Record<string, string> = {
-    '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E',
-  };
-
-  // Try matching numbered patterns like "1.ก", "1) ข", "1: C", "1-A", "1=ก"
-  const indexedMatches = Array.from(input.matchAll(/(?:^|[^\d])(\d{1,3})\s*[:\.\)\-\=]\s*([ก-จa-eA-E1-5])/gi));
-  if (indexedMatches.length > 0) {
-    for (const match of indexedMatches) {
-      const qNum = parseInt(match[1], 10);
-      const rawChoice = match[2];
-      const upperChoice = rawChoice.toUpperCase();
-      const mapped = thaiMap[rawChoice] || engMap[upperChoice] || numMap[rawChoice];
-      if (qNum >= 1 && qNum <= totalQuestions && mapped) {
-        result[qNum] = mapped;
-      }
-    }
-    if (Object.keys(result).length > 0) {
-      return result;
-    }
-  }
-
-  // Fallback: sequential choices
-  const tokens: string[] = [];
-  for (const ch of input) {
-    const upper = ch.toUpperCase();
-    if (thaiMap[ch]) {
-      tokens.push(thaiMap[ch]);
-    } else if (engMap[upper]) {
-      tokens.push(engMap[upper]);
-    }
-  }
-
-  let q = 1;
-  for (const t of tokens) {
-    if (q > totalQuestions) break;
-    result[q] = t;
-    q++;
-  }
-
-  return result;
-}
 
 interface AnswerSheetDesignerProps {
   config: AnswerSheetConfig;
@@ -221,26 +173,66 @@ export function AnswerSheetDesigner({
     }
     updated.totalScore = totalScore;
 
-    // Keep authored questions synchronized whenever keys, points, or question count change
+    // Keep authored questions synchronized whenever keys, points, question count, or choices count change
     if (
       updates.answerKeys !== undefined ||
       updates.totalQuestions !== undefined ||
       updates.pointsPerQuestion !== undefined ||
       updates.choicesCount !== undefined
     ) {
-      const baseQuestions = buildDefaultQuestionsFromOmrConfig({
-        ...updated,
-        questions:
-          updates.totalQuestions !== undefined && updates.totalQuestions !== config.totalQuestions
-            ? (updated.questions || []).slice(0, updates.totalQuestions)
-            : updated.questions,
-      });
+      const targetCount = Math.max(1, Math.min(100, updated.totalQuestions || 20));
+      const choicesLen = updated.choicesCount || 4;
+      const validKeys = new Set(Array.from({ length: choicesLen }, (_, i) => normalizeChoiceKey(i)));
+      let baseQuestions = buildDefaultQuestionsFromOmrConfig(updated);
+
+      if (updates.totalQuestions !== undefined) {
+        if (baseQuestions.length > targetCount) {
+          baseQuestions = baseQuestions.slice(0, targetCount);
+        } else if (baseQuestions.length < targetCount) {
+          const extra = Array.from({ length: targetCount - baseQuestions.length }, (_, idx) => {
+            const num = baseQuestions.length + idx + 1;
+            const key = (updated.answerKeys[num] || normalizeChoiceKey((num - 1) % choicesLen)).toUpperCase();
+            return {
+              id: `q-${num}`,
+              number: num,
+              sectionIndex: 1 as const,
+              type: 'single_choice' as const,
+              prompt: `ข้อที่ ${num} (${updated.subjectName || 'วิชาทั่วไป'})`,
+              choices: Array.from(
+                { length: choicesLen },
+                (__, cIdx) => `ตัวเลือก ${getChoiceDisplayLabel(updated.choiceLabelType, cIdx)}`,
+              ),
+              correctChoice: validKeys.has(key) ? key : 'A',
+              points: updated.pointsPerQuestion[num] ?? 1,
+            };
+          });
+          baseQuestions = [...baseQuestions, ...extra];
+        }
+      }
+
       const syncedQuestions = baseQuestions.map((q) => {
         const key = updated.answerKeys[q.number];
         const pts = updated.pointsPerQuestion[q.number];
+        const nextChoices =
+          q.type === 'single_choice' || q.type === 'multiple_choice'
+            ? Array.from(
+                { length: choicesLen },
+                (_, cIdx) => q.choices?.[cIdx] || `ตัวเลือก ${getChoiceDisplayLabel(updated.choiceLabelType, cIdx)}`,
+              )
+            : q.choices;
+        const nextCorrect =
+          q.type === 'single_choice'
+            ? validKeys.has((key || q.correctChoice || '').toUpperCase())
+              ? (key || q.correctChoice || 'A').toUpperCase()
+              : 'A'
+            : q.correctChoice;
         return {
           ...q,
-          ...(q.type === 'single_choice' && key ? { correctChoice: key } : {}),
+          choices: nextChoices,
+          correctChoice: nextCorrect,
+          ...(q.type === 'multiple_choice'
+            ? { correctChoices: (q.correctChoices || []).filter((k) => validKeys.has(k.toUpperCase())) }
+            : {}),
           ...(typeof pts === 'number' ? { points: pts } : {}),
         };
       });

@@ -108,6 +108,7 @@ export interface LiveQuizPublicState {
     correctChoice?: string;
     correctChoices?: string[];
     acceptedTextAnswers?: string[];
+    isBonus?: boolean;
   } | null;
   leaderboard: LiveQuizLeaderboardEntry[];
 }
@@ -152,7 +153,43 @@ export function normalizeChoiceKey(index: number): string {
   return ['A', 'B', 'C', 'D', 'E'][index] || 'A';
 }
 
-function normalizeAnswerText(raw: string, strictness: ShortAnswerStrictness): string {
+/** Shared parser for Quick Paste answer keys (supports "1.ก 2.ข", "1:A 2:B", or sequential "กขคง"). */
+export function parseQuickPasteAnswerKeys(input: string, totalQuestions: number): Record<number, string> {
+  const result: Record<number, string> = {};
+  if (!input || !input.trim()) return result;
+
+  const thaiMap: Record<string, string> = { ก: 'A', ข: 'B', ค: 'C', ง: 'D', จ: 'E' };
+  const engMap: Record<string, string> = { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E' };
+  const numMap: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
+
+  const indexedMatches = Array.from(
+    input.matchAll(/(?:^|[^\d])(\d{1,3})\s*[:.)\-=]\s*([ก-จa-eA-E1-5])/gi),
+  );
+  if (indexedMatches.length > 0) {
+    for (const match of indexedMatches) {
+      const qNum = parseInt(match[1], 10);
+      const rawChoice = match[2];
+      const mapped = thaiMap[rawChoice] || engMap[rawChoice.toUpperCase()] || numMap[rawChoice];
+      if (qNum >= 1 && qNum <= totalQuestions && mapped) {
+        result[qNum] = mapped;
+      }
+    }
+    if (Object.keys(result).length > 0) return result;
+  }
+
+  let q = 1;
+  for (const ch of input) {
+    if (q > totalQuestions) break;
+    const mapped = thaiMap[ch] || engMap[ch.toUpperCase()];
+    if (mapped) {
+      result[q] = mapped;
+      q += 1;
+    }
+  }
+  return result;
+}
+
+export function normalizeAnswerText(raw: string, strictness: ShortAnswerStrictness): string {
   if (strictness === 'strict') {
     return raw.trim();
   }
@@ -167,9 +204,10 @@ function normalizeAnswerText(raw: string, strictness: ShortAnswerStrictness): st
 }
 
 export function gradeExamAnswers(
-  questions: ExamQuestionItem[],
+  questions: Array<ExamQuestionItem & { isBonus?: boolean }>,
   answers: Record<string, string | string[]>,
   strictness: ShortAnswerStrictness = 'normal',
+  bonusQuestions?: Record<number, boolean>,
 ): { score: number; maxScore: number; correctCount: number } {
   let score = 0;
   let maxScore = 0;
@@ -178,6 +216,13 @@ export function gradeExamAnswers(
   for (const q of questions) {
     const pts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
     maxScore += pts;
+    const isBonus = Boolean(q.isBonus || bonusQuestions?.[q.number]);
+    if (isBonus) {
+      score += pts;
+      correctCount += 1;
+      continue;
+    }
+
     const rawAns = answers[String(q.number)];
     if (rawAns === undefined || rawAns === null) continue;
 
@@ -226,7 +271,7 @@ export function buildDefaultQuestionsFromOmrConfig(config: AnswerSheetConfig): E
     return config.questions;
   }
 
-  const count = Math.max(1, Math.min(20, Number(config.totalQuestions || 10)));
+  const count = Math.max(1, Math.min(100, Number(config.totalQuestions || 10)));
   const choicesLen = config.choicesCount || 4;
   return Array.from({ length: count }, (_, idx) => {
     const num = idx + 1;
@@ -249,9 +294,10 @@ export function syncQuestionsToOmrConfig(
   config: AnswerSheetConfig,
   questions: ExamQuestionItem[],
 ): AnswerSheetConfig {
-  const nextKeys: Record<number, string> = { ...(config.answerKeys || {}) };
-  const nextPoints: Record<number, number> = { ...(config.pointsPerQuestion || {}) };
-  const nextMulti: Record<number, string[]> = { ...(config.multiAnswerKeys || {}) };
+  const nextKeys: Record<number, string> = {};
+  const nextPoints: Record<number, number> = {};
+  const nextMulti: Record<number, string[]> = {};
+  const nextBonus: Record<number, boolean> = {};
 
   const choiceQuestions = questions.filter(
     (q) => q.type === 'single_choice' || q.type === 'multiple_choice',
@@ -262,6 +308,9 @@ export function syncQuestionsToOmrConfig(
     const pts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
     totalScore += pts;
     nextPoints[q.number] = pts;
+    if (config.bonusQuestions?.[q.number]) {
+      nextBonus[q.number] = true;
+    }
     if (q.type === 'single_choice' && q.correctChoice) {
       nextKeys[q.number] = q.correctChoice.toUpperCase();
     } else if (q.type === 'multiple_choice' && q.correctChoices && q.correctChoices.length > 0) {
@@ -270,16 +319,29 @@ export function syncQuestionsToOmrConfig(
     }
   });
 
-  const omrQuestionCount = Math.max(config.totalQuestions || 10, choiceQuestions.length);
+  // Keep OMR totalQuestions strictly aligned with choice question count (1..100) so shrinking 20 -> 10 works!
+  const omrQuestionCount = Math.max(
+    1,
+    Math.min(100, choiceQuestions.length > 0 ? choiceQuestions.length : questions.length || config.totalQuestions || 10),
+  );
+
+  // CRITICAL: Keep active examSets[currentSet] synchronized so omrEngine.resolveEffectiveAnswerKeys never reads stale keys!
+  const currentSet = config.examSet || '01';
+  const nextExamSets: Record<string, Record<number, string>> = {
+    ...(config.examSets || {}),
+    [currentSet]: { ...nextKeys },
+  };
 
   return {
     ...config,
     questions,
     totalQuestions: omrQuestionCount,
-    totalScore: Math.max(1, totalScore),
+    totalScore: Math.max(0.5, Math.round(totalScore * 100) / 100),
     answerKeys: nextKeys,
+    examSets: nextExamSets,
     pointsPerQuestion: nextPoints,
     multiAnswerKeys: nextMulti,
+    bonusQuestions: nextBonus,
   };
 }
 
@@ -314,6 +376,7 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
       correctChoice: q.correctChoice || '',
       correctChoices: q.correctChoices || [],
       acceptedTextAnswers: q.acceptedTextAnswers || [],
+      isBonus: Boolean(config.bonusQuestions?.[q.number]),
     })),
   };
 
@@ -351,6 +414,7 @@ interface LocalStoredSession extends OnlineExamSessionRecord {
       correctChoice?: string;
       correctChoices?: string[];
       acceptedTextAnswers?: string[];
+      isBonus?: boolean;
     }>;
   };
   classroom_name?: string | null;
@@ -702,7 +766,7 @@ export async function submitOnlineExamAttempt(params: {
   }
 
   // Local grading fallback (also active in demo/local preview sessions)
-  const keyQuestions: ExamQuestionItem[] = (localSess?.answer_key_payload?.questions || []).map(
+  const keyQuestions: Array<ExamQuestionItem & { isBonus?: boolean }> = (localSess?.answer_key_payload?.questions || []).map(
     (kq, idx) => ({
       id: `k-${idx}`,
       number: kq.number,
@@ -713,6 +777,7 @@ export async function submitOnlineExamAttempt(params: {
       correctChoice: kq.correctChoice,
       correctChoices: kq.correctChoices,
       acceptedTextAnswers: kq.acceptedTextAnswers,
+      isBonus: Boolean(kq.isBonus),
     }),
   );
   const strictness = localSess?.answer_key_payload?.strictness || 'normal';
@@ -818,6 +883,7 @@ export async function getLiveQuizPublicState(pin: string): Promise<LiveQuizPubli
         correctChoice: matchKey.correctChoice,
         correctChoices: matchKey.correctChoices,
         acceptedTextAnswers: matchKey.acceptedTextAnswers,
+        isBonus: Boolean(matchKey.isBonus),
       };
     }
   }

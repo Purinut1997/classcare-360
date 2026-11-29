@@ -20,6 +20,7 @@ import {
   getChoiceDisplayLabel,
   getLiveQuizPublicState,
   joinOnlineExamByPin,
+  normalizeAnswerText,
   normalizeChoiceKey,
   submitOnlineExamAttempt,
   type JoinExamResult,
@@ -54,7 +55,9 @@ export function StudentExamPortalPage() {
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [flagged, setFlagged] = useState<number[]>([]);
   const [isNavigatorOpen, setIsNavigatorOpen] = useState(false);
+  const [isSubmitConfirmOpen, setIsSubmitConfirmOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [liveTextDraft, setLiveTextDraft] = useState('');
   const [submittedResult, setSubmittedResult] = useState<{
     score: number | null;
     maxScore: number;
@@ -151,6 +154,7 @@ export function StudentExamPortalPage() {
         if (prev && prev.current_question_index !== st.current_question_index) {
           questionShownAtRef.current = Date.now();
           setLastQuestionResult(null);
+          setLiveTextDraft('');
         }
         return st;
       });
@@ -195,11 +199,26 @@ export function StudentExamPortalPage() {
     awardedKeysRef.current.add(qNumKey);
 
     const studentAns = answers[qNumKey];
-    const correctChoice = (liveState.revealed_correct.correctChoice || '').trim().toUpperCase();
-    const isCorrect =
-      Boolean(correctChoice) &&
-      typeof studentAns === 'string' &&
-      studentAns.trim().toUpperCase() === correctChoice;
+    const revealed = liveState.revealed_correct;
+    const correctChoice = (revealed.correctChoice || '').trim().toUpperCase();
+    const correctChoices = (revealed.correctChoices || []).map((c) => c.trim().toUpperCase()).filter(Boolean);
+    const acceptedTexts = (revealed.acceptedTextAnswers || []).map((t) => normalizeAnswerText(t, 'normal')).filter(Boolean);
+
+    let isCorrect = Boolean(revealed.isBonus);
+    if (!isCorrect && acceptedTexts.length > 0 && typeof studentAns === 'string') {
+      isCorrect = acceptedTexts.includes(normalizeAnswerText(studentAns, 'normal'));
+    } else if (!isCorrect && correctChoices.length > 0) {
+      const actualArr = (Array.isArray(studentAns) ? studentAns : [String(studentAns || '')])
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean)
+        .sort();
+      const expectedSorted = [...correctChoices].sort();
+      isCorrect =
+        actualArr.length === expectedSorted.length &&
+        expectedSorted.every((v, i) => v === actualArr[i]);
+    } else if (!isCorrect && correctChoice && typeof studentAns === 'string') {
+      isCorrect = studentAns.trim().toUpperCase() === correctChoice;
+    }
 
     setLastQuestionResult(isCorrect ? 'correct' : 'wrong');
 
@@ -500,7 +519,48 @@ export function StudentExamPortalPage() {
                     );
                   })}
                 </div>
-              ) : null}
+              ) : (
+                <form
+                  className="space-y-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const cleaned = liveTextDraft.trim();
+                    if (!cleaned || mySelectedAns) return;
+                    answerSubmittedAtRef.current[qNumKey] = Date.now();
+                    const nextAns = { ...answers, [qNumKey]: cleaned };
+                    setAnswers(nextAns);
+                    void submitOnlineExamAttempt({
+                      pin: activePin,
+                      studentName: effectiveStudentName,
+                      studentCode: effectiveStudentCode || null,
+                      studentId: selectedRosterStudent?.id || null,
+                      nickname,
+                      answers: nextAns,
+                      flaggedQuestions: flagged,
+                      livePoints,
+                      finalize: false,
+                    });
+                  }}
+                >
+                  <input
+                    type="text"
+                    disabled={Boolean(mySelectedAns)}
+                    value={typeof mySelectedAns === 'string' ? mySelectedAns : liveTextDraft}
+                    onChange={(e) => setLiveTextDraft(e.target.value)}
+                    placeholder="พิมพ์คำตอบของคุณที่นี่..."
+                    className="h-12 w-full rounded-2xl border-2 border-white/25 bg-white px-4 text-sm font-bold text-slate-900 outline-none disabled:opacity-70"
+                  />
+                  {!mySelectedAns ? (
+                    <button
+                      type="submit"
+                      disabled={!liveTextDraft.trim()}
+                      className="h-11 w-full rounded-full bg-amber-400 text-sm font-black text-slate-950 shadow-lg transition hover:bg-amber-300 disabled:opacity-40"
+                    >
+                      ส่งคำตอบข้อนี้
+                    </button>
+                  ) : null}
+                </form>
+              )}
 
               {mySelectedAns ? (
                 <p className="rounded-xl bg-white/15 py-2 text-center text-xs font-bold text-emerald-200">
@@ -515,13 +575,36 @@ export function StudentExamPortalPage() {
               {lastQuestionResult === 'correct' ? (
                 <>
                   <CheckCircle2 size={44} className="mx-auto text-emerald-600" />
-                  <h2 className="text-xl font-black text-emerald-800">ตอบถูกต้อง! เก่งมาก!</h2>
+                  <h2 className="text-xl font-black text-emerald-800">
+                    {liveState.revealed_correct?.isBonus ? 'ข้อนี้แจกคะแนนฟรี!' : 'ตอบถูกต้อง! เก่งมาก!'}
+                  </h2>
                 </>
               ) : (
                 <>
                   <Award size={44} className="mx-auto text-amber-500" />
                   <h2 className="text-xl font-black text-slate-900">
-                    เฉลยคือ {liveState.revealed_correct?.correctChoice || '-'}
+                    เฉลยคือ{' '}
+                    {(() => {
+                      const rev = liveState.revealed_correct;
+                      if (!rev) return '-';
+                      if (rev.isBonus) return 'ฟรี (แจกคะแนนทุกคน)';
+                      if (rev.acceptedTextAnswers && rev.acceptedTextAnswers.length > 0) {
+                        return rev.acceptedTextAnswers[0];
+                      }
+                      const rawKeys =
+                        rev.correctChoices && rev.correctChoices.length > 0
+                          ? rev.correctChoices
+                          : rev.correctChoice
+                            ? [rev.correctChoice]
+                            : [];
+                      if (rawKeys.length === 0) return '-';
+                      return rawKeys
+                        .map((k) => {
+                          const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(k.trim().toUpperCase());
+                          return idx >= 0 ? getChoiceDisplayLabel(payload.choiceLabelType, idx) : k;
+                        })
+                        .join(' / ');
+                    })()}
                   </h2>
                 </>
               )}
@@ -741,8 +824,14 @@ export function StudentExamPortalPage() {
             <button
               type="button"
               disabled={isSubmitting}
-              onClick={() => void handleSubmitMobileExam()}
-              className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2f7d5b] px-5 text-xs font-black text-white shadow-sm disabled:opacity-50"
+              onClick={() => {
+                if (answeredCount < questions.length || flagged.length > 0) {
+                  setIsSubmitConfirmOpen(true);
+                } else {
+                  void handleSubmitMobileExam();
+                }
+              }}
+              className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#2f7d5b] px-5 text-xs font-black text-white shadow-sm disabled:opacity-50"
             >
               <Send size={15} />
               <span>{isSubmitting ? 'กำลังส่ง...' : `ส่งข้อสอบ (${answeredCount}/${questions.length})`}</span>
@@ -803,10 +892,69 @@ export function StudentExamPortalPage() {
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={() => void handleSubmitMobileExam()}
-                className="rounded-xl bg-[#2f7d5b] px-4 py-2 text-xs font-black text-white"
+                onClick={() => {
+                  setIsNavigatorOpen(false);
+                  if (answeredCount < questions.length || flagged.length > 0) {
+                    setIsSubmitConfirmOpen(true);
+                  } else {
+                    void handleSubmitMobileExam();
+                  }
+                }}
+                className="rounded-full bg-[#2f7d5b] px-4 py-2 text-xs font-black text-white"
               >
                 ส่งข้อสอบเลย
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Incomplete / Flagged Submit Confirmation Modal */}
+      {isSubmitConfirmOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="ยืนยันการส่งข้อสอบ"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
+          onClick={() => setIsSubmitConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-[28px] bg-white p-6 shadow-2xl space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#fff5e6] text-[#c7741a]">
+              <Flag size={22} aria-hidden="true" />
+            </span>
+            <div>
+              <h3 className="text-base font-extrabold text-[#1f2924]">ยืนยันการส่งข้อสอบหรือไม่?</h3>
+              <p className="mt-1 text-xs font-medium text-[#75827a]">
+                {answeredCount < questions.length
+                  ? `คุณยังไม่ได้ตอบอีก ${questions.length - answeredCount} ข้อ`
+                  : 'คุณตอบครบทุกข้อแล้ว'}
+                {flagged.length > 0 ? ` · ปักธงกลับมาทวนอยู่ ${flagged.length} ข้อ` : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSubmitConfirmOpen(false);
+                  setIsNavigatorOpen(true);
+                }}
+                className="h-10 flex-1 rounded-full border border-[#dce3d7] bg-white text-xs font-bold text-[#4c5751]"
+              >
+                กลับไปทวน
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setIsSubmitConfirmOpen(false);
+                  void handleSubmitMobileExam();
+                }}
+                className="h-10 flex-1 rounded-full bg-[#2f7d5b] text-xs font-extrabold text-white shadow-2xs disabled:opacity-50"
+              >
+                {isSubmitting ? 'กำลังส่ง...' : 'ยืนยันส่งเลย'}
               </button>
             </div>
           </div>

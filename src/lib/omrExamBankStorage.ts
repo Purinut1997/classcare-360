@@ -194,8 +194,20 @@ export async function fetchCloudExamTemplates(
       const meta = (prof?.metadata as Record<string, any>) || {};
       if (Array.isArray(meta.omr_exam_bank) && meta.omr_exam_bank.length > 0) {
         meta.omr_exam_bank.forEach((item: ExamBankTemplate) => {
-          if (!cloudTemplates.some((c) => c.id === item.id)) {
+          const existingIdx = cloudTemplates.findIndex((c) => c.id === item.id);
+          if (existingIdx < 0) {
             cloudTemplates.push(item);
+          } else {
+            // Preserve rich authored fields stored in profile metadata when DB row doesn't carry them
+            const dbItem = cloudTemplates[existingIdx];
+            cloudTemplates[existingIdx] = {
+              ...dbItem,
+              questions: dbItem.questions?.length ? dbItem.questions : item.questions,
+              bonusQuestions: dbItem.bonusQuestions || item.bonusQuestions,
+              multiAnswerKeys: dbItem.multiAnswerKeys || item.multiAnswerKeys,
+              shortAnswerStrictness: dbItem.shortAnswerStrictness || item.shortAnswerStrictness,
+              postSubmitMessage: dbItem.postSubmitMessage || item.postSubmitMessage,
+            };
           }
         });
       }
@@ -204,11 +216,21 @@ export async function fetchCloudExamTemplates(
     }
   }
 
-  // Merge cloud templates with local templates (cloud takes precedence for same IDs)
+  // Merge cloud templates with local templates (cloud takes precedence, preserving rich authored fields)
   const templateMap = new Map<string, ExamBankTemplate>();
   DEFAULT_TEMPLATES.forEach((t) => templateMap.set(t.id, t));
   localTemplates.forEach((t) => templateMap.set(t.id, t));
-  cloudTemplates.forEach((t) => templateMap.set(t.id, t));
+  cloudTemplates.forEach((t) => {
+    const prev = templateMap.get(t.id);
+    templateMap.set(t.id, prev ? {
+      ...t,
+      questions: t.questions?.length ? t.questions : prev.questions,
+      bonusQuestions: t.bonusQuestions || prev.bonusQuestions,
+      multiAnswerKeys: t.multiAnswerKeys || prev.multiAnswerKeys,
+      shortAnswerStrictness: t.shortAnswerStrictness || prev.shortAnswerStrictness,
+      postSubmitMessage: t.postSubmitMessage || prev.postSubmitMessage,
+    } : t);
+  });
 
   const merged = Array.from(templateMap.values()).sort(
     (a, b) => new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime()
