@@ -11,6 +11,7 @@ import type {
 } from '../types/omr';
 import { getCanonicalDimensions, getOmrSheetGeometry, getUnifiedSheetGeometry } from './omrGeometry';
 import {
+  computeRowLocalAlignments,
   decodeSheetQr,
   distortCanvasPerspective,
   renderAnnotatedOverlay,
@@ -334,9 +335,9 @@ export async function analyzeAnswerSheetImage(
     baseCanvas = drawRotatedToCanvas(imageSource, 0);
   }
 
-  // Step 2: Perspective fiducial detection + homography warp + deterministic orientation lock
+  // Step 2: Perspective fiducial detection (4-corner + 3-corner recovery + sub-pixel lock) & warp
   const warpResult = warpPerspectiveToCanvas(baseCanvas, geometry);
-  const { warpedCanvas, perspectiveCorrected } = warpResult;
+  const { warpedCanvas, perspectiveCorrected, recoveredFourthCorner } = warpResult;
 
   const wCtx = warpedCanvas.getContext('2d', { willReadFrequently: true });
   const imgData = wCtx
@@ -464,7 +465,13 @@ export async function analyzeAnswerSheetImage(
     studentName = `${matched.first_name} ${matched.last_name}`.trim();
   }
 
-  // Step 5: Read answer bubbles with local adaptive contrast + relative row ranking
+  // Step 5: Per-row crumple/fold micro-alignment + Row-normalized adaptive contrast sampling
+  const rowAlignments =
+    imgData.length > 0 && perspectiveCorrected
+      ? computeRowLocalAlignments(imgData, imgW, imgH, geometry)
+      : new Map();
+  let crumpleAlignedRows = 0;
+
   const choiceKeys = CHOICE_KEYS_ABCD.slice(0, config.choicesCount);
   const detectedAnswers: Record<number, string | null> = {};
   const answersDetail: ScannedAnswerDetail[] = [];
@@ -480,13 +487,20 @@ export async function analyzeAnswerSheetImage(
 
   for (const row of geometry.answerRows) {
     const q = row.questionNumber;
+    const align = rowAlignments.get(q);
+    const adx = align?.dx ?? 0;
+    const ady = align?.dy ?? 0;
+    if (Math.hypot(adx, ady) >= 1.5) {
+      crumpleAlignedRows++;
+    }
+
     const fillRatios: Record<string, number> = {};
     const scored: Array<{ key: string; fill: number }> = [];
 
     for (const b of row.bubbles) {
       const cKey = choiceKeys[b.choiceIndex];
       const fill = imgData.length > 0
-        ? sampleBubbleLocalContrast(imgData, imgW, imgH, b.cx, b.cy, b.r)
+        ? sampleBubbleLocalContrast(imgData, imgW, imgH, b.cx + adx, b.cy + ady, b.r)
         : 0;
       fillRatios[cKey] = fill;
       scored.push({ key: cKey, fill });
@@ -495,26 +509,34 @@ export async function analyzeAnswerSheetImage(
     scored.sort((a, b) => b.fill - a.fill);
     const top1 = scored[0] || { key: 'A', fill: 0 };
     const top2 = scored[1] || { key: 'B', fill: 0 };
+    const rowBaseline = scored[scored.length - 1]?.fill ?? 0;
+    const netTop1 = top1.fill - rowBaseline * 0.65;
+    const gap = top1.fill - top2.fill;
 
     let detectedChoice: string | null = null;
     let rawFlag: ScannedAnswerDetail['flag'] = 'ok';
 
-    if (top1.fill < 0.24) {
+    if (top1.fill < 0.23 || (netTop1 < 0.12 && top1.fill < 0.30)) {
       detectedChoice = null;
       rawFlag = 'blank';
       marginConfidenceSum += 0.92;
-    } else if (top2.fill >= 0.30 && (top1.fill - top2.fill) < 0.13 && top2.fill >= top1.fill * 0.62) {
+    } else if (top1.fill >= 0.48 && gap >= 0.22) {
+      // Clear dark choice — robustly beats faint erasure smudges on runner-up!
+      detectedChoice = top1.key;
+      rawFlag = 'ok';
+      marginConfidenceSum += Math.min(1, 0.84 + gap * 0.35);
+    } else if (top2.fill >= 0.32 && gap < 0.14 && top2.fill >= top1.fill * 0.65) {
       detectedChoice = 'MULTIPLE';
       rawFlag = 'multiple';
       marginConfidenceSum += 0.45;
-    } else if (top1.fill < 0.38 || (top1.fill - top2.fill) < 0.10) {
+    } else if (top1.fill < 0.35 || gap < 0.10) {
       detectedChoice = top1.key;
       rawFlag = 'faint';
       marginConfidenceSum += 0.72;
     } else {
       detectedChoice = top1.key;
       rawFlag = 'ok';
-      marginConfidenceSum += Math.min(1, 0.78 + (top1.fill - top2.fill) * 0.4);
+      marginConfidenceSum += Math.min(1, 0.78 + gap * 0.4);
     }
 
     detectedAnswers[q] = detectedChoice;
@@ -543,7 +565,7 @@ export async function analyzeAnswerSheetImage(
 
   const flags: string[] = [];
   if (!perspectiveCorrected) {
-    flags.push('ตรวจจับมุมกระดาษ 4 มุมไม่ครบ ระบบอ่านจากกรอบตรง (แนะนำให้วางกระดาษให้เห็นเป้า 4 มุมชัดเจน)');
+    flags.push('ตรวจจับมุมกระดาษ 4 มุมไม่ครบ ระบบอ่านจากกรอบตรง (แนะนำให้วางกระดาษให้เห็นเป้า 4 มุมชัดเจน หรือกดให้ AI Vision ช่วยอ่านซ้ำ)');
   }
   if (detectedExamSet && detectedExamSet !== (config.examSet || '01')) {
     flags.push(`ตรวจพบชุดข้อสอบอัตโนมัติ: ชุด ${detectedExamSet}`);
@@ -557,11 +579,12 @@ export async function analyzeAnswerSheetImage(
     flags.push(`เว้นว่างจำนวนมาก (${blankCount} ข้อ)`);
   }
 
-  // Step 6: Generate annotated verification overlay directly on warped upright sheet
+  // Step 6: Generate annotated verification overlay directly on warped upright sheet (using aligned centers)
   const annotatedOverlayUrl = renderAnnotatedOverlay(warpedCanvas, geometry, answersDetail, {
     choiceKeys,
     detectedIdBubbles,
     detectedSetBubble,
+    rowAlignments,
   });
 
   let status: ScannedExamResult['status'] = 'pending_review';
@@ -597,6 +620,9 @@ export async function analyzeAnswerSheetImage(
     detectedExamSet: effectiveExamSet,
     detectedQrPayload: qrParsed,
     perspectiveCorrected,
+    recoveredFourthCorner,
+    crumpleAlignedRows,
+    cornerQualityScore: warpResult.quadDetection.qualityScore,
     usedAiFallback: false,
   };
 }
@@ -658,6 +684,8 @@ export function generateSyntheticFilledSheet(
     tiltDeg?: number;
     perspectiveSkew?: number;
     shadowGradient?: boolean;
+    crumpleWave?: number;
+    occludeCorner?: 'tl' | 'tr' | 'br' | 'bl' | false;
     studentName?: string;
     studentId?: string;
   }
@@ -833,18 +861,22 @@ export function generateSyntheticFilledSheet(
   ctx.textAlign = 'center';
   ctx.fillText('ClassCare 360 AI OMR System', width / 2, geometry.footerY + 4);
 
-  // Apply perspective warp/tilt/rotation/shadow simulation if requested
+  // Apply perspective warp/tilt/rotation/shadow/crumple/occluded-corner simulation if requested
   if (
     options?.rotation ||
     options?.tiltDeg ||
     options?.perspectiveSkew ||
-    options?.shadowGradient
+    options?.shadowGradient ||
+    options?.crumpleWave ||
+    options?.occludeCorner
   ) {
     return distortCanvasPerspective(canvas, {
       rotation: options.rotation ?? 0,
       tiltDeg: options.tiltDeg ?? 0,
       perspectiveSkew: options.perspectiveSkew ?? 0,
       shadowGradient: options.shadowGradient ?? false,
+      crumpleWave: options.crumpleWave ?? 0,
+      occludeCorner: options.occludeCorner ?? false,
     });
   }
 

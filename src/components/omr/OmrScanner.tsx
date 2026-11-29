@@ -520,10 +520,11 @@ export function OmrScanner({
     }
   };
 
-  // 4. Quick Simulation for Instant Testing (Supports 360° Rotation + Skewed Perspective Distortion)
+  // 4. Quick Simulation for Instant Testing (Supports 360° Rotation + Skew + Crumple + Occluded Corner)
   const handleSimulateTestSheet = async (
     forcedRotation?: 0 | 90 | 180 | 270,
-    withSkewAndShadow = false
+    withSkewAndShadow = false,
+    withCrumpleAndOccluded = false
   ) => {
     setIsProcessing(true);
     try {
@@ -543,7 +544,11 @@ export function OmrScanner({
             ? ([0, 90, 180, 270][Math.floor(Math.random() * 4)] as 0 | 90 | 180 | 270)
             : (scanOrientation as 0 | 90 | 180 | 270);
 
-      const tiltDeg = withSkewAndShadow ? Math.round((Math.random() * 32 - 16) * 10) / 10 : 0;
+      const tiltDeg = withCrumpleAndOccluded
+        ? 11
+        : withSkewAndShadow
+          ? Math.round((Math.random() * 32 - 16) * 10) / 10
+          : 0;
 
       const simulatedCanvas = generateSyntheticFilledSheet(config, {
         rollNumber: rollNum,
@@ -555,8 +560,10 @@ export function OmrScanner({
         accuracyRate: 0.85 + Math.random() * 0.12,
         rotation: rotationToApply,
         tiltDeg,
-        perspectiveSkew: withSkewAndShadow ? 0.11 : 0,
-        shadowGradient: withSkewAndShadow,
+        perspectiveSkew: withCrumpleAndOccluded ? 0.14 : withSkewAndShadow ? 0.11 : 0,
+        shadowGradient: withSkewAndShadow || withCrumpleAndOccluded,
+        crumpleWave: withCrumpleAndOccluded ? 7 : 0,
+        occludeCorner: withCrumpleAndOccluded ? 'br' : false,
       });
 
       const result = await analyzeAnswerSheetImage(simulatedCanvas, config, {
@@ -1188,6 +1195,15 @@ export function OmrScanner({
                       <Compass size={13} className="text-[#7c3aed]" />
                       <span>จำลองภาพเอียง / เงาบนโต๊ะ</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSimulateTestSheet(0, true, true)}
+                      disabled={isProcessing}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-[#1f2924] hover:bg-[#eaf5ef]"
+                    >
+                      <Wand2 size={13} className="text-[#2f7d5b]" />
+                      <span>จำลองกระดาษยับเป็นคลื่น + มุมบัง</span>
+                    </button>
                   </div>
                 </details>
                 {onEditConfig && (
@@ -1572,9 +1588,14 @@ export function OmrScanner({
                         )}
                         {item.perspectiveCorrected && (
                           <span className="rounded bg-cyan-50 px-1.5 py-0.2 text-[9px] font-bold text-cyan-800 border border-cyan-200">
-                            แก้เอียง 4 มุม
+                            {item.recoveredFourthCorner ? 'กู้คืนมุมที่ 4 + แก้เอียง' : 'แก้เอียง 4 มุม'}
                           </span>
                         )}
+                        {item.crumpleAlignedRows && item.crumpleAlignedRows > 0 ? (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800 border border-emerald-200">
+                            ปรับแก้รอยยับ {item.crumpleAlignedRows} ข้อ
+                          </span>
+                        ) : null}
                         {item.detectedOrientation !== undefined && (
                           <span
                             className="inline-flex items-center gap-0.5 rounded bg-slate-200/80 px-1.5 py-0.2 text-[9px] font-bold text-slate-700 font-mono"
@@ -1724,9 +1745,17 @@ export function OmrScanner({
 
                   {activeReviewResult.perspectiveCorrected && (
                     <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-black text-emerald-800">
-                      ปรับแก้ภาพเอียง 4 มุมแล้ว
+                      {activeReviewResult.recoveredFourthCorner
+                        ? 'กู้คืนมุมที่ 4 อัตโนมัติ + ปรับแก้เอียงแล้ว'
+                        : 'ปรับแก้ภาพเอียง 4 มุมแล้ว'}
                     </span>
                   )}
+
+                  {activeReviewResult.crumpleAlignedRows && activeReviewResult.crumpleAlignedRows > 0 ? (
+                    <span className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 text-[11px] font-black text-sky-800">
+                      ปรับแก้รอยยับ/คลื่นกระดาษ {activeReviewResult.crumpleAlignedRows} ข้อ
+                    </span>
+                  ) : null}
                 </div>
 
                 {(activeReviewResult.annotatedOverlayUrl || activeReviewResult.previewImageUrl) && (

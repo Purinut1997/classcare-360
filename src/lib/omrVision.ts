@@ -8,6 +8,8 @@ export interface QuadDetectionResult {
   concentricCount: number;
   areaRatio: number;
   qualityScore: number; // 0..1
+  recoveredFourthCorner?: boolean;
+  reconstructedIndex?: number; // index 0..3 in corners that was mathematically reconstructed
 }
 
 export interface DecodedQrResult {
@@ -18,8 +20,15 @@ export interface DecodedQrResult {
 export interface PerspectiveWarpOutput {
   warpedCanvas: HTMLCanvasElement;
   perspectiveCorrected: boolean;
+  recoveredFourthCorner: boolean;
   detectedOrientation: 0 | 90 | 180 | 270;
   quadDetection: QuadDetectionResult;
+}
+
+export interface RowAlignmentOffset {
+  dx: number;
+  dy: number;
+  confidence: number;
 }
 
 /**
@@ -135,11 +144,14 @@ function adaptiveBinarize(
   gray: Uint8Array,
   integral: Int32Array,
   width: number,
-  height: number
+  height: number,
+  thresholdFactor = 0.86,
+  maxLum = 210,
+  windowScale = 0.04
 ): Uint8Array {
   const binary = new Uint8Array(width * height);
   const w1 = width + 1;
-  const halfWin = Math.max(10, Math.round(Math.min(width, height) * 0.04));
+  const halfWin = Math.max(10, Math.round(Math.min(width, height) * windowScale));
 
   for (let y = 0; y < height; y++) {
     const y0 = Math.max(0, y - halfWin);
@@ -155,7 +167,7 @@ function adaptiveBinarize(
       const sum = integral[r1 + x1 + 1] - integral[r0 + x1 + 1] - integral[r1 + x0] + integral[r0 + x0];
       const localMean = sum / count;
       const lum = gray[yOff + x];
-      if (lum < localMean * 0.86 && lum < 210) {
+      if (lum < localMean * thresholdFactor && lum < maxLum) {
         binary[yOff + x] = 1;
       }
     }
@@ -201,38 +213,30 @@ function dist(a: OmrPoint, b: OmrPoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-/**
- * Detects the 4 concentric fiducial corner targets of an OMR sheet even when tilted,
- * skewed in 3D perspective, rotated 0..360 deg, or unevenly illuminated.
- */
-export function detectFiducialCorners(
-  sourceCanvas: HTMLCanvasElement
+function runFiducialDetectionPass(
+  gray: Uint8Array,
+  integral: Int32Array,
+  w: number,
+  h: number,
+  scale: number,
+  passCfg: {
+    thresholdFactor: number;
+    maxLum: number;
+    windowScale: number;
+    maxOppRatio: number;
+    minAspect: number;
+    maxAspect: number;
+  }
 ): QuadDetectionResult {
-  const srcW = sourceCanvas.width;
-  const srcH = sourceCanvas.height;
-  if (srcW < 40 || srcH < 40) {
-    return { detected: false, corners: null, concentricCount: 0, areaRatio: 0, qualityScore: 0 };
-  }
-
-  // Downsample to max ~680px for fast <12ms adaptive thresholding & CCL
-  const maxDim = 680;
-  const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
-  const w = Math.max(40, Math.round(srcW * scale));
-  const h = Math.max(40, Math.round(srcH * scale));
-
-  const workCanvas = document.createElement('canvas');
-  workCanvas.width = w;
-  workCanvas.height = h;
-  const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-  if (!wCtx) {
-    return { detected: false, corners: null, concentricCount: 0, areaRatio: 0, qualityScore: 0 };
-  }
-  wCtx.drawImage(sourceCanvas, 0, 0, w, h);
-
-  const imgData = wCtx.getImageData(0, 0, w, h);
-  const gray = buildGrayscaleBuffer(imgData);
-  const integral = buildIntegralImage(gray, w, h);
-  const binary = adaptiveBinarize(gray, integral, w, h);
+  const binary = adaptiveBinarize(
+    gray,
+    integral,
+    w,
+    h,
+    passCfg.thresholdFactor,
+    passCfg.maxLum,
+    passCfg.windowScale
+  );
 
   // Iterative 4-connected CCL
   const labels = new Int32Array(w * h);
@@ -311,19 +315,19 @@ export function detectFiducialCorners(
   }
 
   // Filter potential outer fiducial targets & check concentric inner-dot matches
-  const minTargetSize = Math.max(6, Math.min(w, h) * 0.014);
-  const maxTargetSize = Math.min(w, h) * 0.10;
+  const minTargetSize = Math.max(6, Math.min(w, h) * 0.013);
+  const maxTargetSize = Math.min(w, h) * 0.11;
   const candidates: DarkComponent[] = [];
 
   for (const outer of components) {
     if (outer.width < minTargetSize || outer.height < minTargetSize) continue;
     if (outer.width > maxTargetSize || outer.height > maxTargetSize) continue;
     const aspect = outer.width / outer.height;
-    if (aspect < 0.55 || aspect > 1.85) continue;
+    if (aspect < passCfg.minAspect || aspect > passCfg.maxAspect) continue;
 
     // Look for an inner dark dot nested strictly inside outer's bounding box around same centroid
     let hasInnerDot = false;
-    const tol = Math.max(2.5, outer.width * 0.22);
+    const tol = Math.max(2.5, Math.max(outer.width, outer.height) * 0.25);
     for (const inner of components) {
       if (inner.id === outer.id) continue;
       if (
@@ -331,7 +335,7 @@ export function detectFiducialCorners(
         inner.maxX < outer.maxX &&
         inner.minY > outer.minY &&
         inner.maxY < outer.maxY &&
-        inner.area < outer.area * 0.65
+        inner.area < outer.area * 0.68
       ) {
         const dCenter = Math.hypot(inner.cx - outer.cx, inner.cy - outer.cy);
         if (dCenter <= tol) {
@@ -341,15 +345,16 @@ export function detectFiducialCorners(
       }
     }
 
-    // Ring check also verifies centroid dark pixel & brighter annulus around r ~ 0.6*halfW
+    // Ring check also verifies centroid dark pixel & brighter annulus around r ~ 0.30*size
     const cxInt = Math.min(w - 1, Math.max(0, Math.round(outer.cx)));
     const cyInt = Math.min(h - 1, Math.max(0, Math.round(outer.cy)));
     const cLum = gray[cyInt * w + cxInt];
-    const rMid = Math.max(2, Math.round(outer.width * 0.30));
-    const rx0 = Math.max(0, cxInt - rMid);
-    const rx1 = Math.min(w - 1, cxInt + rMid);
-    const ry0 = Math.max(0, cyInt - rMid);
-    const ry1 = Math.min(h - 1, cyInt + rMid);
+    const rMidX = Math.max(2, Math.round(outer.width * 0.30));
+    const rMidY = Math.max(2, Math.round(outer.height * 0.30));
+    const rx0 = Math.max(0, cxInt - rMidX);
+    const rx1 = Math.min(w - 1, cxInt + rMidX);
+    const ry0 = Math.max(0, cyInt - rMidY);
+    const ry1 = Math.min(h - 1, cyInt + rMidY);
     const ringAvg =
       (gray[cyInt * w + rx0] +
         gray[cyInt * w + rx1] +
@@ -358,15 +363,15 @@ export function detectFiducialCorners(
       4;
 
     const ringContrast = ringAvg - cLum;
-    const isConcentric = hasInnerDot || (ringContrast > 28 && outer.area < outer.width * outer.height * 0.72);
+    const isConcentric = hasInnerDot || (ringContrast > 24 && outer.area < outer.width * outer.height * 0.74);
 
     // Compute compactness for solid-square fallback compatibility
     const fillRatio = outer.area / (outer.width * outer.height);
-    const isSolidCornerFallback = !isConcentric && fillRatio > 0.52 && outer.width >= minTargetSize * 1.1;
+    const isSolidCornerFallback = !isConcentric && fillRatio > 0.50 && outer.width >= minTargetSize * 1.1;
 
     if (isConcentric || isSolidCornerFallback) {
       outer.isConcentric = isConcentric;
-      outer.score = (isConcentric ? 3.5 : 1.0) * (1 - Math.abs(1 - aspect) * 0.4);
+      outer.score = (isConcentric ? 3.5 : 1.0) * (1 - Math.abs(1 - aspect) * 0.32);
       candidates.push(outer);
     }
   }
@@ -391,13 +396,13 @@ export function detectFiducialCorners(
 
   concentricList.slice(0, 12).forEach((c) => poolSet.set(c.id, c));
 
-  // If fewer than 4 concentric marks detected (e.g. slight motion blur on 1 corner), add directional extremes
+  // If fewer than 4 concentric marks detected (e.g. thumb/fold on 1 corner), add directional extremes
   if (poolSet.size < 8) {
     const dirs: Array<(c: DarkComponent) => number> = [
-      (c) => -c.cx - c.cy, // Top-Left extreme
-      (c) => c.cx - c.cy,  // Top-Right extreme
-      (c) => c.cx + c.cy,  // Bottom-Right extreme
-      (c) => -c.cx + c.cy, // Bottom-Left extreme
+      (c) => -c.cx - c.cy,
+      (c) => c.cx - c.cy,
+      (c) => c.cx + c.cy,
+      (c) => -c.cx + c.cy,
       (c) => -c.cx,
       (c) => c.cx,
       (c) => -c.cy,
@@ -407,7 +412,7 @@ export function detectFiducialCorners(
       let bestC: DarkComponent | null = null;
       let bestMetric = -Infinity;
       for (const c of deduped) {
-        const metric = proj(c) + (c.isConcentric ? Math.min(w, h) * 0.25 : 0);
+        const metric = proj(c) + (c.isConcentric ? Math.min(w, h) * 0.28 : 0);
         if (metric > bestMetric) {
           bestMetric = metric;
           bestC = c;
@@ -418,74 +423,151 @@ export function detectFiducialCorners(
   }
 
   const pool = Array.from(poolSet.values()).slice(0, 14);
-  if (pool.length < 4) {
-    return { detected: false, corners: null, concentricCount: concentricList.length, areaRatio: 0, qualityScore: 0 };
-  }
-
-  // Evaluate 4-tuples to select the largest valid convex sheet quad favoring concentric targets
   const frameArea = w * h;
   let bestQuad: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] | null = null;
   let bestObjective = -Infinity;
   let bestAreaRatio = 0;
   let bestConcentricCount = 0;
 
-  for (let i = 0; i < pool.length; i++) {
-    for (let j = i + 1; j < pool.length; j++) {
-      for (let k = j + 1; k < pool.length; k++) {
-        for (let m = k + 1; m < pool.length; m++) {
-          const pts: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = orderClockwise([
-            { x: pool[i].cx, y: pool[i].cy },
-            { x: pool[j].cx, y: pool[j].cy },
-            { x: pool[k].cx, y: pool[k].cy },
-            { x: pool[m].cx, y: pool[m].cy },
-          ]);
+  if (pool.length >= 4) {
+    for (let i = 0; i < pool.length; i++) {
+      for (let j = i + 1; j < pool.length; j++) {
+        for (let k = j + 1; k < pool.length; k++) {
+          for (let m = k + 1; m < pool.length; m++) {
+            const pts: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = orderClockwise([
+              { x: pool[i].cx, y: pool[i].cy },
+              { x: pool[j].cx, y: pool[j].cy },
+              { x: pool[k].cx, y: pool[k].cy },
+              { x: pool[m].cx, y: pool[m].cy },
+            ]);
 
-          if (!isConvexQuad(pts)) continue;
+            if (!isConvexQuad(pts)) continue;
 
-          const area = quadArea(pts);
-          const ratio = area / frameArea;
-          if (ratio < 0.14) continue; // Ignore small QR boxes or noisy clusters
+            const area = quadArea(pts);
+            const ratio = area / frameArea;
+            if (ratio < 0.12) continue;
 
-          const e0 = dist(pts[0], pts[1]);
-          const e1 = dist(pts[1], pts[2]);
-          const e2 = dist(pts[2], pts[3]);
-          const e3 = dist(pts[3], pts[0]);
-          const minE = Math.min(e0, e1, e2, e3);
-          const maxE = Math.max(e0, e1, e2, e3);
-          if (minE < Math.min(w, h) * 0.18 || maxE / minE > 3.2) continue;
+            const e0 = dist(pts[0], pts[1]);
+            const e1 = dist(pts[1], pts[2]);
+            const e2 = dist(pts[2], pts[3]);
+            const e3 = dist(pts[3], pts[0]);
+            const minE = Math.min(e0, e1, e2, e3);
+            const maxE = Math.max(e0, e1, e2, e3);
+            if (minE < Math.min(w, h) * 0.16 || maxE / minE > 3.5) continue;
 
-          // Opposite edges should be reasonably matched even under 35deg perspective tilt
-          const oppRatio1 = Math.max(e0, e2) / Math.max(1, Math.min(e0, e2));
-          const oppRatio2 = Math.max(e1, e3) / Math.max(1, Math.min(e1, e3));
-          if (oppRatio1 > 1.85 || oppRatio2 > 1.85) continue;
+            const oppRatio1 = Math.max(e0, e2) / Math.max(1, Math.min(e0, e2));
+            const oppRatio2 = Math.max(e1, e3) / Math.max(1, Math.min(e1, e3));
+            if (oppRatio1 > passCfg.maxOppRatio || oppRatio2 > passCfg.maxOppRatio) continue;
 
-          const concCount =
-            (pool[i].isConcentric ? 1 : 0) +
-            (pool[j].isConcentric ? 1 : 0) +
-            (pool[k].isConcentric ? 1 : 0) +
-            (pool[m].isConcentric ? 1 : 0);
+            const concCount =
+              (pool[i].isConcentric ? 1 : 0) +
+              (pool[j].isConcentric ? 1 : 0) +
+              (pool[k].isConcentric ? 1 : 0) +
+              (pool[m].isConcentric ? 1 : 0);
 
-          // Must have at least 2 true concentric fiducials (or all 4 solid marks if synthetic legacy)
-          if (concentricList.length >= 2 && concCount < 2) continue;
+            if (concentricList.length >= 2 && concCount < 2) continue;
 
-          const concBonus = 0.35 + (concCount / 4) * 1.65;
-          const oppPenalty = 1 / (1 + Math.abs(oppRatio1 - 1) * 0.5 + Math.abs(oppRatio2 - 1) * 0.5);
-          const objective = ratio * concBonus * oppPenalty;
+            const concBonus = 0.35 + (concCount / 4) * 1.85;
+            const oppPenalty = 1 / (1 + Math.abs(oppRatio1 - 1) * 0.42 + Math.abs(oppRatio2 - 1) * 0.42);
+            const objective = ratio * concBonus * oppPenalty;
 
-          if (objective > bestObjective) {
-            bestObjective = objective;
-            bestAreaRatio = ratio;
-            bestConcentricCount = concCount;
-            // Scale coordinates back up to original sourceCanvas resolution
-            bestQuad = [
-              { x: pts[0].x / scale, y: pts[0].y / scale },
-              { x: pts[1].x / scale, y: pts[1].y / scale },
-              { x: pts[2].x / scale, y: pts[2].y / scale },
-              { x: pts[3].x / scale, y: pts[3].y / scale },
-            ];
+            if (objective > bestObjective) {
+              bestObjective = objective;
+              bestAreaRatio = ratio;
+              bestConcentricCount = concCount;
+              bestQuad = [
+                { x: pts[0].x / scale, y: pts[0].y / scale },
+                { x: pts[1].x / scale, y: pts[1].y / scale },
+                { x: pts[2].x / scale, y: pts[2].y / scale },
+                { x: pts[3].x / scale, y: pts[3].y / scale },
+              ];
+            }
           }
         }
       }
+    }
+  }
+
+  // 3-Corner Parallelogram Reconstruction: if 1 corner was obscured by a thumb, fold, or crop
+  // (only fires when we couldn't lock 4 true concentric targets, and we have >=3 true concentric targets!)
+  if (concentricList.length >= 3 && bestConcentricCount < 4) {
+    let bestRecQuad: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] | null = null;
+    let bestRecIndex = -1;
+    let bestRecScore = -Infinity;
+    let bestRecAreaRatio = 0;
+
+    const topConc = concentricList.slice(0, 8);
+    for (let i = 0; i < topConc.length; i++) {
+      for (let j = i + 1; j < topConc.length; j++) {
+        for (let k = j + 1; k < topConc.length; k++) {
+          const tri: [OmrPoint, OmrPoint, OmrPoint] = [
+            { x: topConc[i].cx, y: topConc[i].cy },
+            { x: topConc[j].cx, y: topConc[j].cy },
+            { x: topConc[k].cx, y: topConc[k].cy },
+          ];
+
+          // Try each vertex as the right-angle pivot B so missing 4th corner D = A + C - B
+          for (let pivot = 0; pivot < 3; pivot++) {
+            const B = tri[pivot];
+            const A = tri[(pivot + 1) % 3];
+            const C = tri[(pivot + 2) % 3];
+
+            const v1x = A.x - B.x;
+            const v1y = A.y - B.y;
+            const v2x = C.x - B.x;
+            const v2y = C.y - B.y;
+            const len1 = Math.hypot(v1x, v1y);
+            const len2 = Math.hypot(v2x, v2y);
+            if (len1 < Math.min(w, h) * 0.2 || len2 < Math.min(w, h) * 0.2) continue;
+
+            // Angle at B should be reasonably close to 90 deg (allowing steep tilt 50..130 deg)
+            const cosAngle = (v1x * v2x + v1y * v2y) / (len1 * len2);
+            if (Math.abs(cosAngle) > 0.64) continue;
+
+            const D: OmrPoint = { x: A.x + C.x - B.x, y: A.y + C.y - B.y };
+            // Allow D slightly near or slightly beyond frame boundary (clipped corner)
+            if (D.x < -w * 0.15 || D.x > w * 1.15 || D.y < -h * 0.15 || D.y > h * 1.15) continue;
+
+            const ordered = orderClockwise([A, B, C, D]);
+            if (!isConvexQuad(ordered)) continue;
+
+            const area = quadArea(ordered);
+            const ratio = area / frameArea;
+            if (ratio < 0.14 || ratio > 1.15) continue;
+
+            const aspectEdge = Math.max(len1, len2) / Math.min(len1, len2);
+            if (aspectEdge > 2.6) continue;
+
+            const orthoBonus = 1 - Math.abs(cosAngle) * 0.65;
+            const recScore = ratio * orthoBonus;
+            if (recScore > bestRecScore) {
+              bestRecScore = recScore;
+              bestRecAreaRatio = ratio;
+              const scaledPts: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = [
+                { x: ordered[0].x / scale, y: ordered[0].y / scale },
+                { x: ordered[1].x / scale, y: ordered[1].y / scale },
+                { x: ordered[2].x / scale, y: ordered[2].y / scale },
+                { x: ordered[3].x / scale, y: ordered[3].y / scale },
+              ];
+              bestRecQuad = scaledPts;
+              bestRecIndex = ordered.findIndex((p) => Math.hypot(p.x - D.x, p.y - D.y) < 1e-3);
+            }
+          }
+        }
+      }
+    }
+
+    // Prefer 3-corner reconstruction when we didn't find 4 concentric targets AND reconstructed area beats noisy fallback
+    if (bestRecQuad && (!bestQuad || bestConcentricCount < 3 || bestRecAreaRatio > bestAreaRatio * 1.08)) {
+      return {
+        detected: true,
+        corners: bestRecQuad,
+        concentricCount: 3,
+        areaRatio: Math.round(bestRecAreaRatio * 1000) / 1000,
+        qualityScore: Math.min(0.92, 0.72 + Math.min(1, bestRecAreaRatio / 0.55) * 0.2),
+        recoveredFourthCorner: true,
+        reconstructedIndex: bestRecIndex,
+      };
     }
   }
 
@@ -496,6 +578,7 @@ export function detectFiducialCorners(
       concentricCount: concentricList.length,
       areaRatio: 0,
       qualityScore: 0,
+      recoveredFourthCorner: false,
     };
   }
 
@@ -507,7 +590,132 @@ export function detectFiducialCorners(
     concentricCount: bestConcentricCount,
     areaRatio: Math.round(bestAreaRatio * 1000) / 1000,
     qualityScore,
+    recoveredFourthCorner: false,
   };
+}
+
+/**
+ * Detects the 4 concentric fiducial corner targets of an OMR sheet even when tilted up to ~45 deg,
+ * skewed in 3D perspective, crumpled, rotated 0..360 deg, unevenly lit, or missing 1 occluded corner.
+ */
+export function detectFiducialCorners(
+  sourceCanvas: HTMLCanvasElement
+): QuadDetectionResult {
+  const srcW = sourceCanvas.width;
+  const srcH = sourceCanvas.height;
+  if (srcW < 40 || srcH < 40) {
+    return { detected: false, corners: null, concentricCount: 0, areaRatio: 0, qualityScore: 0 };
+  }
+
+  const maxDim = 760;
+  const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+  const w = Math.max(40, Math.round(srcW * scale));
+  const h = Math.max(40, Math.round(srcH * scale));
+
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = w;
+  workCanvas.height = h;
+  const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+  if (!wCtx) {
+    return { detected: false, corners: null, concentricCount: 0, areaRatio: 0, qualityScore: 0 };
+  }
+  wCtx.drawImage(sourceCanvas, 0, 0, w, h);
+
+  const imgData = wCtx.getImageData(0, 0, w, h);
+  const gray = buildGrayscaleBuffer(imgData);
+  const integral = buildIntegralImage(gray, w, h);
+
+  // Pass 1: Crisp standard detection
+  const pass1 = runFiducialDetectionPass(gray, integral, w, h, scale, {
+    thresholdFactor: 0.86,
+    maxLum: 210,
+    windowScale: 0.04,
+    maxOppRatio: 2.15,
+    minAspect: 0.52,
+    maxAspect: 1.92,
+  });
+
+  if (pass1.detected && pass1.concentricCount >= 4 && !pass1.recoveredFourthCorner) {
+    return pass1;
+  }
+
+  // Pass 2: High-sensitivity pass for harsh fold shadows, glare, or extreme camera tilt (~45 deg)
+  const pass2 = runFiducialDetectionPass(gray, integral, w, h, scale, {
+    thresholdFactor: 0.91,
+    maxLum: 230,
+    windowScale: 0.055,
+    maxOppRatio: 2.55,
+    minAspect: 0.42,
+    maxAspect: 2.35,
+  });
+
+  if (!pass1.detected) return pass2;
+  if (!pass2.detected) return pass1;
+  if (pass2.concentricCount > pass1.concentricCount) return pass2;
+  if (pass2.concentricCount === pass1.concentricCount && pass2.qualityScore > pass1.qualityScore) return pass2;
+  return pass1;
+}
+
+/**
+ * Refines a detected fiducial corner to sub-pixel precision on the full-resolution source image
+ * by locking onto the weighted dark centroid of the concentric bullseye center dot.
+ */
+function refineFiducialCornerSubpixel(
+  srcImg: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  pt: OmrPoint
+): OmrPoint {
+  const cx0 = Math.round(pt.x);
+  const cy0 = Math.round(pt.y);
+  const rSearch = 12;
+  const x0 = Math.max(0, cx0 - rSearch);
+  const x1 = Math.min(srcW - 1, cx0 + rSearch);
+  const y0 = Math.max(0, cy0 - rSearch);
+  const y1 = Math.min(srcH - 1, cy0 + rSearch);
+  if (x1 <= x0 || y1 <= y0) return pt;
+
+  // Estimate local white annulus luminance
+  let maxLum = 0;
+  let minLum = 255;
+  for (let y = y0; y <= y1; y++) {
+    const rowOff = y * srcW;
+    for (let x = x0; x <= x1; x++) {
+      const idx = (rowOff + x) * 4;
+      const lum = 0.299 * srcImg[idx] + 0.587 * srcImg[idx + 1] + 0.114 * srcImg[idx + 2];
+      if (lum > maxLum) maxLum = lum;
+      if (lum < minLum) minLum = lum;
+    }
+  }
+  if (maxLum - minLum < 35) return pt;
+
+  const cutoff = minLum + (maxLum - minLum) * 0.42;
+  const innerR = 7.5;
+  let wSum = 0;
+  let wxSum = 0;
+  let wySum = 0;
+  for (let y = Math.max(0, cy0 - 8); y <= Math.min(srcH - 1, cy0 + 8); y++) {
+    const dy = y - pt.y;
+    const rowOff = y * srcW;
+    for (let x = Math.max(0, cx0 - 8); x <= Math.min(srcW - 1, cx0 + 8); x++) {
+      const dx = x - pt.x;
+      if (dx * dx + dy * dy > innerR * innerR) continue;
+      const idx = (rowOff + x) * 4;
+      const lum = 0.299 * srcImg[idx] + 0.587 * srcImg[idx + 1] + 0.114 * srcImg[idx + 2];
+      if (lum <= cutoff) {
+        const weight = cutoff - lum + 1;
+        wSum += weight;
+        wxSum += x * weight;
+        wySum += y * weight;
+      }
+    }
+  }
+
+  if (wSum <= 0) return pt;
+  const rx = wxSum / wSum;
+  const ry = wySum / wSum;
+  if (Math.hypot(rx - pt.x, ry - pt.y) > 4.5) return pt;
+  return { x: rx, y: ry };
 }
 
 function sampleSrcMeanLuminance(
@@ -566,6 +774,7 @@ export function warpPerspectiveToCanvas(
     return {
       warpedCanvas: fallbackCanvas,
       perspectiveCorrected: false,
+      recoveredFourthCorner: false,
       detectedOrientation: 0,
       quadDetection: quad,
     };
@@ -579,6 +788,7 @@ export function warpPerspectiveToCanvas(
     return {
       warpedCanvas: empty,
       perspectiveCorrected: false,
+      recoveredFourthCorner: false,
       detectedOrientation: 0,
       quadDetection: quad,
     };
@@ -594,7 +804,13 @@ export function warpPerspectiveToCanvas(
     { x: fiducials.bl.cx, y: fiducials.bl.cy },
   ];
   const canonAspect = (fiducials.tr.cx - fiducials.tl.cx) / (fiducials.bl.cy - fiducials.tl.cy);
-  const cwCorners = quad.corners;
+
+  // Refine detected (non-reconstructed) fiducial corners to sub-pixel precision on full-res image
+  const cwCorners: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = quad.corners.map((pt, idx) =>
+    quad.recoveredFourthCorner && quad.reconstructedIndex === idx
+      ? pt
+      : refineFiducialCornerSubpixel(srcImg, srcW, srcH, pt)
+  ) as [OmrPoint, OmrPoint, OmrPoint, OmrPoint];
 
   // Test all 4 cyclic corner mappings: pick the one aligning physical TL anchor to anchorProbes.tl
   let bestShift = 0;
@@ -642,6 +858,143 @@ export function warpPerspectiveToCanvas(
     bestH = computeHomography(canonicalCorners, cwCorners);
   }
 
+  // Perspective-Aware 4th-Corner Optimization:
+  // When 1 corner was occluded/folded and reconstructed by parallelogram completion,
+  // perspective skew (trapezoid foreshortening) shifts the true 4th corner away from the parallelogram point.
+  // Refine (Dx, Dy) directly against printed bubble rings in source image (<5ms, zero extra warp!).
+  if (quad.recoveredFourthCorner && quad.reconstructedIndex !== undefined && quad.reconstructedIndex >= 0 && bestH) {
+    const recSlot = (quad.reconstructedIndex - bestShift + 4) % 4;
+    const baseMappedSrc: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = [
+      { ...cwCorners[bestShift % 4] },
+      { ...cwCorners[(bestShift + 1) % 4] },
+      { ...cwCorners[(bestShift + 2) % 4] },
+      { ...cwCorners[(bestShift + 3) % 4] },
+    ];
+
+    // Sample up to 16 well-distributed bubbles (heavily weighted toward outer/lower rows)
+    const rows = geometry.answerRows;
+    const probeBubbles: Array<{ cx: number; cy: number; r: number }> = [];
+    const stride = Math.max(1, Math.floor(rows.length / 8));
+    for (let i = 0; i < rows.length; i += stride) {
+      const r = rows[i];
+      if (r.bubbles.length > 0) {
+        probeBubbles.push(r.bubbles[0]);
+        probeBubbles.push(r.bubbles[r.bubbles.length - 1]);
+      }
+    }
+    // Always include the very last row bubbles near bottom-right
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && lastRow.bubbles.length > 0) {
+      probeBubbles.push(lastRow.bubbles[0]);
+      probeBubbles.push(lastRow.bubbles[lastRow.bubbles.length - 1]);
+    }
+
+    const ringDirs: Array<[number, number]> = [
+      [1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707],
+      [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707],
+    ];
+    const readSrcLum = (x: number, y: number): number => {
+      const ix = Math.round(x);
+      const iy = Math.round(y);
+      if (ix < 0 || ix >= srcW || iy < 0 || iy >= srcH) return 245;
+      const o = (iy * srcW + ix) * 4;
+      return 0.299 * srcImg[o] + 0.587 * srcImg[o + 1] + 0.114 * srcImg[o + 2];
+    };
+
+    const scoreFourthCorner = (ox: number, oy: number): number => {
+      const cand: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = [
+        baseMappedSrc[0],
+        baseMappedSrc[1],
+        baseMappedSrc[2],
+        baseMappedSrc[3],
+      ];
+      cand[recSlot] = { x: baseMappedSrc[recSlot].x + ox, y: baseMappedSrc[recSlot].y + oy };
+      if (!isConvexQuad(cand)) return -1e9;
+      const hTry = computeHomography(canonicalCorners, cand);
+      if (!hTry) return -1e9;
+
+      let totalContrast = 0;
+      for (let i = 0; i < probeBubbles.length; i++) {
+        const b = probeBubbles[i];
+        let ringSum = 0;
+        for (let k = 0; k < ringDirs.length; k++) {
+          const sp = applyHomography(hTry, b.cx + ringDirs[k][0] * b.r, b.cy + ringDirs[k][1] * b.r);
+          ringSum += readSrcLum(sp.x, sp.y);
+        }
+        const topP = applyHomography(hTry, b.cx, b.cy - b.r * 1.45);
+        const botP = applyHomography(hTry, b.cx, b.cy + b.r * 1.45);
+        const outerLum = (readSrcLum(topP.x, topP.y) + readSrcLum(botP.x, botP.y)) * 0.5;
+        totalContrast += Math.max(0, outerLum - ringSum / ringDirs.length);
+      }
+      return totalContrast / Math.max(1, probeBubbles.length);
+    };
+
+    const sheetDiag = dist(baseMappedSrc[0], baseMappedSrc[2]);
+    const coarseSpan = Math.min(220, Math.max(100, Math.round(sheetDiag * 0.18)));
+    const coarseStep = Math.max(14, Math.round(coarseSpan / 7));
+
+    let bestOx = 0;
+    let bestOy = 0;
+    let bestFit = scoreFourthCorner(0, 0);
+
+    // Stage 1: Coarse search across perspective envelope
+    for (let oy = -coarseSpan; oy <= coarseSpan; oy += coarseStep) {
+      for (let ox = -coarseSpan; ox <= coarseSpan; ox += coarseStep) {
+        const sc = scoreFourthCorner(ox, oy);
+        if (sc > bestFit) {
+          bestFit = sc;
+          bestOx = ox;
+          bestOy = oy;
+        }
+      }
+    }
+
+    // Stage 2: Medium search around coarse peak
+    const medSpan = coarseStep;
+    const medStep = Math.max(4, Math.round(medSpan / 3));
+    const m0x = bestOx;
+    const m0y = bestOy;
+    for (let oy = m0y - medSpan; oy <= m0y + medSpan; oy += medStep) {
+      for (let ox = m0x - medSpan; ox <= m0x + medSpan; ox += medStep) {
+        const sc = scoreFourthCorner(ox, oy);
+        if (sc > bestFit) {
+          bestFit = sc;
+          bestOx = ox;
+          bestOy = oy;
+        }
+      }
+    }
+
+    // Stage 3: Fine 2px refinement
+    const f0x = bestOx;
+    const f0y = bestOy;
+    for (let oy = f0y - medStep; oy <= f0y + medStep; oy += 2) {
+      for (let ox = f0x - medStep; ox <= f0x + medStep; ox += 2) {
+        const sc = scoreFourthCorner(ox, oy);
+        if (sc > bestFit) {
+          bestFit = sc;
+          bestOx = ox;
+          bestOy = oy;
+        }
+      }
+    }
+
+    const refinedSrc: [OmrPoint, OmrPoint, OmrPoint, OmrPoint] = [
+      baseMappedSrc[0],
+      baseMappedSrc[1],
+      baseMappedSrc[2],
+      baseMappedSrc[3],
+    ];
+    refinedSrc[recSlot] = {
+      x: baseMappedSrc[recSlot].x + bestOx,
+      y: baseMappedSrc[recSlot].y + bestOy,
+    };
+    const refinedH = computeHomography(canonicalCorners, refinedSrc);
+    if (refinedH) {
+      bestH = refinedH;
+    }
+  }
+
   const warpedCanvas = document.createElement('canvas');
   warpedCanvas.width = dstW;
   warpedCanvas.height = dstH;
@@ -650,6 +1003,7 @@ export function warpPerspectiveToCanvas(
     return {
       warpedCanvas,
       perspectiveCorrected: false,
+      recoveredFourthCorner: false,
       detectedOrientation: 0,
       quadDetection: quad,
     };
@@ -721,6 +1075,7 @@ export function warpPerspectiveToCanvas(
   return {
     warpedCanvas,
     perspectiveCorrected: true,
+    recoveredFourthCorner: Boolean(quad.recoveredFourthCorner),
     detectedOrientation,
     quadDetection: quad,
   };
@@ -791,8 +1146,159 @@ export function decodeSheetQr(
 }
 
 /**
+ * Computes per-row local (dx, dy) micro-alignment offsets on the warped canvas to cancel
+ * non-planar paper deformation (crumples, folds, wave bends, or slight photocopy stretch).
+ * Locks onto the real printed circular bubble rings & inter-bubble white gaps, then applies
+ * vertical column-continuity smoothing so physical waves track smoothly with zero jitter.
+ */
+export function computeRowLocalAlignments(
+  imgData: Uint8ClampedArray,
+  width: number,
+  height: number,
+  geometry: UnifiedOmrGeometry
+): Map<number, RowAlignmentOffset> {
+  const result = new Map<number, RowAlignmentOffset>();
+  if (imgData.length === 0 || geometry.answerRows.length === 0) return result;
+
+  const sampleLum = (x: number, y: number): number => {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    if (ix < 0 || ix >= width || iy < 0 || iy >= height) return 245;
+    const idx = (iy * width + ix) * 4;
+    return 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+  };
+
+  // Precompute 8 unit-circle perimeter directions for crisp ring lock
+  const ringDirs: Array<[number, number]> = [
+    [1, 0], [0.707, 0.707], [0, 1], [-0.707, 0.707],
+    [-1, 0], [-0.707, -0.707], [0, -1], [0.707, -0.707],
+  ];
+
+  const maxShiftX = Math.min(12, Math.max(6, Math.floor(geometry.choicePitch * 0.34)));
+  const maxShiftY = Math.min(10, Math.max(5, Math.floor(geometry.rowPitch * 0.32)));
+
+  const scoreRowShift = (row: UnifiedOmrGeometry['answerRows'][number], dx: number, dy: number): number => {
+    let ringDarkSum = 0;
+    let gapLightSum = 0;
+    let gapCount = 0;
+    const r = row.bubbles[0]?.r ?? geometry.bubbleRadius;
+
+    for (let bi = 0; bi < row.bubbles.length; bi++) {
+      const b = row.bubbles[bi];
+      const cx = b.cx + dx;
+      const cy = b.cy + dy;
+
+      // Perimeter ring darkness: printed circles (empty or filled) are darker right at radius r
+      let pSum = 0;
+      for (let k = 0; k < ringDirs.length; k++) {
+        pSum += sampleLum(cx + ringDirs[k][0] * r, cy + ringDirs[k][1] * r);
+      }
+      const ringLum = pSum / ringDirs.length;
+
+      // White paper directly outside bubble (top/bottom at 1.42*r)
+      const outerLum =
+        (sampleLum(cx, cy - r * 1.42) + sampleLum(cx, cy + r * 1.42)) * 0.5;
+      ringDarkSum += Math.max(0, outerLum - ringLum);
+
+      // Inter-bubble horizontal gap should be bright paper
+      if (bi + 1 < row.bubbles.length) {
+        const midX = (cx + (row.bubbles[bi + 1].cx + dx)) * 0.5;
+        gapLightSum += sampleLum(midX, cy);
+        gapCount++;
+      }
+    }
+
+    const avgRingContrast = ringDarkSum / Math.max(1, row.bubbles.length);
+    const avgGapLum = gapCount > 0 ? gapLightSum / gapCount : 240;
+    // Gentle distance prior prevents flat sheets from drifting away from (0, 0)
+    const distPenalty = (dx * dx + dy * dy) * 0.14;
+    return avgRingContrast + (avgGapLum - 180) * 0.18 - distPenalty;
+  };
+
+  // Group rows by column so we can smooth vertical fold continuity within each column
+  const byCol = new Map<number, UnifiedOmrGeometry['answerRows']>();
+  for (const row of geometry.answerRows) {
+    const arr = byCol.get(row.columnIndex) || [];
+    arr.push(row);
+    byCol.set(row.columnIndex, arr);
+  }
+
+  for (const colRows of byCol.values()) {
+    colRows.sort((a, b) => a.rowInColumn - b.rowInColumn);
+    const rawOffsets: RowAlignmentOffset[] = [];
+
+    for (const row of colRows) {
+      const baseScore = scoreRowShift(row, 0, 0);
+      let bestDx = 0;
+      let bestDy = 0;
+      let bestScore = baseScore;
+
+      // Coarse 2px grid search
+      for (let dy = -maxShiftY; dy <= maxShiftY; dy += 2) {
+        for (let dx = -maxShiftX; dx <= maxShiftX; dx += 2) {
+          const s = scoreRowShift(row, dx, dy);
+          if (s > bestScore) {
+            bestScore = s;
+            bestDx = dx;
+            bestDy = dy;
+          }
+        }
+      }
+
+      // Fine 1px local refinement around coarse winner
+      const cDx = bestDx;
+      const cDy = bestDy;
+      for (let dy = cDy - 1; dy <= cDy + 1; dy += 1) {
+        for (let dx = cDx - 1; dx <= cDx + 1; dx += 1) {
+          if (Math.abs(dx) > maxShiftX || Math.abs(dy) > maxShiftY) continue;
+          const s = scoreRowShift(row, dx, dy);
+          if (s > bestScore) {
+            bestScore = s;
+            bestDx = dx;
+            bestDy = dy;
+          }
+        }
+      }
+
+      // Only accept non-zero shift if it meaningfully improves ring lock over (0, 0)
+      const improvement = bestScore - baseScore;
+      if (improvement < 4.5) {
+        rawOffsets.push({ dx: 0, dy: 0, confidence: 1 });
+      } else {
+        rawOffsets.push({
+          dx: bestDx,
+          dy: bestDy,
+          confidence: Math.min(1, 0.55 + improvement / 40),
+        });
+      }
+    }
+
+    // 3-row continuity smoothing (paper folds deform smoothly across neighboring rows)
+    for (let i = 0; i < colRows.length; i++) {
+      const prev = rawOffsets[Math.max(0, i - 1)];
+      const cur = rawOffsets[i];
+      const next = rawOffsets[Math.min(colRows.length - 1, i + 1)];
+      const smoothDx = Math.round((prev.dx * 0.22 + cur.dx * 0.56 + next.dx * 0.22) * 10) / 10;
+      const smoothDy = Math.round((prev.dy * 0.22 + cur.dy * 0.56 + next.dy * 0.22) * 10) / 10;
+
+      // Snap tiny sub-1px jitter to 0
+      const finalDx = Math.abs(smoothDx) < 1.1 ? 0 : smoothDx;
+      const finalDy = Math.abs(smoothDy) < 1.1 ? 0 : smoothDy;
+      result.set(colRows[i].questionNumber, {
+        dx: finalDx,
+        dy: finalDy,
+        confidence: cur.confidence,
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
  * Samples a single circular bubble using local surrounding paper reference (85th percentile ring)
- * to eliminate uneven lighting, desk shadows, and faded print contrast.
+ * to eliminate uneven lighting, desk shadows, fold creases, and faded print contrast.
+ * Detects solid 2B shading, lighter pencil, AND high-contrast pen X/check strokes.
  */
 export function sampleBubbleLocalContrast(
   imgData: Uint8ClampedArray,
@@ -841,20 +1347,28 @@ export function sampleBubbleLocalContrast(
     localPaperLum = ringLums[Math.min(ringLums.length - 1, Math.floor(ringLums.length * 0.85))];
   }
 
-  const effectivePaper = Math.max(100, localPaperLum);
+  const effectivePaper = Math.max(85, localPaperLum);
   const darkCutoff = effectivePaper * 0.77;
+  const boldStrokeCutoff = effectivePaper * 0.58;
   let darkCount = 0;
+  let boldStrokeCount = 0;
   let dropSum = 0;
 
   for (let i = 0; i < coreLums.length; i++) {
     const lum = coreLums[i];
     if (lum < darkCutoff) darkCount++;
+    if (lum < boldStrokeCutoff) boldStrokeCount++;
     dropSum += Math.max(0, (effectivePaper - lum) / effectivePaper);
   }
 
   const darkFrac = darkCount / coreLums.length;
+  const boldFrac = boldStrokeCount / coreLums.length;
   const meanDrop = dropSum / coreLums.length;
-  const fillScore = Math.min(1, 0.52 * Math.min(1, meanDrop * 2.15) + 0.48 * darkFrac);
+  // Combines solid shading density + bold ink stroke boost (handles pen X/check marks cleanly)
+  const fillScore = Math.min(
+    1,
+    0.48 * Math.min(1, meanDrop * 2.15) + 0.42 * darkFrac + 0.22 * Math.min(1, boldFrac * 2.4)
+  );
 
   return Math.round(fillScore * 1000) / 1000;
 }
@@ -871,6 +1385,7 @@ export function renderAnnotatedOverlay(
     choiceKeys?: string[];
     detectedIdBubbles?: Array<{ cx: number; cy: number; r: number }>;
     detectedSetBubble?: { cx: number; cy: number; r: number } | null;
+    rowAlignments?: Map<number, RowAlignmentOffset>;
   }
 ): string {
   const maxWidth = 760;
@@ -906,11 +1421,14 @@ export function renderAnnotatedOverlay(
     ctx.stroke();
   }
 
-  // Highlight answer choices per question
+  // Highlight answer choices per question (respecting local crumple micro-alignment offsets)
   const detailMap = new Map(answersDetail.map((d) => [d.questionNumber, d]));
   for (const row of geometry.answerRows) {
     const detail = detailMap.get(row.questionNumber);
     if (!detail) continue;
+    const align = options?.rowAlignments?.get(row.questionNumber);
+    const adx = align?.dx ?? 0;
+    const ady = align?.dy ?? 0;
 
     const acceptedSet = new Set(
       detail.acceptedChoices && detail.acceptedChoices.length > 0
@@ -925,7 +1443,7 @@ export function renderAnnotatedOverlay(
           ctx.strokeStyle = '#0ea5e9';
           ctx.lineWidth = 2.8;
           ctx.beginPath();
-          ctx.arc(b.cx, b.cy, b.r + 3, 0, Math.PI * 2);
+          ctx.arc(b.cx + adx, b.cy + ady, b.r + 3, 0, Math.PI * 2);
           ctx.stroke();
         }
       });
@@ -936,18 +1454,20 @@ export function renderAnnotatedOverlay(
       const key = choiceKeys[b.choiceIndex];
       const isDetected = detail.detectedChoice === key;
       const isAcceptedKey = acceptedSet.has(key);
+      const bx = b.cx + adx;
+      const by = b.cy + ady;
 
       if (isDetected && detail.isCorrect) {
         ctx.strokeStyle = '#10b981'; // Green ring: correct!
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(b.cx, b.cy, b.r + 3, 0, Math.PI * 2);
+        ctx.arc(bx, by, b.r + 3, 0, Math.PI * 2);
         ctx.stroke();
       } else if (isDetected && !detail.isCorrect) {
         ctx.strokeStyle = '#ef4444'; // Red ring: student wrong choice
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(b.cx, b.cy, b.r + 3, 0, Math.PI * 2);
+        ctx.arc(bx, by, b.r + 3, 0, Math.PI * 2);
         ctx.stroke();
       } else if (!detail.isCorrect && isAcceptedKey) {
         ctx.save();
@@ -955,7 +1475,7 @@ export function renderAnnotatedOverlay(
         ctx.lineWidth = 2.4;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
-        ctx.arc(b.cx, b.cy, b.r + 3, 0, Math.PI * 2);
+        ctx.arc(bx, by, b.r + 3, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -977,6 +1497,8 @@ export function distortCanvasPerspective(
     perspectiveSkew?: number;
     rotation?: 0 | 90 | 180 | 270;
     shadowGradient?: boolean;
+    crumpleWave?: number; // px of 2D paper fold/wave displacement + crease shading
+    occludeCorner?: 'tl' | 'tr' | 'br' | 'bl' | false; // simulate thumb/clip covering 1 corner
   }
 ): HTMLCanvasElement {
   const baseCanvas = document.createElement('canvas');
@@ -1053,17 +1575,35 @@ export function distortCanvasPerspective(
   const outImg = oCtx.getImageData(0, 0, outW, outH);
   const oData = outImg.data;
   const shadowEnabled = options?.shadowGradient !== false;
+  const crumpleAmp = options?.crumpleWave ?? 0;
 
   for (let y = 0; y < outH; y++) {
     for (let x = 0; x < outW; x++) {
       const sp = applyHomography(invH, x, y);
-      const sx = Math.round(sp.x);
-      const sy = Math.round(sp.y);
+      let sxFloat = sp.x;
+      let syFloat = sp.y;
+
+      // Apply realistic 2D paper crumple/fold wave inside sheet interior (tapered near 4 corners)
+      let creaseShade = 1;
+      if (crumpleAmp > 0 && sxFloat >= 0 && sxFloat < bw && syFloat >= 0 && syFloat < bh) {
+        const nx = sxFloat / bw;
+        const ny = syFloat / bh;
+        const interiorMask = Math.sin(nx * Math.PI) * Math.sin(ny * Math.PI);
+        const waveX = Math.sin(ny * Math.PI * 2.5 + nx * 1.4) * crumpleAmp * interiorMask;
+        const waveY = Math.cos(nx * Math.PI * 2.0 + ny * 1.8) * (crumpleAmp * 0.8) * interiorMask;
+        sxFloat += waveX;
+        syFloat += waveY;
+        // Simulate subtle light/dark crease ridges along fold waves
+        creaseShade = 1 - 0.14 * Math.abs(Math.sin(ny * Math.PI * 3.0 + nx * 2.2)) * interiorMask;
+      }
+
+      const sx = Math.round(sxFloat);
+      const sy = Math.round(syFloat);
       if (sx < 0 || sx >= bw || sy < 0 || sy >= bh) continue;
 
       const sIdx = (sy * bw + sx) * 4;
       const dIdx = (y * outW + x) * 4;
-      const shade = shadowEnabled ? 1 - ((x / outW) * 0.16 + (y / outH) * 0.12) : 1;
+      const shade = (shadowEnabled ? 1 - ((x / outW) * 0.18 + (y / outH) * 0.14) : 1) * creaseShade;
       oData[dIdx] = Math.round(bImg[sIdx] * shade);
       oData[dIdx + 1] = Math.round(bImg[sIdx + 1] * shade);
       oData[dIdx + 2] = Math.round(bImg[sIdx + 2] * shade);
@@ -1072,5 +1612,21 @@ export function distortCanvasPerspective(
   }
 
   oCtx.putImageData(outImg, 0, 0);
+
+  // Optionally simulate a thumb / paperclip occluding one corner fiducial
+  if (options?.occludeCorner) {
+    const cornerIdx =
+      options.occludeCorner === 'tl' ? 0 : options.occludeCorner === 'tr' ? 1 : options.occludeCorner === 'br' ? 2 : 3;
+    const cornerPt = dstCorners[cornerIdx];
+    const inwardX = cornerPt.x + (cx - cornerPt.x) * 0.10;
+    const inwardY = cornerPt.y + (cy - cornerPt.y) * 0.10;
+    oCtx.save();
+    oCtx.fillStyle = '#d6a98b';
+    oCtx.beginPath();
+    oCtx.ellipse(inwardX, inwardY, 56, 42, Math.atan2(cy - cornerPt.y, cx - cornerPt.x), 0, Math.PI * 2);
+    oCtx.fill();
+    oCtx.restore();
+  }
+
   return outCanvas;
 }

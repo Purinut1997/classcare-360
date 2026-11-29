@@ -131,6 +131,9 @@ export interface ScannedExamResult {
   detectedQrPayload?: Record<string, unknown> | null;
   annotatedOverlayUrl?: string;
   perspectiveCorrected?: boolean;
+  recoveredFourthCorner?: boolean;
+  crumpleAlignedRows?: number;
+  cornerQualityScore?: number;
   usedAiFallback?: boolean;
   isSimulation?: boolean; // Synthetic test sheets must never be written to the gradebook.
   savedAssessmentId?: string | null;
