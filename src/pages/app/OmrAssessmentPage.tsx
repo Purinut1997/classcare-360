@@ -4,15 +4,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
+  BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Cloud,
   FileEdit,
-  FileText,
+  FolderOpen,
   GraduationCap,
+  Home,
+  KeyRound,
   MonitorPlay,
-  Sliders,
+  Plus,
+  Settings2,
   Smartphone,
   Users,
   Printer,
@@ -21,10 +26,17 @@ import {
   X,
   Copy,
   Check as CheckIcon,
+  Zap,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { AppSessionContext } from '../../types/core';
-import type { AnswerSheetConfig, ExamBankTemplate, ScannedExamResult } from '../../types/omr';
+import type {
+  AnswerSheetConfig,
+  ChoiceLabelType,
+  ExamBankTemplate,
+  ScannedExamResult,
+  ShortAnswerStrictness,
+} from '../../types/omr';
 import { regradeScannedResults } from '../../lib/omrEngine';
 import { writeAuditLog } from '../../lib/auditLog';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
@@ -34,7 +46,11 @@ import type { OnlineExamMode } from '../../lib/hybridExamService';
 import { EvidenceVaultSection } from '../../components/shared/EvidenceVaultSection';
 import { DEMO_PRIMARY_CLASSROOMS, DEMO_PRIMARY_STUDENTS } from '../../data/p5MasterTemplate';
 import { AnswerSheetDesigner } from '../../components/omr/AnswerSheetDesigner';
-import { ExamAuthoringStudio } from '../../components/omr/ExamAuthoringStudio';
+import { ExamAuthoringStudio, type StudioEditorMode } from '../../components/omr/ExamAuthoringStudio';
+import {
+  CuteAllGradedIllustration,
+  CuteExamNotebookIllustration,
+} from '../../components/omr/ExamCuteIllustrations';
 import { LiveQuizHostPanel } from '../../components/omr/LiveQuizHostPanel';
 import { OmrScanner, type OmrAssessmentOption } from '../../components/omr/OmrScanner';
 import { OmrItemAnalysis } from '../../components/omr/OmrItemAnalysis';
@@ -51,26 +67,30 @@ interface OmrAssessmentPageProps {
   session: AppSessionContext | null;
 }
 
-type OmrTabKey = 'studio' | 'designer' | 'scanner' | 'live' | 'analysis';
+type OmrTabKey = 'hub' | 'studio' | 'designer' | 'scanner' | 'live' | 'analysis';
 
 export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawOmrTab = searchParams.get('omrTab');
   const currentTab: OmrTabKey =
+    rawOmrTab === 'hub' ||
     rawOmrTab === 'studio' ||
     rawOmrTab === 'designer' ||
     rawOmrTab === 'scanner' ||
     rawOmrTab === 'live' ||
     rawOmrTab === 'analysis'
       ? rawOmrTab
-      : 'scanner';
+      : 'hub';
   const urlClassroomId = searchParams.get('classroomId') || '';
   const urlSubjectName = searchParams.get('subjectName') || '';
   const urlAssessmentId = searchParams.get('assessmentId') || '';
   const appliedDeepLinkRef = useRef<string>('');
   const [designerSubTab, setDesignerSubTab] = useState<'settings' | 'answer_key' | 'preview'>('settings');
+  const [studioInitialMode, setStudioInitialMode] = useState<StudioEditorMode>('quick_key');
   const [scannerSettingsRequest, setScannerSettingsRequest] = useState(0);
   const [livePreferredMode, setLivePreferredMode] = useState<OnlineExamMode>('mobile_exam');
+  const [isSettingsDrawerOpen, setIsSettingsDrawerOpen] = useState(false);
+  const [isExamPickerOpen, setIsExamPickerOpen] = useState(false);
 
   // Classroom & Students Data
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string; grade_level?: string }>>([]);
@@ -760,120 +780,420 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const handleCreateNewExam = (startMode: StudioEditorMode) => {
+    const totalQ = 20;
+    const defaultKeys: Record<number, string> = {};
+    const defaultPoints: Record<number, number> = {};
+    for (let i = 1; i <= totalQ; i++) {
+      defaultKeys[i] = 'A';
+      defaultPoints[i] = 1;
+    }
+    setConfig({
+      ...config,
+      id: `omr-exam-${Date.now()}`,
+      title: startMode === 'quick_key' ? 'ชุดเฉลย OMR ใหม่ (20 ข้อ)' : 'แบบทดสอบใหม่',
+      examDate: new Date().toISOString().slice(0, 10),
+      totalQuestions: totalQ,
+      choicesCount: 4,
+      choiceLabelType: 'THAI',
+      answerKeys: defaultKeys,
+      pointsPerQuestion: defaultPoints,
+      questions: [],
+      totalScore: totalQ,
+    });
+    setStudioInitialMode(startMode);
+    setIsExamPickerOpen(false);
+    setOmrTab('studio');
+    setToastMessage(
+      startMode === 'quick_key'
+        ? 'สร้างชุดเฉลย OMR ใหม่พร้อมตั้งเฉลยทันที!'
+        : 'สร้างชุดข้อสอบใหม่เรียบร้อยแล้ว เริ่มพิมพ์โจทย์หรือให้ AI ช่วยสร้างได้เลย',
+    );
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
   const readiness = getExamReadiness(config);
-  const confirmedResults = sessionResults.filter((result) => result.status === 'confirmed' && !result.isSimulation);
+  const realResults = sessionResults.filter((result) => !result.isSimulation);
+  const confirmedResults = realResults.filter((result) => result.status === 'confirmed');
+  const syncedResultsCount = realResults.filter((result) => result.isSavedToGradebook).length;
+  const averagePercent = useMemo(() => {
+    if (confirmedResults.length === 0 || config.totalScore <= 0) return 0;
+    const avgScore =
+      confirmedResults.reduce((sum, r) => sum + r.totalScore, 0) / confirmedResults.length;
+    return Math.round((avgScore / config.totalScore) * 100);
+  }, [confirmedResults, config.totalScore]);
+
+  const isRunStage = currentTab === 'designer' || currentTab === 'scanner' || currentTab === 'live';
+  const strictness: ShortAnswerStrictness = config.shortAnswerStrictness || 'normal';
 
   return (
-    <main className="app-page exam-workspace-root space-y-4 pb-24">
+    <main className="app-page exam-workspace-root mx-auto max-w-[1140px] space-y-3.5 pb-24">
       {/* Toast Alert */}
       {toastMessage && (
-        <div className="print:hidden omr-no-print fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-xs font-bold text-white shadow-xl animate-in slide-in-from-top-2">
-          <CheckCircle2 size={16} className="text-emerald-400" />
+        <div className="print:hidden omr-no-print fixed top-4 right-4 z-50 flex items-center gap-2 rounded-full bg-[#1f2924] px-4 py-2.5 text-xs font-bold text-white shadow-xl animate-in slide-in-from-top-2">
+          <CheckCircle2 size={15} className="text-emerald-400" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      <header className="exam-workspace-hero print:hidden omr-no-print">
-        <div className="exam-workspace-heading">
-          <div className="exam-notebook" aria-hidden="true"><FileEdit size={28} strokeWidth={1.5} /><span /></div>
-          <div><p className="exam-eyebrow">ห้องทำงานข้อสอบของคุณครู</p><h1>สร้างข้อสอบและตรวจคำตอบ</h1><p className="exam-description">เตรียมโจทย์ พิมพ์แจก ตรวจคำตอบ และเก็บคะแนนในที่เดียว</p></div>
+      {/* SINGLE-ROW FLOATING PILL TOP BAR (Harmonized with "วันนี้ | สถิติห้อง | เมนูทั้งหมด") */}
+      <nav
+        aria-label="แถบนำทางระบบข้อสอบ"
+        className="exam-top-bar print:hidden omr-no-print"
+      >
+        <div className="exam-pill-nav" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'hub'}
+            onClick={() => setOmrTab('hub')}
+            className={`exam-pill-tab ${currentTab === 'hub' ? 'is-active' : ''}`}
+          >
+            <Home size={14} aria-hidden="true" />
+            <span>ภาพรวม</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'studio'}
+            onClick={() => setOmrTab('studio')}
+            className={`exam-pill-tab ${currentTab === 'studio' ? 'is-active' : ''}`}
+          >
+            <FileEdit size={14} aria-hidden="true" />
+            <span>1. เตรียมข้อสอบ</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isRunStage}
+            onClick={() => setOmrTab(isRunStage ? currentTab : 'scanner')}
+            className={`exam-pill-tab ${isRunStage ? 'is-active' : ''}`}
+          >
+            <Camera size={14} aria-hidden="true" />
+            <span>2. จัดสอบ &amp; ตรวจ</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={currentTab === 'analysis'}
+            onClick={() => setOmrTab('analysis')}
+            className={`exam-pill-tab ${currentTab === 'analysis' ? 'is-active' : ''}`}
+          >
+            <BarChart3 size={14} aria-hidden="true" />
+            <span>3. ผล &amp; วิเคราะห์</span>
+            {confirmedResults.length > 0 ? (
+              <span className="rounded-full bg-[#2f7d5b] px-1.5 py-0.2 text-[10px] font-extrabold text-white">
+                {confirmedResults.length}
+              </span>
+            ) : null}
+          </button>
         </div>
-        <div className="exam-hero-actions">
-          <button type="button" className="exam-action exam-action-primary" onClick={() => setOmrTab('studio')}><FileEdit size={16} />เขียนข้อสอบ</button>
-          <button type="button" className="exam-action" onClick={() => { setDesignerSubTab('preview'); setOmrTab('designer'); }}><Printer size={16} />พิมพ์กระดาษ</button>
-          <details className="exam-more-tools"><summary className="exam-action">เพิ่มเติม<Sliders size={15} /></summary><div>
-            <button type="button" onClick={handleOpenMobileHandoff}><Smartphone size={16} />เปิดตรวจบนมือถือ</button>
-            <a href={withDemoContext('/app/dashboard?view=scores', window.location.search)}><GraduationCap size={16} />เปิดสมุดคะแนน</a>
-          </div></details>
-        </div>
-      </header>
 
-      <section className="exam-readiness print:hidden omr-no-print" aria-label="ความพร้อมของข้อสอบ">
-        <button type="button" onClick={() => { setDesignerSubTab('answer_key'); setOmrTab('designer'); }}><span className={`exam-readiness-dot ${readiness.ready ? 'is-ready' : 'is-pending'}`} /><span><strong>เฉลย {readiness.keyedCount}/{config.totalQuestions} ข้อ</strong><small>{readiness.ready ? `${readiness.points} คะแนน · พร้อมตรวจคำตอบ` : readiness.issues[0]}</small></span><ChevronRight size={15} /></button>
-        <button type="button" onClick={() => { setScannerSettingsRequest((value) => value + 1); setOmrTab('scanner'); }}><Users size={18} /><span><strong>{activeClassroomName || 'เลือกห้องเรียน'}</strong><small>{selectedAssessmentId ? 'เชื่อมช่องคะแนนแล้ว' : 'เลือกช่องคะแนนได้ในหน้าตรวจ'}</small></span><ChevronRight size={15} /></button>
-        <button type="button" onClick={() => setOmrTab('analysis')}><BarChart3 size={18} /><span><strong>ทวนผลแล้ว {confirmedResults.length} แผ่น</strong><small>บันทึกคะแนนแล้ว {sessionResults.filter((result) => result.isSavedToGradebook).length} แผ่น</small></span><ChevronRight size={15} /></button>
-      </section>
+        {/* Right Quick Selector Pills */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsExamPickerOpen(true)}
+            title="เปลี่ยนชุดข้อสอบ หรือสร้างชุดใหม่"
+            className="inline-flex h-9 max-w-[220px] items-center gap-1.5 rounded-full border border-[#e5e8e1] bg-white px-3.5 text-xs font-extrabold text-[#1f2924] shadow-2xs transition hover:border-[#bfe0cd] hover:bg-[#f7fbf8]"
+          >
+            <FolderOpen size={14} className="shrink-0 text-[#c7741a]" aria-hidden="true" />
+            <span className="truncate">{config.title || 'เลือกชุดข้อสอบ'}</span>
+            <ChevronDown size={13} className="shrink-0 text-[#75827a]" aria-hidden="true" />
+          </button>
 
-      {/* Main Tabs Navigation (5-Step Hybrid Exam Workflow: Studio -> Paper OMR -> Scan -> Mobile/Live -> Analysis) */}
-      <div className="exam-workflow-tabs print:hidden omr-no-print">
-        <div className="exam-workflow-tab-list">
-          {[
-            {
-              key: 'studio' as OmrTabKey,
-              step: '1',
-              label: 'เขียนข้อสอบ',
-              sub: 'ปรนัย/ตอบสั้น/AI',
-              icon: FileEdit,
-            },
-            {
-              key: 'designer' as OmrTabKey,
-              step: '2',
-              label: 'กระดาษ OMR',
-              sub: 'ออกแบบ & พิมพ์ A4',
-              icon: FileText,
-            },
-            {
-              key: 'scanner' as OmrTabKey,
-              step: '3',
-              label: 'ตรวจกระดาษ OMR',
-              sub: 'สแกนกล้อง & AI',
-              icon: Camera,
-            },
-            {
-              key: 'live' as OmrTabKey,
-              step: '4',
-              label: 'สอบมือถือ & ควิซสด',
-              sub: 'PIN 6 หลัก / QR',
-              icon: MonitorPlay,
-            },
-            {
-              key: 'analysis' as OmrTabKey,
-              step: '5',
-              label: 'วิเคราะห์ผล',
-              sub: 'ความยากง่ายรายข้อ',
-              icon: BarChart3,
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = currentTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setOmrTab(tab.key)}
-                aria-pressed={isActive}
-                className={`exam-workflow-tab flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
-                  isActive
-                    ? 'is-active border-[#BFDCCB] bg-[#EAF4EE] text-[#24563C]'
-                    : 'border-[#E5E8E1] bg-[#FAFBF9] text-[#1F2924] hover:border-[#BFE0CD] hover:bg-[#E6F4EC]/50'
-                }`}
+          {classrooms.length > 0 ? (
+            <label className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#f2dc9b] bg-[#fffaf0] px-3 text-xs font-extrabold text-[#7d5207] shadow-2xs">
+              <span aria-hidden="true">★</span>
+              <select
+                aria-label="เลือกห้องเรียน"
+                value={selectedClassroomId}
+                onChange={(e) => setSelectedClassroomId(e.target.value)}
+                className="bg-transparent font-extrabold text-[#1f2924] outline-none"
               >
+                {classrooms.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => setIsSettingsDrawerOpen(true)}
+            title="ตั้งค่าชุดข้อสอบทั้งฉบับ"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#e5e8e1] bg-white px-3 text-xs font-bold text-[#4c5751] shadow-2xs transition hover:bg-[#f5f7f3]"
+          >
+            <Settings2 size={14} aria-hidden="true" />
+            <span className="hidden sm:inline">ตั้งค่า</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* ===================================================================== */}
+      {/* TAB: HUB — SOFT BENTO OVERVIEW (Same adorable vibe as "วันนี้" page!) */}
+      {/* ===================================================================== */}
+      {currentTab === 'hub' ? (
+        <div className="space-y-3.5">
+          {/* ROW 1: Dual Bento Hero (Active Exam Spotlight 7 cols + My Exam Bank 5 cols) */}
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+            {/* Left Hero Card: Current Exam Spotlight */}
+            <section className="exam-bento-card flex min-h-[250px] flex-col items-center justify-center p-6 text-center lg:col-span-7">
+              <CuteExamNotebookIllustration className="mb-1.5" />
+              <h1 className="font-display text-xl font-extrabold tracking-tight text-[#1f2924] sm:text-[22px]">
+                {config.title || 'ชุดข้อสอบของคุณครู'}
+              </h1>
+              <p className="mt-1 text-xs font-semibold text-[#75827a]">
+                วิชา{config.subjectName || 'ทั่วไป'} · ห้อง {activeClassroomName || 'ทุกห้อง'} ·{' '}
+                {config.totalQuestions} ข้อ · {readiness.points} คะแนน
+              </p>
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
                 <span
-                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-black ${
-                    isActive ? 'bg-[#D7EBDD] text-[#24563C]' : 'bg-white border border-[#DCE3D7] text-[#1C573D]'
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                    readiness.ready
+                      ? 'border-[#bfe0cd] bg-[#eaf5ef] text-[#1c573d]'
+                      : 'border-[#f2dc9b] bg-[#fffaf0] text-[#946208]'
                   }`}
                 >
-                  <Icon size={17} aria-hidden="true" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-extrabold">
-                    {tab.step}. {tab.label}
-                  </span>
                   <span
-                    className={`block truncate text-[10px] font-semibold ${
-                      isActive ? 'text-[#527460]' : 'text-[#75827a]'
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      readiness.ready ? 'bg-[#2f7d5b]' : 'bg-[#d98b26]'
+                    }`}
+                  />
+                  {readiness.ready
+                    ? `เฉลยครบ ${readiness.keyedCount}/${config.totalQuestions} ข้อ · พร้อมใช้งาน`
+                    : `ตั้งเฉลยแล้ว ${readiness.keyedCount}/${config.totalQuestions} ข้อ`}
+                </span>
+                {selectedAssessmentId ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cfe4fc] bg-[#eaf4ff] px-3 py-1 text-xs font-bold text-[#1d4ed8]">
+                    เชื่อมช่องคะแนน ปพ.๕ แล้ว
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioInitialMode('quick_key');
+                    setOmrTab('studio');
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#eaf5ef] px-4 text-xs font-extrabold text-[#1c573d] transition hover:brightness-95"
+                >
+                  <Zap size={14} aria-hidden="true" />
+                  <span>ตั้งเฉลย / แก้โจทย์</span>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOmrTab('scanner')}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#2f7d5b] px-4.5 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105"
+                >
+                  <Camera size={14} aria-hidden="true" />
+                  <span>เริ่มสแกนตรวจ OMR</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Right Hero Card: My Exam Bank (Quick Switcher) */}
+            <section className="exam-bento-card flex min-h-[250px] flex-col justify-between p-5 lg:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
+                    <BookOpen size={14} aria-hidden="true" />
+                  </span>
+                  <span className="truncate text-[14px] font-extrabold text-[#1f2924]">
+                    คลังข้อสอบของฉัน
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsExamPickerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#eaf5ef] px-2.5 py-1 text-xs font-extrabold text-[#1c573d] transition hover:brightness-95"
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>สร้างชุดใหม่</span>
+                </button>
+              </div>
+
+              <div className="my-3 divide-y divide-[#f2f4f0]">
+                {bankTemplates.slice(0, 3).map((tpl) => {
+                  const isCurrent = tpl.id === config.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => handleSelectTemplate(tpl)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2.5 text-left transition ${
+                        isCurrent ? 'bg-[#eaf5ef]/70' : 'hover:bg-[#fafbf9]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
+                        <p className="mt-0.5 truncate text-[11px] font-medium text-[#75827a]">
+                          {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                        </p>
+                      </div>
+                      {isCurrent ? (
+                        <span className="shrink-0 rounded-full bg-[#2f7d5b] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          กำลังใช้
+                        </span>
+                      ) : (
+                        <span className="shrink-0 text-xs font-bold text-[#5c6861]">เปิด ›</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[#eff1ec] pt-2.5 text-[11px] font-semibold text-[#75827a]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Cloud size={13} className="text-[#2f7d5b]" aria-hidden="true" />
+                  {isCloudSynced ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกอัตโนมัติในเครื่อง'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void refreshCloudExams()}
+                  disabled={isSyncingCloud}
+                  className="inline-flex items-center gap-1 font-bold text-[#1c573d] hover:underline"
+                >
+                  <RefreshCw size={11} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
+                  <span>ดูทั้งหมด ({bankTemplates.length}) ›</span>
+                </button>
+              </div>
+            </section>
+          </div>
+
+          {/* ROW 2: 4 Pastel Quick-Action Bento Cards (Same visual rhythm as TodayBentoDashboard!) */}
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            {/* Card 1: Quick Answer Key */}
+            <button
+              type="button"
+              onClick={() => {
+                setStudioInitialMode('quick_key');
+                setOmrTab('studio');
+              }}
+              className="exam-bento-card group flex flex-col justify-between p-4 text-left transition hover:-translate-y-0.5 hover:border-[#f2dc9b]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
+                    <KeyRound size={14} aria-hidden="true" />
+                  </span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">ตั้งเฉลยด่วน</span>
+                </div>
+                <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
+              </div>
+              <div className="my-3 flex items-center gap-1.5">
+                {['ก', 'ข', 'ค', 'ง'].map((ch, i) => (
+                  <span
+                    key={ch}
+                    className={`grid h-7 w-7 place-items-center rounded-full text-[11px] font-extrabold ${
+                      i === 0
+                        ? 'bg-[#2f7d5b] text-white'
+                        : 'border border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861]'
                     }`}
                   >
-                    {tab.sub}
+                    {ch}
                   </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                ))}
+              </div>
+              <p className="text-[11px] font-semibold text-[#75827a]">
+                เฉลยแล้ว {readiness.keyedCount}/{config.totalQuestions} ข้อ · เสร็จใน 30 วิ
+              </p>
+            </button>
 
-      {/* Tab 0: Authoring Studio ("เขียนครั้งเดียว ใช้ได้ 3 ทาง") */}
+            {/* Card 2: Print Paper OMR */}
+            <button
+              type="button"
+              onClick={() => {
+                setDesignerSubTab('preview');
+                setOmrTab('designer');
+              }}
+              className="exam-bento-card group flex flex-col justify-between p-4 text-left transition hover:-translate-y-0.5 hover:border-[#cfe4fc]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#cfe4fc] bg-[#eaf4ff] text-[#2563eb]">
+                    <Printer size={14} aria-hidden="true" />
+                  </span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">พิมพ์กระดาษ OMR</span>
+                </div>
+                <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
+              </div>
+              <div className="my-3">
+                <span className="inline-flex rounded-full bg-[#eaf4ff] px-2.5 py-1 text-xs font-extrabold text-[#1d4ed8]">
+                  {config.layout === 'eco_half' ? 'ครึ่งแผ่น A4 (2 แผ่น/ใบ)' : 'เต็มแผ่น A4 มาตรฐาน'}
+                </span>
+              </div>
+              <p className="text-[11px] font-semibold text-[#75827a]">
+                ปรับรูปแบบกระดาษ &amp; พิมพ์แจกนักเรียน
+              </p>
+            </button>
+
+            {/* Card 3: Camera Scanner */}
+            <button
+              type="button"
+              onClick={() => setOmrTab('scanner')}
+              className="exam-bento-card group flex flex-col justify-between p-4 text-left transition hover:-translate-y-0.5 hover:border-[#bfe0cd]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#bfe0cd] bg-[#eaf5ef] text-[#1c573d]">
+                    <Camera size={14} aria-hidden="true" />
+                  </span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">สแกนตรวจกล้อง</span>
+                </div>
+                <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
+              </div>
+              <div className="my-3 flex items-baseline gap-1.5">
+                <span className="text-2xl font-extrabold tabular-nums text-[#1f2924]">
+                  {confirmedResults.length}
+                </span>
+                <span className="text-xs font-bold text-[#75827a]">แผ่นที่ตรวจแล้ว</span>
+              </div>
+              <p className="text-[11px] font-semibold text-[#75827a]">
+                ส่องกล้องหรือส่งลิงก์ไปตรวจบนมือถือ
+              </p>
+            </button>
+
+            {/* Card 4: Online Exam & Live Quiz */}
+            <button
+              type="button"
+              onClick={() => {
+                setLivePreferredMode('live_quiz');
+                setOmrTab('live');
+              }}
+              className="exam-bento-card group flex flex-col justify-between p-4 text-left transition hover:-translate-y-0.5 hover:border-[#dfd3fb]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#dfd3fb] bg-[#f3eeff] text-[#7c3aed]">
+                    <MonitorPlay size={14} aria-hidden="true" />
+                  </span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">สอบมือถือ &amp; ควิซสด</span>
+                </div>
+                <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
+              </div>
+              <div className="my-3">
+                <span className="inline-flex rounded-full bg-[#f3eeff] px-2.5 py-1 text-xs font-extrabold text-[#6d28d9]">
+                  PIN 6 หลัก · QR Code
+                </span>
+              </div>
+              <p className="text-[11px] font-semibold text-[#75827a]">
+                เปิดสอบออนไลน์หรือเล่นเกมควิซสดหน้าห้อง
+              </p>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===================================================================== */}
+      {/* STEP 1: PREPARE EXAM & ANSWER KEY (Quick OMR Key + Full Question Editor) */}
+      {/* ===================================================================== */}
       {currentTab === 'studio' && (
         <ExamAuthoringStudio
           config={config}
@@ -890,96 +1210,557 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             setLivePreferredMode('live_quiz');
             setOmrTab('live');
           }}
+          onProceedToRun={() => setOmrTab('scanner')}
+          onOpenSettings={() => setIsSettingsDrawerOpen(true)}
+          initialMode={studioInitialMode}
           session={session}
         />
       )}
 
-      {/* Tab 4: Mobile Exam & Live Quiz Host */}
-      {currentTab === 'live' && (
-        <LiveQuizHostPanel
-          config={config}
-          session={session}
-          classrooms={classrooms}
-          activeClassroomId={selectedClassroomId}
-          onSelectClassroom={(id) => setSelectedClassroomId(id)}
-          studentsInActiveRoom={activeStudents}
-          assessments={assessments}
-          selectedAssessmentId={selectedAssessmentId}
-          onSelectAssessment={handleSelectAssessment}
-          onCreateAssessment={handleCreateAssessmentFromExam}
-          onBatchSaveScores={handleBatchSaveDirectScores}
-          preferredMode={livePreferredMode}
-          onGoToStudio={() => setOmrTab('studio')}
-        />
-      )}
+      {/* ===================================================================== */}
+      {/* STEP 2: RUN & GRADE — Unified 3-Mode Bar (Print OMR | Scan | Mobile/Live) */}
+      {/* ===================================================================== */}
+      {isRunStage ? (
+        <div className="space-y-3.5">
+          <div className="exam-bento-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 print:hidden omr-no-print">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[#f2f4ef] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDesignerSubTab('preview');
+                  setOmrTab('designer');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  currentTab === 'designer'
+                    ? 'bg-white text-[#1d4ed8] shadow-2xs ring-1 ring-[#cfe4fc]'
+                    : 'text-[#5c6861] hover:text-[#1f2924]'
+                }`}
+              >
+                <Printer size={13} aria-hidden="true" />
+                <span>พิมพ์กระดาษ OMR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOmrTab('scanner')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  currentTab === 'scanner'
+                    ? 'bg-white text-[#1c573d] shadow-2xs ring-1 ring-[#bfe0cd]'
+                    : 'text-[#5c6861] hover:text-[#1f2924]'
+                }`}
+              >
+                <Camera size={13} aria-hidden="true" />
+                <span>สแกนตรวจด้วยกล้อง</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOmrTab('live')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  currentTab === 'live'
+                    ? 'bg-white text-[#6d28d9] shadow-2xs ring-1 ring-[#dfd3fb]'
+                    : 'text-[#5c6861] hover:text-[#1f2924]'
+                }`}
+              >
+                <MonitorPlay size={13} aria-hidden="true" />
+                <span>สอบออนไลน์ &amp; ควิซสด</span>
+              </button>
+            </div>
 
-      {/* Tab 1: Scanner */}
-      {currentTab === 'scanner' && (
-        <OmrScanner
-          settingsRequest={scannerSettingsRequest}
-          config={config}
-          session={session}
-          classrooms={classrooms}
-          activeClassroomId={selectedClassroomId}
-          onSelectClassroom={(id) => setSelectedClassroomId(id)}
-          studentsInActiveRoom={activeStudents}
-          onCommitScoreEntry={handleCommitScoreEntry}
-          onEditConfig={() => {
-            setDesignerSubTab('answer_key');
-            setOmrTab('designer');
-          }}
-          workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
-          savedTemplates={bankTemplates}
-          onSelectExamTemplate={handleSelectTemplate}
-          isCloudSynced={isCloudSynced}
-          isSyncingCloud={isSyncingCloud}
-          onRefreshCloud={refreshCloudExams}
-          onOpenMobileHandoffQr={handleOpenMobileHandoff}
-          sessionResults={sessionResults}
-          onResultsChange={setSessionResults}
-          assessments={assessments}
-          selectedAssessmentId={selectedAssessmentId}
-          onSelectAssessment={handleSelectAssessment}
-          onCreateAssessment={handleCreateAssessmentFromExam}
-          onBatchSyncToGradebook={handleBatchSyncToGradebook}
-          isBatchSyncing={isBatchSyncing}
-        />
-      )}
+            <div className="flex items-center gap-2">
+              {currentTab === 'scanner' ? (
+                <button
+                  type="button"
+                  onClick={handleOpenMobileHandoff}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#dfd3fb] bg-[#f5f0ff] px-3 text-xs font-extrabold text-[#6d28d9] transition hover:bg-[#ebe1ff]"
+                >
+                  <Smartphone size={13} aria-hidden="true" />
+                  <span>ส่งไปสแกนบนมือถือ (QR)</span>
+                </button>
+              ) : null}
+              <a
+                href={withDemoContext('/app/dashboard?view=scores', window.location.search)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#4c5751] hover:bg-[#f5f7f3]"
+              >
+                <GraduationCap size={13} aria-hidden="true" />
+                <span>สมุดคะแนน</span>
+              </a>
+            </div>
+          </div>
 
-      {/* Tab 2: Designer */}
-      {currentTab === 'designer' && (
-        <AnswerSheetDesigner
-          config={config}
-          onChangeConfig={(newCfg) => setConfig(newCfg)}
-          onStartScanning={() => setOmrTab('scanner')}
-          workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
-          teacherId={session?.profile?.id}
-          teacherName={session?.profile?.displayName}
-          workspaceId={session?.workspace?.id}
-          initialSubTab={designerSubTab}
-          studentsInActiveRoom={activeStudents}
-          activeClassroomName={activeClassroomName}
-          scannedResultsCount={sessionResults.length}
-          onRegradeScanned={handleRegradeAll}
-        />
-      )}
+          {currentTab === 'live' && (
+            <LiveQuizHostPanel
+              config={config}
+              session={session}
+              classrooms={classrooms}
+              activeClassroomId={selectedClassroomId}
+              onSelectClassroom={(id) => setSelectedClassroomId(id)}
+              studentsInActiveRoom={activeStudents}
+              assessments={assessments}
+              selectedAssessmentId={selectedAssessmentId}
+              onSelectAssessment={handleSelectAssessment}
+              onCreateAssessment={handleCreateAssessmentFromExam}
+              onBatchSaveScores={handleBatchSaveDirectScores}
+              preferredMode={livePreferredMode}
+              onGoToStudio={() => {
+                setStudioInitialMode('write');
+                setOmrTab('studio');
+              }}
+            />
+          )}
 
-      {/* Tab 3: Item Analysis */}
+          {currentTab === 'scanner' && (
+            <OmrScanner
+              settingsRequest={scannerSettingsRequest}
+              config={config}
+              session={session}
+              classrooms={classrooms}
+              activeClassroomId={selectedClassroomId}
+              onSelectClassroom={(id) => setSelectedClassroomId(id)}
+              studentsInActiveRoom={activeStudents}
+              onCommitScoreEntry={handleCommitScoreEntry}
+              onEditConfig={() => {
+                setStudioInitialMode('quick_key');
+                setOmrTab('studio');
+              }}
+              workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
+              savedTemplates={bankTemplates}
+              onSelectExamTemplate={handleSelectTemplate}
+              isCloudSynced={isCloudSynced}
+              isSyncingCloud={isSyncingCloud}
+              onRefreshCloud={refreshCloudExams}
+              onOpenMobileHandoffQr={handleOpenMobileHandoff}
+              sessionResults={sessionResults}
+              onResultsChange={setSessionResults}
+              assessments={assessments}
+              selectedAssessmentId={selectedAssessmentId}
+              onSelectAssessment={handleSelectAssessment}
+              onCreateAssessment={handleCreateAssessmentFromExam}
+              onBatchSyncToGradebook={handleBatchSyncToGradebook}
+              isBatchSyncing={isBatchSyncing}
+            />
+          )}
+
+          {currentTab === 'designer' && (
+            <AnswerSheetDesigner
+              config={config}
+              onChangeConfig={(newCfg) => setConfig(newCfg)}
+              onStartScanning={() => setOmrTab('scanner')}
+              workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
+              teacherId={session?.profile?.id}
+              teacherName={session?.profile?.displayName}
+              workspaceId={session?.workspace?.id}
+              initialSubTab={designerSubTab}
+              studentsInActiveRoom={activeStudents}
+              activeClassroomName={activeClassroomName}
+              scannedResultsCount={sessionResults.length}
+              onRegradeScanned={handleRegradeAll}
+            />
+          )}
+        </div>
+      ) : null}
+
+      {/* ===================================================================== */}
+      {/* STEP 3: RESULTS, GRADEBOOK SYNC & ITEM ANALYSIS (Soft Bento KPI + Charts) */}
+      {/* ===================================================================== */}
       {currentTab === 'analysis' && (
-        <OmrItemAnalysis config={config} results={sessionResults.filter((result) => !result.isSimulation)} />
+        <div className="space-y-3.5">
+          {/* Top Bento KPI Summary Row */}
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+            <div className="exam-bento-card flex items-center justify-between p-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#bfe0cd] bg-[#eaf5ef] text-[#1c573d]">
+                    <Users size={14} aria-hidden="true" />
+                  </span>
+                  <span className="text-xs font-extrabold text-[#5c6861]">ตรวจยืนยันแล้ว</span>
+                </div>
+                <p className="mt-2 text-2xl font-extrabold tabular-nums text-[#1f2924]">
+                  {confirmedResults.length}{' '}
+                  <span className="text-xs font-bold text-[#75827a]">
+                    / {activeStudents.length || confirmedResults.length} คน
+                  </span>
+                </p>
+              </div>
+              {confirmedResults.length > 0 ? <CuteAllGradedIllustration className="h-14 w-16" /> : null}
+            </div>
+
+            <div className="exam-bento-card flex flex-col justify-between p-4">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
+                  <BarChart3 size={14} aria-hidden="true" />
+                </span>
+                <span className="text-xs font-extrabold text-[#5c6861]">คะแนนเฉลี่ยของชุดนี้</span>
+              </div>
+              <p className="mt-2 text-2xl font-extrabold tabular-nums text-[#1f2924]">
+                {averagePercent}%{' '}
+                <span className="text-xs font-bold text-[#75827a]">
+                  (เต็ม {config.totalScore} คะแนน)
+                </span>
+              </p>
+            </div>
+
+            <div className="exam-bento-card flex flex-col justify-between gap-2 p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#dfd3fb] bg-[#f3eeff] text-[#7c3aed]">
+                    <GraduationCap size={14} aria-hidden="true" />
+                  </span>
+                  <span className="text-xs font-extrabold text-[#5c6861]">ส่งลงสมุดคะแนน ปพ.๕</span>
+                </div>
+                <span className="rounded-full bg-[#eaf5ef] px-2 py-0.5 text-[11px] font-extrabold text-[#1c573d]">
+                  ส่งแล้ว {syncedResultsCount} คน
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isBatchSyncing || confirmedResults.length === 0}
+                  onClick={() => void handleBatchSyncToGradebook()}
+                  className="inline-flex h-8 flex-1 items-center justify-center rounded-full bg-[#2f7d5b] px-3 text-xs font-extrabold text-white transition hover:brightness-105 disabled:opacity-40"
+                >
+                  {isBatchSyncing ? 'กำลังส่ง...' : 'ส่งคะแนนทั้งหมดลง ปพ.๕'}
+                </button>
+                {realResults.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleRegradeAll}
+                    title="คำนวณคะแนนใหม่ตามเฉลยล่าสุด"
+                    className="inline-flex h-8 items-center justify-center rounded-full border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#4c5751] hover:bg-[#f5f7f3]"
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <OmrItemAnalysis config={config} results={realResults} />
+
+          {session ? (
+            <EvidenceVaultSection
+              compact
+              entityId={selectedAssessmentId || config.id || null}
+              moduleKey="omr_score_scan"
+              optimizePreset={IMAGE_WEBP_PRESETS.document_scan}
+              session={session}
+              subtitle="บันทึกภาพกระดาษคำตอบ OMR หรือใบคะแนนที่ตรวจแล้ว (แปลง .webp เก็บลง Google Drive ไว้ยืนยันผลย้อนหลัง)"
+              title="คลังหลักฐานกระดาษคำตอบ OMR และใบคะแนน AI"
+            />
+          ) : null}
+        </div>
       )}
 
-      {session ? (
-        <div className="mt-5">
-          <EvidenceVaultSection
-            compact
-            entityId={selectedAssessmentId || config.id || null}
-            moduleKey="omr_score_scan"
-            optimizePreset={IMAGE_WEBP_PRESETS.document_scan}
-            session={session}
-            subtitle="บันทึกภาพกระดาษคำตอบ OMR หรือใบคะแนนที่ตรวจแล้ว (แปลง .webp เก็บลง Google Drive ไว้ยืนยันผลย้อนหลัง)"
-            title="คลังหลักฐานกระดาษคำตอบ OMR และใบคะแนน AI"
-          />
+      {/* ===================================================================== */}
+      {/* SLIDE-OVER DRAWER: ⚙ ตั้งค่าชุดข้อสอบทั้งฉบับ (Replaces right sidebar!) */}
+      {/* ===================================================================== */}
+      {isSettingsDrawerOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="ตั้งค่าชุดข้อสอบ"
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/45 backdrop-blur-[2px] animate-in fade-in duration-150"
+          onClick={() => setIsSettingsDrawerOpen(false)}
+        >
+          <div
+            className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#eff1ec] px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#eaf5ef] text-[#1c573d]">
+                  <Settings2 size={16} aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#1f2924]">ตั้งค่าชุดข้อสอบ</h3>
+                  <p className="text-[11px] font-medium text-[#75827a]">
+                    บันทึกอัตโนมัติทันทีที่แก้ไข
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSettingsDrawerOpen(false)}
+                className="grid h-8 w-8 place-items-center rounded-full text-[#75827a] hover:bg-[#f2f4ef]"
+                aria-label="ปิดตั้งค่า"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <div className="space-y-3">
+                <label className="block">
+                  <span className="text-xs font-extrabold text-[#4c5751]">ชื่อแบบทดสอบ</span>
+                  <input
+                    type="text"
+                    value={config.title}
+                    onChange={(e) => setConfig({ ...config, title: e.target.value })}
+                    className="mt-1 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-sm font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-extrabold text-[#4c5751]">รายวิชา</span>
+                  <input
+                    type="text"
+                    value={config.subjectName}
+                    onChange={(e) => setConfig({ ...config, subjectName: e.target.value })}
+                    className="mt-1 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-sm font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-extrabold text-[#4c5751]">คำชี้แจงก่อนเริ่มทำข้อสอบ</span>
+                  <input
+                    type="text"
+                    value={config.instructions}
+                    onChange={(e) => setConfig({ ...config, instructions: e.target.value })}
+                    placeholder="เช่น ใช้ดินสอดำ 2B ฝนในวงกลมคำตอบที่ถูกต้องที่สุด"
+                    className="mt-1 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-extrabold text-[#4c5751]">ข้อความหลังนักเรียนส่งคำตอบ (สอบมือถือ)</span>
+                  <input
+                    type="text"
+                    value={config.postSubmitMessage || ''}
+                    onChange={(e) => setConfig({ ...config, postSubmitMessage: e.target.value })}
+                    placeholder="เช่น ส่งคำตอบสำเร็จ ขอบคุณที่ตั้งใจทำข้อสอบ!"
+                    className="mt-1 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                  />
+                </label>
+              </div>
+
+              <div className="border-t border-[#eff1ec] pt-4">
+                <p className="text-xs font-extrabold text-[#1f2924]">จำนวนตัวเลือกเริ่มต้น</p>
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  {([3, 4, 5] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setConfig({ ...config, choicesCount: cnt })}
+                      className={`h-9 rounded-full border text-xs font-extrabold transition ${
+                        (config.choicesCount || 4) === cnt
+                          ? 'border-[#2f7d5b] bg-[#2f7d5b] text-white'
+                          : 'border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861] hover:bg-[#eff3ec]'
+                      }`}
+                    >
+                      {cnt} ตัวเลือก
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-extrabold text-[#1f2924]">ป้ายตัวเลือกทั้งฉบับ</p>
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { value: 'THAI', label: 'ก ข ค' },
+                      { value: 'ABCD', label: 'A B C' },
+                      { value: 'NUMERIC', label: '1 2 3' },
+                    ] as Array<{ value: ChoiceLabelType; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setConfig({ ...config, choiceLabelType: opt.value })}
+                      className={`h-9 rounded-full border text-xs font-extrabold transition ${
+                        (config.choiceLabelType || 'THAI') === opt.value
+                          ? 'border-[#2f7d5b] bg-[#2f7d5b] text-white'
+                          : 'border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861] hover:bg-[#eff3ec]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-extrabold text-[#1f2924]">ความเข้มงวดตรวจข้อตอบสั้น</p>
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { value: 'lenient', label: 'ผ่อนปรน' },
+                      { value: 'normal', label: 'ปกติ' },
+                      { value: 'strict', label: 'เข้มงวด' },
+                    ] as Array<{ value: ShortAnswerStrictness; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setConfig({ ...config, shortAnswerStrictness: opt.value })}
+                      className={`h-9 rounded-full border text-xs font-extrabold transition ${
+                        strictness === opt.value
+                          ? 'border-[#2f7d5b] bg-[#2f7d5b] text-white'
+                          : 'border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861] hover:bg-[#eff3ec]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-[#eff1ec] pt-4">
+                <p className="text-xs font-extrabold text-[#1f2924]">ทางลัดเพิ่มเติม</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSettingsDrawerOpen(false);
+                    void handleOpenMobileHandoff();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-2xl border border-[#e5e8e1] bg-[#fafbf9] px-3.5 py-2.5 text-left text-xs font-bold text-[#1f2924] hover:bg-[#eaf5ef]"
+                >
+                  <Smartphone size={15} className="text-[#7c3aed]" aria-hidden="true" />
+                  <span>เปิดสแกนตรวจบนมือถือ (QR Handoff)</span>
+                </button>
+                <a
+                  href={withDemoContext('/app/dashboard?view=scores', window.location.search)}
+                  className="flex w-full items-center gap-2.5 rounded-2xl border border-[#e5e8e1] bg-[#fafbf9] px-3.5 py-2.5 text-left text-xs font-bold text-[#1f2924] hover:bg-[#eaf5ef]"
+                >
+                  <GraduationCap size={15} className="text-[#2f7d5b]" aria-hidden="true" />
+                  <span>ไปที่หน้าสมุดคะแนน &amp; ตัดเกรด</span>
+                </a>
+              </div>
+            </div>
+
+            <div className="border-t border-[#eff1ec] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setIsSettingsDrawerOpen(false)}
+                className="h-10 w-full rounded-full bg-[#2f7d5b] text-xs font-extrabold text-white transition hover:brightness-105"
+              >
+                เสร็จสิ้น
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===================================================================== */}
+      {/* MODAL: 📂 เลือกหรือสร้างชุดข้อสอบใหม่ (Exam Bank Switcher) */}
+      {/* ===================================================================== */}
+      {isExamPickerOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="เลือกหรือสร้างชุดข้อสอบ"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px] animate-in fade-in duration-150"
+          onClick={() => setIsExamPickerOpen(false)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[28px] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#eff1ec] px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
+                  <FolderOpen size={17} aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#1f2924]">คลังชุดข้อสอบของคุณครู</h3>
+                  <p className="text-[11px] font-medium text-[#75827a]">
+                    เลือกชุดข้อสอบเดิม หรือเริ่มสร้างชุดใหม่ได้ทันที
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsExamPickerOpen(false)}
+                className="grid h-8 w-8 place-items-center rounded-full text-[#75827a] hover:bg-[#f2f4ef]"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto p-6">
+              {/* 2 Cute New Exam Cards */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => handleCreateNewExam('quick_key')}
+                  className="flex flex-col items-start gap-1.5 rounded-2xl border border-[#f5dfc0] bg-[#fffaf2] p-3.5 text-left transition hover:border-[#e6b97a] hover:bg-[#fff4e4]"
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#fff0d6] text-[#c7741a]">
+                    <Zap size={16} aria-hidden="true" />
+                  </span>
+                  <span className="text-xs font-extrabold text-[#1f2924]">+ ชุดเฉลยด่วน OMR</span>
+                  <span className="text-[11px] font-medium text-[#75827a]">
+                    มีไฟล์ข้อสอบอยู่แล้ว ตั้งเฉลย 30 วิ
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleCreateNewExam('write')}
+                  className="flex flex-col items-start gap-1.5 rounded-2xl border border-[#bfe0cd] bg-[#f4faf6] p-3.5 text-left transition hover:border-[#2f7d5b] hover:bg-[#eaf5ef]"
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#d7ebdd] text-[#1c573d]">
+                    <FileEdit size={16} aria-hidden="true" />
+                  </span>
+                  <span className="text-xs font-extrabold text-[#1f2924]">+ สร้างข้อสอบเต็ม / AI</span>
+                  <span className="text-[11px] font-medium text-[#75827a]">
+                    พิมพ์โจทย์ สอบมือถือ หรือเล่นควิซสด
+                  </span>
+                </button>
+              </div>
+
+              {/* Saved Templates List */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-extrabold text-[#4c5751]">
+                    ชุดข้อสอบที่บันทึกไว้ ({bankTemplates.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refreshCloudExams()}
+                    disabled={isSyncingCloud}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1c573d] hover:underline"
+                  >
+                    <RefreshCw size={11} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
+                    <span>รีเฟรชคลาวด์</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {bankTemplates.map((tpl) => {
+                    const isCurrent = tpl.id === config.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          handleSelectTemplate(tpl);
+                          setIsExamPickerOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-left transition ${
+                          isCurrent
+                            ? 'border-[#bfe0cd] bg-[#eaf5ef]/75'
+                            : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#dce3d7] hover:bg-white'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
+                          <p className="mt-0.5 text-[11px] font-medium text-[#75827a]">
+                            {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                          </p>
+                        </div>
+                        {isCurrent ? (
+                          <span className="shrink-0 rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                            กำลังใช้
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-xs font-bold text-[#1c573d]">เลือก ›</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
 
