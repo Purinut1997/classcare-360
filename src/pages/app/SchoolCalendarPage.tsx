@@ -1,3 +1,4 @@
+import '../../styles/school-calendar.css';
 import { SCHOOL_CALENDAR_CHANGED } from '../../lib/schoolDay';
 import { BarChart3, Calendar, CalendarDays, CalendarRange, ClipboardList, Clock, FileCheck2, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Pencil, Pin, Plus, Printer, RefreshCw, Sparkles, Star, Trash2, Umbrella, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -103,33 +104,33 @@ const spanBarThemes: Record<
   }
 > = {
   activity: {
-    bg: 'bg-purple-600 hover:bg-purple-700',
-    textColor: 'text-white',
-    borderColor: 'border-purple-500',
+    bg: 'bg-[#EEE9F6] hover:bg-[#E5DEF0]',
+    textColor: 'text-[#344D40]',
+    borderColor: 'border-[#D9CEE9]',
     dotColor: 'bg-purple-500',
   },
   holiday: {
-    bg: 'bg-rose-600 hover:bg-rose-700',
-    textColor: 'text-white',
-    borderColor: 'border-rose-500',
+    bg: 'bg-[#FBE8EC] hover:bg-[#F6DBE2]',
+    textColor: 'text-[#344D40]',
+    borderColor: 'border-[#EFCAD4]',
     dotColor: 'bg-rose-500',
   },
   exam: {
-    bg: 'bg-indigo-600 hover:bg-indigo-700',
-    textColor: 'text-white',
-    borderColor: 'border-indigo-500',
+    bg: 'bg-[#EAEFFA] hover:bg-[#DFE7F6]',
+    textColor: 'text-[#344D40]',
+    borderColor: 'border-[#CEDAF0]',
     dotColor: 'bg-indigo-600',
   },
   makeup: {
-    bg: 'bg-amber-500 hover:bg-amber-600',
-    textColor: 'text-white',
-    borderColor: 'border-amber-400',
+    bg: 'bg-[#FFF1D6] hover:bg-[#F9E8C1]',
+    textColor: 'text-[#344D40]',
+    borderColor: 'border-[#EAD8AF]',
     dotColor: 'bg-amber-500',
   },
   custom: {
-    bg: 'bg-teal-600 hover:bg-teal-700',
-    textColor: 'text-white',
-    borderColor: 'border-teal-500',
+    bg: 'bg-[#E4F1EA] hover:bg-[#D9EADF]',
+    textColor: 'text-[#344D40]',
+    borderColor: 'border-[#BFDCCB]',
     dotColor: 'bg-teal-600',
   },
 };
@@ -146,13 +147,13 @@ type DbRow = Record<string, unknown>;
 const thaiMonthNames = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
 
 const thaiWeekDayThemes = [
-  { name: 'จันทร์', short: 'จ.', bg: 'bg-amber-400 text-amber-950 border border-amber-300/80 shadow-2xs' },
-  { name: 'อังคาร', short: 'อ.', bg: 'bg-pink-400 text-pink-950 border border-pink-300/80 shadow-2xs' },
-  { name: 'พุธ', short: 'พ.', bg: 'bg-emerald-500 text-white border border-emerald-400/80 shadow-2xs' },
-  { name: 'พฤหัสบดี', short: 'พฤ.', bg: 'bg-orange-500 text-white border border-orange-400/80 shadow-2xs' },
-  { name: 'ศุกร์', short: 'ศ.', bg: 'bg-sky-400 text-sky-950 border border-sky-300/80 shadow-2xs' },
-  { name: 'เสาร์', short: 'ส.', bg: 'bg-purple-500 text-white border border-purple-400/80 shadow-2xs' },
-  { name: 'อาทิตย์', short: 'อา.', bg: 'bg-rose-500 text-white border border-rose-400/80 shadow-2xs' },
+  { name: 'จันทร์', short: 'จ.', bg: 'bg-[#FFF5D9] text-[#806020]' },
+  { name: 'อังคาร', short: 'อ.', bg: 'bg-[#FBEAF0] text-[#92516B]' },
+  { name: 'พุธ', short: 'พ.', bg: 'bg-[#E8F4ED] text-[#38684F]' },
+  { name: 'พฤหัสบดี', short: 'พฤ.', bg: 'bg-[#FFF0E2] text-[#925C33]' },
+  { name: 'ศุกร์', short: 'ศ.', bg: 'bg-[#EAF3FA] text-[#456F8C]' },
+  { name: 'เสาร์', short: 'ส.', bg: 'bg-[#F0ECFA] text-[#70608D]' },
+  { name: 'อาทิตย์', short: 'อา.', bg: 'bg-[#FBECEC] text-[#9A5960]' },
 ];
 
 const typeLabels: Record<CalendarType, string> = {
@@ -1074,17 +1075,17 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
           const conf = typeConfig[event.type] || typeConfig.custom;
           const evDate = new Date(`${event.date}T00:00:00`);
           const dayNumber = evDate.getDate();
-          const monthShort = thaiMonthNames[evDate.getMonth()]?.slice(0, 3) || '';
+          const monthShort = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][evDate.getMonth()] || '';
           const dayOfWeekShort = thaiWeekDayThemes[(evDate.getDay() + 6) % 7]?.short || '';
           const EventIcon = conf.icon;
 
           return (
             <div
               key={event.id}
-              className={`group relative flex items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3 transition-all hover:shadow-md hover:border-slate-300 ${conf.borderLeft}`}
+              className={`school-calendar-event group ${conf.borderLeft}`}
             >
               {/* Compact Date Box */}
-              <div className="flex flex-col items-center justify-center rounded-xl bg-slate-100 px-2.5 py-1 text-center shrink-0 min-w-[46px]">
+              <div className="school-calendar-event-date">
                 <span className="text-[10px] font-black text-slate-500 leading-tight">{dayOfWeekShort}</span>
                 <span className="text-base font-black text-slate-900 leading-none">{dayNumber}</span>
                 <span className="text-[9.5px] font-bold text-slate-400 leading-tight">{monthShort}</span>
@@ -1092,7 +1093,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
 
               {/* Event Info */}
               <div className="min-w-0 flex-1">
-                <h4 className="flex items-center gap-1.5 text-sm font-black text-[#1C342B] truncate" title={event.title}>
+                <h4 className="school-calendar-event-title" title={event.title}>
                   <EventIcon size={14} className="shrink-0 text-[#2F7D5B]" aria-hidden="true" />
                   <span className="truncate">{event.title}</span>
                 </h4>
@@ -1137,119 +1138,50 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
   };
 
   return (
-    <main className="app-page space-y-4 sm:space-y-5 pb-32 sm:pb-12">
-      {/* 🖥️ Desktop Executive Command Header (Hidden on Mobile) */}
-      <div className="hidden lg:block mb-4">
-        <div className="rounded-3xl border border-slate-200/90 bg-white/95 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.04)] backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            {/* Left: Title & School Context */}
-            <div className="min-w-0">
-              <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-cyan-50 text-cyan-700 shadow-xs dark:bg-cyan-950/50 dark:text-cyan-400">
-                  <CalendarDays size={20} />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h1 className="text-xl font-black text-slate-950 dark:text-white">
-                      ปฏิทินภาพรวมโรงเรียน
-                    </h1>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {session.workspace?.schoolName || session.profile.schoolName || 'โรงเรียน'}
-                    </span>
-                    {sync.status === 'synced' ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        ซิงค์ฐานข้อมูลแล้ว
-                      </span>
-                    ) : sync.status === 'loading' ? (
-                      <span className="text-xs text-slate-500"><NexusAuroraInline label={sync.message} /></span>
-                    ) : sync.status === 'missing_sql' || sync.status === 'error' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700">
-                        {sync.message}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">
-                    รวมวันหยุด วันสอบ กิจกรรม และวันเรียนชดเชย เชื่อมโยงกับระบบเช็กชื่อ ตารางสอน และรายงานอัตโนมัติ
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Center: Quick Month Stats Strip */}
-            <div className="hidden xl:flex items-center gap-1.5 p-1 bg-slate-100/90 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-slate-900 shadow-2xs dark:bg-slate-900 dark:text-white">
-                <span className="text-slate-500">วันพิเศษ:</span>
-                <span className="font-black text-cyan-700 dark:text-cyan-400">{stats.total}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-rose-700 bg-rose-50/70 dark:bg-rose-950/40 dark:text-rose-300">
-                <span>หยุดเรียน:</span>
-                <span className="font-black">{stats.holiday}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/40 dark:text-indigo-300">
-                <span>วันสอบ:</span>
-                <span className="font-black">{stats.exam}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/40 dark:text-emerald-300">
-                <span>กิจกรรม:</span>
-                <span className="font-black">{stats.activity}</span>
-              </span>
-              {stats.attendanceImpact > 0 ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-amber-800 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300">
-                  <span>กระทบเช็กชื่อ:</span>
-                  <span className="font-black">{stats.attendanceImpact}</span>
-                </span>
-              ) : null}
-            </div>
-
-            {/* Right: Primary Action Buttons */}
-            <div className="flex items-center gap-2">
-              <button
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition-all"
-                onClick={printCalendarReport}
-                type="button"
-                title="พิมพ์ปฏิทินโรงเรียน"
-              >
-                <Printer size={14} aria-hidden="true" />
-                <span>พิมพ์ปฏิทิน</span>
-              </button>
-
-              <button
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-indigo-600 px-3.5 text-xs font-black text-white shadow-sm shadow-violet-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all"
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent('classcare:open-ai-chat'));
-                }}
-                type="button"
-                title="ปรึกษาหรือถามกิจกรรมปฏิทินโรงเรียนกับน้องแคร์ AI"
-              >
-                <Sparkles size={14} className="text-amber-300 animate-pulse" />
-                <span>ปรึกษา AI</span>
-                <span className="rounded bg-white/20 px-1 py-0.2 text-[9px] font-black uppercase">AI</span>
-              </button>
-
-              {canEditCalendar && (
-                <button
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2F7D5B] to-[#1C342B] px-3.5 text-xs font-black text-white shadow-sm hover:opacity-95 hover:scale-[1.02] active:scale-[0.98] transition-all"
-                  onClick={() => setShowAiHolidayModal(true)}
-                  type="button"
-                  title="AI ช่วยนำเข้าวันหยุดราชการไทย ทั้งปีนี้และล่วงหน้า 1 ปี"
-                >
-                  <Sparkles size={14} aria-hidden="true" className="text-amber-200" />
-                  <span>AI นำเข้าวันหยุด 1 ปี</span>
-                </button>
-              )}
-            </div>
+    <main className="app-page school-calendar-page space-y-4 sm:space-y-5 pb-32 sm:pb-12">
+      <header className="school-calendar-hero">
+        <div className="school-calendar-heading">
+          <div className="school-calendar-book" aria-hidden="true">
+            <span className="school-calendar-book-rings" />
+            <CalendarDays size={30} strokeWidth={1.5} />
+            <span className="school-calendar-book-leaf" />
+          </div>
+          <div className="min-w-0">
+            <p className="school-calendar-eyebrow">{session.workspace?.schoolName || session.profile.schoolName || 'โรงเรียน'}</p>
+            <h1>ปฏิทินโรงเรียน</h1>
+            <p className="school-calendar-description">ทุกวันสำคัญของโรงเรียน วางแผนไว้ในที่เดียว</p>
           </div>
         </div>
-      </div>
+        <div className="school-calendar-actions">
+          {canEditCalendar && <button type="button" className="calendar-action calendar-action-primary" onClick={openAddEventQuick}><Plus size={16} />เพิ่มกิจกรรม</button>}
+          <button type="button" className="calendar-action" onClick={printCalendarReport}><Printer size={16} />พิมพ์ปฏิทิน</button>
+          <details className="school-calendar-tools">
+            <summary className="calendar-action">ผู้ช่วยปฏิทิน<ChevronDown size={15} /></summary>
+            <div className="school-calendar-tools-menu">
+              <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('classcare:open-ai-chat'))}><Sparkles size={16} />ปรึกษาน้องแคร์ AI</button>
+              {canEditCalendar && <button type="button" onClick={() => setShowAiHolidayModal(true)}><CalendarRange size={16} />นำเข้าวันหยุดด้วย AI</button>}
+            </div>
+          </details>
+        </div>
+        <div className="school-calendar-summary">
+          <span className="school-calendar-sync" role="status">{sync.status === 'loading' ? <NexusAuroraInline label={sync.message} /> : <><span className={`calendar-sync-dot ${sync.status === 'synced' ? 'is-synced' : 'is-local'}`} />{sync.status === 'synced' ? 'อัปเดตข้อมูลแล้ว' : sync.status === 'error' || sync.status === 'missing_sql' ? sync.message : 'บันทึกในอุปกรณ์นี้'}</>}</span>
+          <div className="school-calendar-counts">
+            <span>วันพิเศษ <strong>{stats.total}</strong></span>
+            <span>หยุดเรียน <strong>{stats.holiday}</strong></span>
+            <span>วันสอบ <strong>{stats.exam}</strong></span>
+            <span>กิจกรรม <strong>{stats.activity}</strong></span>
+            {stats.attendanceImpact > 0 && <span>กระทบเช็คชื่อ <strong>{stats.attendanceImpact}</strong></span>}
+          </div>
+        </div>
+      </header>
 
-      <section className="grid gap-5 2xl:grid-cols-[minmax(0,1.55fr)_minmax(360px,0.45fr)]">
-        <div className="app-panel-pad">
+      <section className="school-calendar-layout">
+        <div className="app-panel-pad school-calendar-month">
           {/* Calendar Header: Month Title + Month Navigation Controls + Filter Pills */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4">
+          <div className="school-calendar-toolbar">
             <div className="flex flex-wrap items-center gap-3">
               <div>
-                <p className="text-xs font-black uppercase tracking-wider text-cyan-700">ภาพรวมเดือน</p>
+                <p className="text-xs font-semibold text-[#527060]">ภาพรวมเดือน</p>
                 <div className="flex flex-wrap items-center gap-2.5 mt-0.5">
                   {/* Clickable Month-Year Trigger with Popover */}
                   <div className="relative">
@@ -1263,7 +1195,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                       title="คลิกเพื่อเลือกเดือนและปีที่ต้องการดู"
                       aria-expanded={showMonthPicker}
                     >
-                      <h2 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight group-hover:text-cyan-700 transition">
+                      <h2 className="school-calendar-month-title">
                         {currentMonthText}
                       </h2>
                       <span className="grid h-7 w-7 place-items-center rounded-xl bg-slate-100 text-slate-600 group-hover:bg-cyan-100 group-hover:text-cyan-800 transition">
@@ -1318,7 +1250,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                                 key={y}
                                 type="button"
                                 onClick={() => setPickerYear(y)}
-                                className={`rounded-xl px-2.5 py-1 text-[11px] font-black transition-all ${
+                                className={`rounded-xl px-2.5 py-1 text-[11px] font-black transition-colors ${
                                   pickerYear === y
                                     ? 'bg-slate-950 text-white shadow-2xs'
                                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1342,7 +1274,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                                     setCurrentMonth(new Date(pickerYear, index, 1));
                                     setShowMonthPicker(false);
                                   }}
-                                  className={`flex flex-col items-center justify-center rounded-2xl py-2 px-1 text-xs font-black transition-all active:scale-95 ${
+                                  className={`flex flex-col items-center justify-center rounded-2xl py-2 px-1 text-xs font-black transition-colors active:scale-95 ${
                                     isSelected
                                       ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30 ring-2 ring-cyan-500'
                                       : isCurrentMonthNow
@@ -1414,46 +1346,25 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                     </button>
                   </div>
 
-                  {/* Quick Add Button on Mobile & AI Quick Button on Tablet/Desktop */}
-                  {canEditCalendar && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={openAddEventQuick}
-                        className="sm:hidden grid h-8 w-8 place-items-center rounded-xl bg-slate-900 text-white shadow-2xs active:scale-95 transition"
-                        title="เพิ่มกิจกรรมใหม่ในเดือนนี้"
-                        aria-label="เพิ่มกิจกรรมใหม่ในเดือนนี้"
-                      >
-                        <Plus size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowAiHolidayModal(true)}
-                        className="hidden sm:inline-flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50/90 px-3 py-1.5 text-xs font-black text-rose-700 hover:bg-rose-100 transition shadow-2xs active:scale-95"
-                        title="AI นำเข้าวันหยุดราชการล่วงหน้า 1 ปี"
-                      >
-                        <Sparkles size={14} className="text-rose-600 animate-pulse" />
-                        <span>AI วันหยุดล่วงหน้า 1 ปี</span>
-                      </button>
-                    </>
-                  )}
+
                 </div>
               </div>
             </div>
 
             {/* Category Filter Pills (Horizontal scrollable on mobile, wrap on sm) */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] -mx-1 px-1 sm:flex-wrap sm:overflow-visible sm:mx-0 sm:px-0">
+            <div className="school-calendar-filters">
               {(['all', 'holiday', 'exam', 'activity', 'makeup'] as Array<'all' | CalendarType>).map((item) => {
                 const isActive = filter === item;
                 const activeCls = item === 'all'
-                  ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                  ? 'border-[#2F7D5B] bg-[#2F7D5B] text-white'
                   : typeConfig[item].filterActive;
 
                 const FilterIcon = item !== 'all' ? typeConfig[item].icon : null;
                 const count = categoryCounts[item];
                 return (
                   <button
-                    className={`inline-flex items-center gap-1.5 rounded-2xl border px-2.5 sm:px-3.5 py-1.5 text-xs font-black transition-all shrink-0 ${
+                    aria-pressed={isActive}
+                    className={`calendar-filter inline-flex items-center gap-1.5 rounded-2xl border px-2.5 sm:px-3.5 py-1.5 text-xs font-black transition-colors shrink-0 ${
                       isActive
                         ? activeCls
                         : 'border-[#DCE3D7] bg-white text-[#5A6F64] hover:bg-[#FAFBF8]'
@@ -1478,10 +1389,10 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
           </div>
 
           {/* Day of Week Headers with Iconic Thai Day Colors */}
-          <div className="mt-4 grid grid-cols-7 gap-1 sm:gap-2">
+          <div className="school-calendar-grid">
             {thaiWeekDayThemes.map((day) => (
               <div
-                className={`rounded-xl sm:rounded-2xl px-1 py-2 sm:px-2 sm:py-2.5 text-center text-xs font-black transition ${day.bg}`}
+                className={`school-calendar-weekday ${day.bg}`}
                 key={day.name}
               >
                 <span className="sm:hidden text-[11px]">{day.short}</span>
@@ -1505,13 +1416,8 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
               return (
                 <button
                   aria-label={`เปิดรายละเอียดวันที่ ${toThaiDate(dateText)}${daySpans.length ? ` มี ${daySpans.length} รายการ` : ' ยังไม่มีรายการ'}`}
-                  className={`group min-h-[58px] sm:min-h-[118px] rounded-xl sm:rounded-2xl border p-1 sm:p-2 text-left transition hover:-translate-y-0.5 hover:border-cyan-400 hover:shadow-[0_14px_30px_rgba(8,145,178,0.12)] focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2 overflow-visible relative ${
-                    isToday
-                      ? 'border-2 border-amber-400 bg-gradient-to-b from-amber-50/90 to-amber-100/40 ring-2 ring-amber-300/30 shadow-[0_12px_24px_rgba(245,158,11,0.18)]'
-                      : isCurrentMonth
-                      ? 'border-slate-200/90 bg-white/95'
-                      : 'border-slate-100 bg-slate-50/50 text-slate-300 opacity-60'
-                  }`}
+                  aria-current={isToday ? 'date' : undefined}
+                  className={`school-calendar-day group ${isToday ? 'is-today' : ''} ${isCurrentMonth ? '' : 'is-outside-month'}`}
                   key={dateText}
                   onClick={() => openDayDialog(date)}
                   type="button"
@@ -1521,7 +1427,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                       {date.getDate()}
                     </span>
                     {isToday ? (
-                      <span className="rounded-full bg-amber-500 px-1.5 sm:px-2 py-0.2 sm:py-0.5 text-[8.5px] sm:text-[10px] font-black text-white shadow-2xs">
+                      <span className="school-calendar-today-label">
                         วันนี้
                       </span>
                     ) : null}
@@ -1562,7 +1468,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                   </div>
 
                   {/* Desktop Full Event Chips: Continuous Dragged Horizontal Bars for Multi-Day events (Image 2 style) */}
-                  <div className="mt-2 hidden space-y-1 sm:block relative">
+                  <div className="school-calendar-chips mt-2 hidden space-y-1 sm:block relative">
                     {daySpans.slice(0, 3).map((span) => {
                       const isMulti = span.durationDays > 1;
                       const hasPrevInWeek = colIndex > 0 && span.dates.includes(weekDates[colIndex - 1]);
@@ -1577,7 +1483,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                       if (!isMulti) {
                         return (
                           <div
-                            className={`flex items-center gap-1 truncate rounded-lg border px-1.5 py-0.5 text-[10.5px] font-black transition-transform hover:scale-[1.02] ${conf.chip}`}
+                            className={`calendar-event-chip flex items-center gap-1 truncate rounded-lg border px-1.5 py-0.5 text-[10.5px] font-semibold ${conf.chip}`}
                             key={span.id}
                             title={span.title}
                           >
@@ -1594,7 +1500,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                           <div
                             key={span.id}
                             title={`${span.title} (${span.durationDays} วัน: ${toThaiDate(span.startDate)} - ${toThaiDate(span.endDate)})`}
-                            className={`h-6 rounded-l-lg rounded-r-none border-y border-l border-r-0 mr-[-6px] sm:mr-[-10px] z-10 px-2 py-0.5 text-[10.5px] font-black flex items-center gap-1 shadow-sm transition-transform hover:scale-[1.01] ${barTheme.bg} ${barTheme.textColor} ${barTheme.borderColor}`}
+                            className={`h-6 rounded-l-lg rounded-r-none border-y border-l border-r-0 mr-[-6px] sm:mr-[-10px] z-10 px-2 py-0.5 text-[10.5px] font-black flex items-center gap-1 shadow-sm transition-transform  ${barTheme.bg} ${barTheme.textColor} ${barTheme.borderColor}`}
                           >
                             <ConfIcon size={11} className="shrink-0" aria-hidden="true" />
                             <span className="truncate font-black inline-flex items-center gap-0.5">
@@ -1680,13 +1586,13 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
           </div>
 
           {/* 📱 Mobile & Tablet Sub-view Section (Below Calendar Grid on < 2xl) */}
-          <div className="mt-5 border-t border-slate-100 pt-4 2xl:hidden space-y-4">
+          <div className="mt-5 border-t border-slate-100 pt-4 xl:hidden space-y-4">
             {/* Segmented Control Buttons */}
             <div className="grid grid-cols-2 p-1 bg-slate-100/90 rounded-2xl border border-slate-200/80">
               <button
                 type="button"
                 onClick={() => setMobileTab('events')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-black transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-black transition-colors ${
                   mobileTab === 'events'
                     ? 'bg-white text-slate-900 shadow-sm border border-slate-200/60'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1698,7 +1604,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
               <button
                 type="button"
                 onClick={() => setMobileTab('stats')}
-                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-black transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-black transition-colors ${
                   mobileTab === 'stats'
                     ? 'bg-white text-slate-900 shadow-sm border border-slate-200/60'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1793,7 +1699,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                   >
                     <div className="flex items-center gap-2.5">
                       <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/10 text-amber-300">
-                        <Sparkles size={18} className="animate-pulse" />
+                        <Sparkles size={18} className="" />
                       </span>
                       <div>
                         <p className="text-xs font-black">ปรึกษาปฏิทินด้วย AI</p>
@@ -1845,12 +1751,12 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
         </div>
 
         {/* 🖥️ Desktop 2XL Right Column: Month Events List */}
-        <div className="hidden 2xl:flex flex-col h-full max-h-[660px] rounded-3xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-xs">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3 shrink-0">
+        <div className="school-calendar-agenda hidden xl:flex">
+          <div className="school-calendar-agenda-heading">
             <div>
-              <p className="text-xs font-black uppercase tracking-wider text-cyan-700">รายการเดือนนี้</p>
+              <p className="text-xs font-semibold text-[#527060]">รายการเดือนนี้</p>
               <div className="flex items-center gap-2 mt-0.5">
-                <h3 className="text-xl sm:text-2xl font-black text-slate-950">{monthEvents.length} รายการ</h3>
+                <h3 className="school-calendar-agenda-count">{monthEvents.length} รายการ</h3>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
                   {filter === 'all' ? 'ทั้งหมด' : typeLabels[filter]}
                 </span>
@@ -2198,7 +2104,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                     <button
                       type="button"
                       onClick={() => setAiImportYearMode('next_year')}
-                      className={`relative flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-all ${
+                      className={`relative flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
                         aiImportYearMode === 'next_year'
                           ? 'border-2 border-rose-500 bg-rose-50/80 ring-2 ring-rose-400/20 shadow-sm'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
@@ -2220,7 +2126,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                     <button
                       type="button"
                       onClick={() => setAiImportYearMode('current_year')}
-                      className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-all ${
+                      className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
                         aiImportYearMode === 'current_year'
                           ? 'border-2 border-indigo-500 bg-indigo-50/80 ring-2 ring-indigo-400/20 shadow-sm'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
@@ -2239,7 +2145,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                     <button
                       type="button"
                       onClick={() => setAiImportYearMode('both_years')}
-                      className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-all ${
+                      className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors ${
                         aiImportYearMode === 'both_years'
                           ? 'border-2 border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-400/20 shadow-sm'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
@@ -2341,9 +2247,9 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                     type="button"
                     disabled={aiPreviewHolidays.newCount === 0}
                     onClick={() => void executeAiImport()}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 px-5 py-2.5 text-xs font-black text-white shadow-md shadow-rose-500/25 hover:shadow-lg hover:shadow-rose-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 px-5 py-2.5 text-xs font-black text-white shadow-md shadow-rose-500/25 hover:shadow-lg hover:shadow-rose-500/35  active:scale-[0.98] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <Sparkles size={14} className="text-amber-200 animate-pulse" />
+                    <Sparkles size={14} className="text-amber-200 " />
                     <span>
                       {aiPreviewHolidays.newCount === 0
                         ? 'มีรายการวันหยุดครบถ้วนแล้ว'
