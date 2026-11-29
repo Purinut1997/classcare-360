@@ -35,6 +35,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Exam workflow checks
+        run: npm run check:exam-workflow
+
       - name: Classroom workflow checks
         run: npm run check:classroom-workflow
 

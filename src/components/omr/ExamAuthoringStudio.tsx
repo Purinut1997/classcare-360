@@ -1,3 +1,4 @@
+import { parseAiExamQuestions } from '../../lib/examReadiness';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -179,7 +180,7 @@ export function ExamAuthoringStudio({
 
   const handleGenerateWithAi = async () => {
     const topicText = aiTopic.trim() || config.subjectName || 'ความรู้ทั่วไป';
-    const count = Math.max(1, Math.min(15, aiCount));
+    const count = Math.max(1, Math.min(15, Math.trunc(aiCount) || 1));
     setIsGeneratingAi(true);
     setAiMessage(null);
 
@@ -205,16 +206,7 @@ export function ExamAuthoringStudio({
         }>;
 
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const generated: ExamQuestionItem[] = parsed.map((row, idx) => ({
-            id: `ai-${Date.now()}-${idx}`,
-            number: idx + 1,
-            sectionIndex: 1,
-            type: 'single_choice',
-            prompt: row.prompt?.trim() || `คำถามข้อ ${idx + 1} เรื่อง ${topicText}`,
-            choices: Array.isArray(row.choices) && row.choices.length >= 3 ? row.choices.slice(0, 5) : ['ตัวเลือก A', 'ตัวเลือก B', 'ตัวเลือก C', 'ตัวเลือก D'],
-            correctChoice: normalizeChoiceKey(Math.max(0, Math.min(3, Number(row.correctIndex ?? 0)))),
-            points: Number(row.points) > 0 ? Number(row.points) : 1,
-          }));
+          const generated = parseAiExamQuestions(parsed, count);
           commitQuestions(generated, {
             title: config.title || `แบบทดสอบเรื่อง ${topicText}`,
           });
@@ -222,6 +214,7 @@ export function ExamAuthoringStudio({
           setIsAiDrawerOpen(false);
           return;
         }
+        throw new Error('AI ส่งรูปแบบข้อสอบไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่');
       }
 
       // Clean fallback template when Gemini API Key is not configured
@@ -232,7 +225,7 @@ export function ExamAuthoringStudio({
         type: 'single_choice',
         prompt: `ข้อที่ ${idx + 1}: จงเลือกคำตอบที่ถูกต้องเกี่ยวกับ "${topicText}"`,
         choices: ['คำตอบที่ 1', 'คำตอบที่ 2', 'คำตอบที่ 3', 'คำตอบที่ 4'],
-        correctChoice: normalizeChoiceKey(idx % 4),
+        correctChoice: '',
         points: 1,
       }));
       commitQuestions(fallbackItems);

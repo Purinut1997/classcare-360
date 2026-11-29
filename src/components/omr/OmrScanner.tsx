@@ -1,3 +1,4 @@
+import { canAutoSaveOmrResult, getExamReadiness } from '../../lib/examReadiness';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -6,19 +7,15 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Cloud,
   Compass,
   Eye,
   FileCheck,
   FileText,
   FileUp,
-  Flame,
   FolderArchive,
   Gift,
-  HelpCircle,
   Image as ImageIcon,
-  Layers,
   Maximize2,
   Megaphone,
   Plus,
@@ -29,7 +26,6 @@ import {
   Send,
   Sliders,
   Sparkles,
-  Trash2,
   Upload,
   UserCheck,
   Users,
@@ -110,6 +106,7 @@ interface OmrScannerProps {
   onCreateAssessment?: (params: { title: string; subjectName: string; maxScore: number }) => Promise<string | null>;
   onBatchSyncToGradebook?: () => Promise<void>;
   isBatchSyncing?: boolean;
+  settingsRequest?: number;
 }
 
 export function OmrScanner({
@@ -121,7 +118,6 @@ export function OmrScanner({
   studentsInActiveRoom = [],
   onCommitScoreEntry,
   onEditConfig,
-  workspaceName = 'ClassCare 360',
   savedTemplates = [],
   onSelectExamTemplate,
   isCloudSynced = false,
@@ -136,7 +132,11 @@ export function OmrScanner({
   onCreateAssessment,
   onBatchSyncToGradebook,
   isBatchSyncing = false,
+  settingsRequest = 0,
 }: OmrScannerProps) {
+  const examReadiness = getExamReadiness(config);
+  const settingsRef = useRef<HTMLDetailsElement | null>(null);
+  useEffect(() => { if (settingsRequest && settingsRef.current) settingsRef.current.open = true; }, [settingsRequest]);
   // Mode States
   const [studentMode, setStudentMode] = useState<OmrStudentMode>('classroom');
   const [recordingMode, setRecordingMode] = useState<OmrRecordingMode>('verify_first');
@@ -251,7 +251,7 @@ export function OmrScanner({
         const filtered = prev.filter(
           (r) =>
             r.id !== incoming.id &&
-            !(incoming.studentId && r.studentId === incoming.studentId)
+            !(incoming.studentId && r.studentId === incoming.studentId && Boolean(r.isSimulation) === Boolean(incoming.isSimulation))
         );
         return [incoming, ...filtered];
       });
@@ -264,7 +264,7 @@ export function OmrScanner({
     async (result: ScannedExamResult) => {
       const hasDuplicate = Boolean(
         result.studentId &&
-        sessionResults.some((r) => r.id !== result.id && r.studentId === result.studentId)
+        sessionResults.some((r) => r.id !== result.id && !r.isSimulation && !result.isSimulation && r.studentId === result.studentId)
       );
       const flaggedDuplicateResult: ScannedExamResult =
         hasDuplicate && !result.flags.some((f) => f.includes('สแกนซ้ำ'))
@@ -287,7 +287,7 @@ export function OmrScanner({
 
       if (
         recordingMode === 'instant_auto' &&
-        flaggedDuplicateResult.status !== 'flagged' &&
+        canAutoSaveOmrResult(flaggedDuplicateResult, Boolean(activeAssessmentId), examReadiness.ready) &&
         flaggedDuplicateResult.studentId
       ) {
         // Mode 2: Instant Auto-Save (when confidence is high and no conflicting marks)
@@ -330,7 +330,7 @@ export function OmrScanner({
       setSelectedStudentForReview(flaggedDuplicateResult.studentId || '');
       setActiveReviewResult(flaggedDuplicateResult);
     },
-    [recordingMode, soundEnabled, activeAssessmentId, onCommitScoreEntry, sessionResults, upsertScanResult]
+    [recordingMode, soundEnabled, activeAssessmentId, onCommitScoreEntry, sessionResults, upsertScanResult, examReadiness.ready]
   );
 
   // Capture current camera frame and analyze
@@ -525,7 +525,7 @@ export function OmrScanner({
   ) => {
     setIsProcessing(true);
     try {
-      const scannedIds = new Set(sessionResults.map((r) => r.studentId).filter(Boolean));
+      const scannedIds = new Set(sessionResults.filter((r) => !r.isSimulation).map((r) => r.studentId).filter(Boolean));
       const unscannedIdx = studentsInActiveRoom.findIndex((s) => !scannedIds.has(s.id));
       const pickedIdx =
         unscannedIdx >= 0
@@ -564,7 +564,7 @@ export function OmrScanner({
         orientation: scanOrientation,
       });
 
-      await handleScanResultObtained(result);
+      await handleScanResultObtained({ ...result, isSimulation: true, status: 'pending_review', flags: [...result.flags, 'ตัวอย่างทดสอบเท่านั้น จะไม่บันทึกลงสมุดคะแนน'] });
     } catch (err) {
       console.error('Simulation error:', err);
     } finally {
@@ -586,7 +586,7 @@ export function OmrScanner({
     }
 
     let didSaveToGradebook = false;
-    if (finalStudentId && onCommitScoreEntry) {
+    if (finalStudentId && onCommitScoreEntry && !activeReviewResult.isSimulation) {
       const outcome = await onCommitScoreEntry(
         finalStudentId,
         activeReviewResult.totalScore,
@@ -759,7 +759,7 @@ export function OmrScanner({
   const choiceKeys = CHOICE_KEYS_ABCD.slice(0, config.choicesCount);
 
   return (
-    <div className="space-y-6">
+    <div className="omr-scanner-workspace space-y-4">
       {/* Instant Notification Banner */}
       {instantSuccessBanner && (
         <div className="flex items-center justify-between rounded-2xl bg-emerald-500 p-4 text-white shadow-lg animate-in fade-in slide-in-from-top duration-300">
@@ -805,7 +805,7 @@ export function OmrScanner({
               {config.title || 'กระดาษคำตอบมาตรฐาน'}
             </h2>
             <p className="text-[11px] font-medium text-slate-500">
-              สถานะ: พร้อมสแกนตรวจนับคะแนน • {config.teacherName ? `ครูผู้ตรวจ: ${config.teacherName}` : ''}
+              {examReadiness.ready ? 'เฉลยพร้อมตรวจ' : 'กรุณาตรวจเฉลยก่อนใช้งาน'} • {config.teacherName ? `ครูผู้ตรวจ: ${config.teacherName}` : ''}
             </p>
           </div>
         </div>
@@ -861,6 +861,8 @@ export function OmrScanner({
 
       {/* Gradebook Assessment Linking & Batch Sync Bar */}
       {recordingMode !== 'display_only' && (
+        <details className="exam-gradebook-settings" open={!activeAssessmentId}>
+          <summary><FileCheck size={16} /><span>{activeAssessmentId ? 'เชื่อมช่องคะแนนแล้ว' : 'เลือกช่องคะแนนเพื่อบันทึกผลตรวจ'}</span><ChevronDown size={16} /></summary>
         <div
           className={`rounded-2xl border p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
             activeAssessmentId
@@ -883,7 +885,7 @@ export function OmrScanner({
                 </div>
                 <div className="text-[11px] font-medium text-slate-600">
                   {activeAssessmentId
-                    ? 'สแกนเสร็จแล้วคะแนนจะลงสมุดคะแนนอัตโนมัติ หรือกดส่งย้อนหลังทั้งหมดได้ทันที'
+                    ? 'บันทึกหลังยืนยันผล หรือเปิดโหมดอัตโนมัติในตั้งค่าการตรวจ'
                     : 'ยังไม่ได้ผูกช่องคะแนน • คะแนนจะเก็บไว้ในประวัติการสแกนก่อน จนกว่าจะเลือกหรือสร้างช่องคะแนน'}
                 </div>
               </div>
@@ -929,7 +931,7 @@ export function OmrScanner({
               </button>
             )}
 
-            {onBatchSyncToGradebook && sessionResults.some((r) => Boolean(r.studentId)) && (
+            {onBatchSyncToGradebook && sessionResults.some((r) => Boolean(r.studentId) && r.status === 'confirmed' && !r.isSimulation) && (
               <button
                 type="button"
                 disabled={isBatchSyncing || !activeAssessmentId}
@@ -944,21 +946,26 @@ export function OmrScanner({
                 <Send size={13} className="text-emerald-400" />
                 {isBatchSyncing
                   ? 'กำลังส่งคะแนน...'
-                  : `ส่งคะแนนทั้งหมดลงสมุดคะแนน (${sessionResults.filter((r) => Boolean(r.studentId)).length} คน)`}
+                  : `ส่งคะแนนทั้งหมดลงสมุดคะแนน (${sessionResults.filter((r) => Boolean(r.studentId) && r.status === 'confirmed' && !r.isSimulation).length} คน)`}
               </button>
             )}
           </div>
         </div>
+        </details>
       )}
 
+      {!examReadiness.ready && <div className="exam-inline-warning" role="status"><span>{examReadiness.issues.join(' · ')}</span><button type="button" onClick={onEditConfig}>ตรวจเฉลย</button></div>}
+
       {/* Control Console: 1. Student Mode & 2. Recording Mode */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <details ref={settingsRef} className="exam-scan-settings">
+        <summary><Sliders size={16} /><span>ตั้งค่าการตรวจ</span><span className="exam-scan-settings-value">{studentMode === 'classroom' ? 'นักเรียนในชั้น' : 'บุคคลทั่วไป'} · {recordingMode === 'verify_first' ? 'ตรวจทานก่อนบันทึก' : recordingMode === 'instant_auto' ? 'บันทึกอัตโนมัติ' : 'แสดงผลเท่านั้น'}</span><ChevronDown size={16} /></summary>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Student Mode Selector */}
         <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
               <Users size={14} className="text-cyan-600" />
-              1. โหมดผู้สอบ (Student Mode)
+              ผู้เข้าสอบ
             </span>
             <span className="text-[11px] font-bold text-slate-500">
               {studentMode === 'classroom' ? `${studentsInActiveRoom.length} คนในห้อง` : 'บุคคลทั่วไป'}
@@ -1025,7 +1032,7 @@ export function OmrScanner({
           <div className="flex items-center justify-between">
             <span className="text-xs font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
               <Sliders size={14} className="text-emerald-600" />
-              2. โหมดการบันทึกคะแนน (Recording Workflow)
+              การบันทึกคะแนน
             </span>
             <button
               type="button"
@@ -1054,7 +1061,7 @@ export function OmrScanner({
                 icon: FileCheck,
                 label: 'ตรวจสอบก่อนบันทึก',
                 sub: 'ตรวจเช็คจุดที่สงสัยก่อนคลิกบันทึก (แนะนำ)',
-                badge: 'ปลอดภัยสุด',
+                badge: 'แนะนำ',
                 color: 'border-emerald-600 bg-emerald-50/70 text-emerald-950',
               },
               {
@@ -1062,13 +1069,13 @@ export function OmrScanner({
                 icon: Zap,
                 label: 'บันทึกอัตโนมัติทันที',
                 sub: 'สแกนรัวๆ บันทึกทันทีพร้อมเสียง Beep',
-                badge: 'เร็วสุด',
+                badge: 'อัตโนมัติ',
                 color: 'border-blue-600 bg-blue-50/70 text-blue-950',
               },
               {
                 mode: 'display_only' as OmrRecordingMode,
                 icon: Eye,
-                label: 'แจ้งคะแนนเฉยๆ',
+                label: 'แสดงผลเท่านั้น',
                 sub: 'แสดง HUD คะแนน ไม่บันทึกลงระบบ',
                 badge: 'ดูผลสด',
                 color: 'border-amber-600 bg-amber-50/70 text-amber-950',
@@ -1103,6 +1110,8 @@ export function OmrScanner({
           </div>
         </div>
       </div>
+
+      </details>
 
       {/* Main Scanner Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1453,7 +1462,7 @@ export function OmrScanner({
 
             {/* Missing Students Tracker */}
             {studentMode === 'classroom' && studentsInActiveRoom.length > 0 && (() => {
-              const scannedIds = new Set(sessionResults.map((r) => r.studentId).filter(Boolean));
+              const scannedIds = new Set(sessionResults.filter((r) => !r.isSimulation).map((r) => r.studentId).filter(Boolean));
               const missingStudents = studentsInActiveRoom
                 .map((s, idx) => ({ ...s, roll: idx + 1 }))
                 .filter((s) => !scannedIds.has(s.id));
@@ -1515,7 +1524,7 @@ export function OmrScanner({
                         <span className="text-xs font-black text-slate-900 truncate">
                           {item.studentName}
                         </span>
-                        {item.isSavedToGradebook ? (
+                        {item.isSimulation ? (<span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-600">ตัวอย่างทดสอบ</span>) : item.isSavedToGradebook ? (
                           <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black text-emerald-800">
                             ลง ปพ.5 แล้ว
                           </span>
@@ -1846,17 +1855,19 @@ export function OmrScanner({
               <button
                 type="button"
                 onClick={handleConfirmReview}
+                disabled={!activeReviewResult.isSimulation && !examReadiness.ready}
+                title={!examReadiness.ready ? examReadiness.issues.join(" · ") : undefined}
                 className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-6 py-2.5 text-xs font-black text-white hover:bg-slate-800 shadow-sm"
               >
                 <Check size={14} />
-                ยืนยันและบันทึกคะแนนลงระบบ
+                {activeReviewResult.isSimulation ? 'เก็บผลตัวอย่าง (ไม่ลงสมุดคะแนน)' : 'ยืนยันและบันทึกคะแนนลงระบบ'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Mode 3 Display-Only HUD Modal (แจ้งคะแนนเฉยๆ ไม่บันทึก) */}
+      {/* Mode 3 Display-Only HUD Modal (แสดงผลเท่านั้น ไม่บันทึก) */}
       {activeDisplayHud && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
           <div className="relative w-full max-w-md rounded-3xl bg-white p-8 text-center shadow-2xl animate-in zoom-in-95 duration-200">

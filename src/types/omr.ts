@@ -132,6 +132,7 @@ export interface ScannedExamResult {
   annotatedOverlayUrl?: string;
   perspectiveCorrected?: boolean;
   usedAiFallback?: boolean;
+  isSimulation?: boolean; // Synthetic test sheets must never be written to the gradebook.
   savedAssessmentId?: string | null;
 }
 

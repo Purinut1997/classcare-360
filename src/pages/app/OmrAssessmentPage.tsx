@@ -1,33 +1,31 @@
+import '../../styles/exam-workspace.css';
+import { getExamReadiness } from '../../lib/examReadiness';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
   Camera,
-  Check,
   CheckCircle2,
   ChevronRight,
   Cloud,
   FileEdit,
   FileText,
   GraduationCap,
-  Layers,
   MonitorPlay,
-  Sparkles,
   Sliders,
   Smartphone,
   Users,
   Printer,
   QrCode,
   RefreshCw,
-  FolderArchive,
   X,
   Copy,
   Check as CheckIcon,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { AppSessionContext } from '../../types/core';
-import type { AnswerSheetConfig, AnswerSheetLayout, ChoiceLabelType, ExamBankTemplate, ScannedExamResult } from '../../types/omr';
-import { CHOICE_KEYS_ABCD, regradeScannedResults } from '../../lib/omrEngine';
+import type { AnswerSheetConfig, ExamBankTemplate, ScannedExamResult } from '../../types/omr';
+import { regradeScannedResults } from '../../lib/omrEngine';
 import { writeAuditLog } from '../../lib/auditLog';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { isDemoSession, withDemoContext } from '../../lib/auth';
@@ -71,6 +69,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const urlAssessmentId = searchParams.get('assessmentId') || '';
   const appliedDeepLinkRef = useRef<string>('');
   const [designerSubTab, setDesignerSubTab] = useState<'settings' | 'answer_key' | 'preview'>('settings');
+  const [scannerSettingsRequest, setScannerSettingsRequest] = useState(0);
   const [livePreferredMode, setLivePreferredMode] = useState<OnlineExamMode>('mobile_exam');
 
   // Classroom & Students Data
@@ -80,10 +79,17 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     Array<{ id: string; student_code: string; first_name: string; last_name: string; classroom_id?: string | null }>
   >([]);
 
+  const draftStorageKey = `${STORAGE_DRAFT_KEY}:${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`;
+
   // Default Initial Exam Configuration with LocalStorage Persistence
   const [config, setConfig] = useState<AnswerSheetConfig>(() => {
     try {
-      const savedDraft = localStorage.getItem(STORAGE_DRAFT_KEY);
+      let savedDraft = localStorage.getItem(draftStorageKey);
+      if (!savedDraft && session?.profile?.id && session.workspace?.schoolName) {
+        const legacyRaw = localStorage.getItem(STORAGE_DRAFT_KEY);
+        const legacy = legacyRaw ? JSON.parse(legacyRaw) : null;
+        if (legacy?.teacherId === session.profile.id && legacy.schoolName === session.workspace.schoolName) savedDraft = legacyRaw;
+      }
       if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
         if (parsed && typeof parsed.totalQuestions === 'number' && parsed.answerKeys) {
@@ -133,7 +139,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   useEffect(() => {
     try {
       if (config) {
-        localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(config));
+        localStorage.setItem(draftStorageKey, JSON.stringify(config));
       }
     } catch (e) {
       console.warn('Failed to save omr draft to localStorage:', e);
@@ -145,7 +151,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       }, 1200);
       return () => clearTimeout(timer);
     }
-  }, [config, session]);
+  }, [config, session, draftStorageKey]);
 
   // Exam Bank & Cloud Sync State
   const [bankTemplates, setBankTemplates] = useState<ExamBankTemplate[]>(() => getExamBankTemplates());
@@ -182,6 +188,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       examSets: template.examSets || { [template.examSet || '01']: template.answerKeys },
       answerKeys: template.answerKeys,
       pointsPerQuestion: template.pointsPerQuestion,
+      questions: template.questions || [],
+      bonusQuestions: template.bonusQuestions || {},
+      multiAnswerKeys: template.multiAnswerKeys || {},
+      shortAnswerStrictness: template.shortAnswerStrictness || 'normal',
+      postSubmitMessage: template.postSubmitMessage || '',
     };
     setConfig(loadedConfig);
     setToastMessage(`สลับไปใช้ชุดข้อสอบ "${template.title}" (${template.totalQuestions} ข้อ) เรียบร้อยแล้ว`);
@@ -214,7 +225,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       }
 
       // If mobile first open and no local draft or empty draft, use cloud draft from computer
-      const localRaw = localStorage.getItem(STORAGE_DRAFT_KEY);
+      const localRaw = localStorage.getItem(draftStorageKey);
       if (!localRaw && cloudDraft && cloudDraft.answerKeys && Object.keys(cloudDraft.answerKeys).length > 0) {
         setConfig(cloudDraft);
       }
@@ -629,7 +640,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     // Deduplicate latest result per studentId
     const latestByStudent = new Map<string, ScannedExamResult>();
     sessionResults.forEach((r) => {
-      if (r.studentId && !latestByStudent.has(r.studentId)) {
+      if (r.studentId && !r.isSimulation && r.status === 'confirmed' && !latestByStudent.has(r.studentId)) {
         latestByStudent.set(r.studentId, r);
       }
     });
@@ -675,10 +686,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         });
       }
 
-      const syncedIds = new Set(matchedEntries.map((m) => m.studentId));
+      const syncedIds = new Set(matchedEntries.map((m) => m.id));
       setSessionResults((prev) =>
         prev.map((item) =>
-          item.studentId && syncedIds.has(item.studentId)
+          !item.isSimulation && syncedIds.has(item.id)
             ? {
                 ...item,
                 status: 'confirmed',
@@ -749,46 +760,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // ⚡ Handle 1-Click Express Print Preset
-  const handleSelectQuickPreset = (preset: {
-    totalQuestions: number;
-    layout: AnswerSheetLayout;
-    choicesCount: 3 | 4 | 5;
-    choiceLabelType: ChoiceLabelType;
-    label: string;
-  }) => {
-    const choices = CHOICE_KEYS_ABCD.slice(0, preset.choicesCount);
-    const newKeys: Record<number, string> = {};
-    const newPoints: Record<number, number> = {};
-    for (let q = 1; q <= preset.totalQuestions; q++) {
-      newKeys[q] = config.answerKeys[q] || choices[(q - 1) % choices.length];
-      newPoints[q] = config.pointsPerQuestion[q] || 1;
-    }
-
-    const currentSet = config.examSet || '01';
-    const nextExamSets = { ...(config.examSets || {}) };
-    nextExamSets[currentSet] = newKeys;
-
-    setConfig((prev) => ({
-      ...prev,
-      totalQuestions: preset.totalQuestions,
-      layout: preset.layout,
-      choicesCount: preset.choicesCount,
-      choiceLabelType: preset.choiceLabelType,
-      answerKeys: newKeys,
-      pointsPerQuestion: newPoints,
-      examSets: nextExamSets,
-      totalScore: preset.totalQuestions,
-    }));
-
-    setDesignerSubTab('preview');
-    setOmrTab('designer');
-    setToastMessage(`ปรับเป็นแม่แบบ "${preset.label}" เรียบร้อย พร้อมสั่งพิมพ์ได้ทันที!`);
-    setTimeout(() => setToastMessage(null), 3500);
-  };
+  const readiness = getExamReadiness(config);
+  const confirmedResults = sessionResults.filter((result) => result.status === 'confirmed' && !result.isSimulation);
 
   return (
-    <div className="space-y-6 pb-12">
+    <main className="app-page exam-workspace-root space-y-4 pb-24">
       {/* Toast Alert */}
       {toastMessage && (
         <div className="print:hidden omr-no-print fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-xs font-bold text-white shadow-xl animate-in slide-in-from-top-2">
@@ -797,67 +773,30 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         </div>
       )}
 
-      {/* Header Banner */}
-      <div className="print:hidden omr-no-print relative overflow-hidden rounded-3xl border border-[#DCE3D7] bg-gradient-to-r from-[#1C342B] via-[#213D32] to-[#152821] p-6 sm:p-8 text-white shadow-sm">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-lg bg-[#2F7D5B]/30 px-3 py-1 text-xs font-black text-[#CBE4D4] border border-[#2F7D5B]/50">
-              <Sparkles size={13} aria-hidden="true" />
-              ระบบตรวจกระดาษคำตอบ AI Vision OMR
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              สร้าง ออกแบบ และตรวจกระดาษคำตอบผ่านกล้อง
-            </h1>
-            <p className="text-xs sm:text-sm font-medium text-emerald-100/80 leading-relaxed">
-              สแกนด้วยกล้องมือถือหรืออัปโหลดภาพ ตรวจนับคะแนนอัตโนมัติแบบเรียลไทม์
-              เลือกระบุชื่อนักเรียนในห้องเพื่อลงสมุดคะแนนทันที หรือตรวจแบบบุคคลทั่วไป พร้อมวิเคราะห์ความยากง่ายรายข้อ
-            </p>
-          </div>
-
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
-            <button
-              type="button"
-              onClick={handleOpenMobileHandoff}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-black text-white border border-white/25 hover:bg-white/20 transition shadow-sm active:scale-95"
-              title="สร้าง QR Code เพื่อส่องด้วยกล้องมือถือแล้วเปิดหน้านี้บนมือถือได้ทันที"
-            >
-              <Smartphone size={16} className="text-emerald-200" aria-hidden="true" />
-              <span>ตรวจบนมือถือ (QR Handoff)</span>
-            </button>
-
-            <a
-              href={withDemoContext('/app/dashboard?view=scores', window.location.search)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#152821] px-3.5 py-2.5 text-xs font-black text-emerald-100 border border-white/15 hover:bg-[#1C342B] hover:text-white transition shadow-sm active:scale-95"
-            >
-              <GraduationCap size={16} className="text-emerald-200" aria-hidden="true" />
-              <span>กลับสู่ระบบคะแนน</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDesignerSubTab('preview');
-                setOmrTab('designer');
-              }}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#D98B26] px-4 py-2.5 text-xs font-black text-white border border-[#E69E3D] shadow-md hover:bg-[#C27A1E] transition active:scale-95"
-              title="ไปที่หน้าดูตัวอย่างกระดาษคำตอบและสั่งพิมพ์ A4 ทันที"
-            >
-              <Printer size={16} aria-hidden="true" />
-              <span>สั่งพิมพ์ A4 ด่วน</span>
-            </button>
-          </div>
+      <header className="exam-workspace-hero print:hidden omr-no-print">
+        <div className="exam-workspace-heading">
+          <div className="exam-notebook" aria-hidden="true"><FileEdit size={28} strokeWidth={1.5} /><span /></div>
+          <div><p className="exam-eyebrow">ห้องทำงานข้อสอบของคุณครู</p><h1>สร้างข้อสอบและตรวจคำตอบ</h1><p className="exam-description">เตรียมโจทย์ พิมพ์แจก ตรวจคำตอบ และเก็บคะแนนในที่เดียว</p></div>
         </div>
+        <div className="exam-hero-actions">
+          <button type="button" className="exam-action exam-action-primary" onClick={() => setOmrTab('studio')}><FileEdit size={16} />เขียนข้อสอบ</button>
+          <button type="button" className="exam-action" onClick={() => { setDesignerSubTab('preview'); setOmrTab('designer'); }}><Printer size={16} />พิมพ์กระดาษ</button>
+          <details className="exam-more-tools"><summary className="exam-action">เพิ่มเติม<Sliders size={15} /></summary><div>
+            <button type="button" onClick={handleOpenMobileHandoff}><Smartphone size={16} />เปิดตรวจบนมือถือ</button>
+            <a href={withDemoContext('/app/dashboard?view=scores', window.location.search)}><GraduationCap size={16} />เปิดสมุดคะแนน</a>
+          </div></details>
+        </div>
+      </header>
 
-        {/* Decorative Botanical Glow */}
-        <div
-          className="absolute -right-16 -top-16 h-64 w-64 rounded-full bg-[#2F7D5B]/20 blur-3xl pointer-events-none"
-          aria-hidden="true"
-        />
-      </div>
+      <section className="exam-readiness print:hidden omr-no-print" aria-label="ความพร้อมของข้อสอบ">
+        <button type="button" onClick={() => { setDesignerSubTab('answer_key'); setOmrTab('designer'); }}><span className={`exam-readiness-dot ${readiness.ready ? 'is-ready' : 'is-pending'}`} /><span><strong>เฉลย {readiness.keyedCount}/{config.totalQuestions} ข้อ</strong><small>{readiness.ready ? `${readiness.points} คะแนน · พร้อมตรวจคำตอบ` : readiness.issues[0]}</small></span><ChevronRight size={15} /></button>
+        <button type="button" onClick={() => { setScannerSettingsRequest((value) => value + 1); setOmrTab('scanner'); }}><Users size={18} /><span><strong>{activeClassroomName || 'เลือกห้องเรียน'}</strong><small>{selectedAssessmentId ? 'เชื่อมช่องคะแนนแล้ว' : 'เลือกช่องคะแนนได้ในหน้าตรวจ'}</small></span><ChevronRight size={15} /></button>
+        <button type="button" onClick={() => setOmrTab('analysis')}><BarChart3 size={18} /><span><strong>ทวนผลแล้ว {confirmedResults.length} แผ่น</strong><small>บันทึกคะแนนแล้ว {sessionResults.filter((result) => result.isSavedToGradebook).length} แผ่น</small></span><ChevronRight size={15} /></button>
+      </section>
 
       {/* Main Tabs Navigation (5-Step Hybrid Exam Workflow: Studio -> Paper OMR -> Scan -> Mobile/Live -> Analysis) */}
-      <div className="print:hidden omr-no-print rounded-3xl border border-[#DCE3D7] bg-white p-2.5 shadow-2xs sm:p-3">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="exam-workflow-tabs print:hidden omr-no-print">
+        <div className="exam-workflow-tab-list">
           {[
             {
               key: 'studio' as OmrTabKey,
@@ -902,15 +841,16 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 key={tab.key}
                 type="button"
                 onClick={() => setOmrTab(tab.key)}
-                className={`flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
+                aria-pressed={isActive}
+                className={`exam-workflow-tab flex items-center gap-2.5 rounded-2xl border p-3 text-left transition ${
                   isActive
-                    ? 'border-[#1C342B] bg-[#1C342B] text-white shadow-sm'
+                    ? 'is-active border-[#BFDCCB] bg-[#EAF4EE] text-[#24563C]'
                     : 'border-[#E5E8E1] bg-[#FAFBF9] text-[#1F2924] hover:border-[#BFE0CD] hover:bg-[#E6F4EC]/50'
                 }`}
               >
                 <span
                   className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-black ${
-                    isActive ? 'bg-[#2F7D5B] text-white' : 'bg-white border border-[#DCE3D7] text-[#1C573D]'
+                    isActive ? 'bg-[#D7EBDD] text-[#24563C]' : 'bg-white border border-[#DCE3D7] text-[#1C573D]'
                   }`}
                 >
                   <Icon size={17} aria-hidden="true" />
@@ -921,7 +861,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   </span>
                   <span
                     className={`block truncate text-[10px] font-semibold ${
-                      isActive ? 'text-emerald-100/80' : 'text-[#75827a]'
+                      isActive ? 'text-[#527460]' : 'text-[#75827a]'
                     }`}
                   >
                     {tab.sub}
@@ -976,6 +916,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       {/* Tab 1: Scanner */}
       {currentTab === 'scanner' && (
         <OmrScanner
+          settingsRequest={scannerSettingsRequest}
           config={config}
           session={session}
           classrooms={classrooms}
@@ -1025,7 +966,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
       {/* Tab 3: Item Analysis */}
       {currentTab === 'analysis' && (
-        <OmrItemAnalysis config={config} results={sessionResults} />
+        <OmrItemAnalysis config={config} results={sessionResults.filter((result) => !result.isSimulation)} />
       )}
 
       {session ? (
@@ -1134,6 +1075,6 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }

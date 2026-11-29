@@ -1,0 +1,44 @@
+import type { AnswerSheetConfig, ScannedExamResult, ExamQuestionItem } from '../types/omr';
+
+export function getExamReadiness(config: AnswerSheetConfig) {
+  const count = config.totalQuestions;
+  const validCount = Number.isInteger(count) && count > 0 && count <= 100;
+  const choices = 'ABCDE'.slice(0, config.choicesCount).split('');
+  const missing: number[] = [];
+  let points = 0;
+  const invalidPoints: number[] = [];
+  if (validCount) for (let n = 1; n <= count; n++) {
+    const accepted = config.multiAnswerKeys?.[n];
+    const keyed = config.bonusQuestions?.[n] || (accepted?.length ? accepted.every((key) => choices.includes(key)) : choices.includes(config.answerKeys?.[n]));
+    if (!keyed) missing.push(n);
+    const value = config.pointsPerQuestion?.[n] ?? 1;
+    if (!Number.isFinite(value) || value < 0) invalidPoints.push(n);
+    else points += value;
+  }
+  const issues = [
+    ...(!config.title?.trim() ? ['ยังไม่มีชื่อข้อสอบ'] : []),
+    ...(!validCount ? ['จำนวนข้อต้องเป็นจำนวนเต็ม 1–100 ข้อ'] : []),
+    ...(![3, 4, 5].includes(config.choicesCount) ? ['เลือกจำนวนตัวเลือก 3–5 ตัวเลือก'] : []),
+    ...(missing.length ? [`ยังไม่ตั้งเฉลย ${missing.length} ข้อ`] : []),
+    ...(invalidPoints.length ? [`คะแนนรายข้อไม่ถูกต้อง ${invalidPoints.length} ข้อ`] : []),
+    ...(validCount && points <= 0 ? ['คะแนนรวมต้องมากกว่า 0'] : []),
+    ...((!Number.isFinite(config.totalScore) || Math.abs(config.totalScore - points) > .001) ? ['คะแนนรวมไม่ตรงกับคะแนนรายข้อ'] : []),
+  ];
+  return { ready: issues.length === 0, issues, missing, invalidPoints, keyedCount: validCount ? count - missing.length : 0, points };
+}
+
+export function canAutoSaveOmrResult(result: ScannedExamResult, hasAssessment: boolean, ready: boolean) {
+  return Number.isFinite(result.totalScore) && Number.isFinite(result.maxScore) && result.maxScore > 0 && result.totalScore >= 0 && result.totalScore <= result.maxScore && !result.isSimulation && ready && hasAssessment && Boolean(result.studentId) && result.status !== 'flagged' && result.flags.length === 0 && Number.isFinite(result.confidence) && result.confidence >= .8;
+}
+
+/** Reject incomplete AI output instead of silently inventing questions or answers. */
+export function parseAiExamQuestions(value: unknown, requestedCount: number, seed = Date.now()): ExamQuestionItem[] {
+  if (!Array.isArray(value) || value.length !== requestedCount) throw new Error('AI ส่งจำนวนข้อไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่');
+  return value.map((raw, index) => {
+    const row = raw as Record<string, unknown> | null;
+    if (!row || typeof row.prompt !== 'string' || !row.prompt.trim() || !Array.isArray(row.choices) || row.choices.length !== 4 || row.choices.some((choice) => typeof choice !== 'string' || !choice.trim()) || !Number.isInteger(row.correctIndex) || Number(row.correctIndex) < 0 || Number(row.correctIndex) > 3 || (row.points !== undefined && (typeof row.points !== 'number' || !Number.isFinite(row.points) || row.points <= 0))) {
+      throw new Error(`ข้อ ${index + 1} จาก AI มีโจทย์ ตัวเลือก เฉลย หรือคะแนนไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่`);
+    }
+    return { id: `ai-${seed}-${index}`, number: index + 1, sectionIndex: 1, type: 'single_choice', prompt: row.prompt.trim(), choices: (row.choices as string[]).map((choice) => choice.trim()), correctChoice: 'ABCD'[Number(row.correctIndex)], points: row.points === undefined ? 1 : Number(row.points) };
+  });
+}
