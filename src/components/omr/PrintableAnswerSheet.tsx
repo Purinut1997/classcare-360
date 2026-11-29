@@ -114,7 +114,7 @@ function SingleAnswerSheetSvg({
       });
     }
     return cols;
-  }, [geometry.answerRows, geometry.answerCols]);
+  }, [geometry]);
 
   const { fiducials, orientationAnchor, headerBox, qrBox, scoreBox } = geometry;
   const gridTop = isHalf ? 242 : 320;

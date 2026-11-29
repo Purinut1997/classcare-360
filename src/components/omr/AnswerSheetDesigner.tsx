@@ -48,8 +48,6 @@ import {
 } from '../../lib/hybridExamService';
 import {
   getExamBankTemplates,
-  saveExamBankTemplate,
-  deleteExamBankTemplate,
   toggleShareExamBankTemplate,
   exportExamBankToJson,
   importExamBankFromJson,
@@ -126,7 +124,7 @@ export function AnswerSheetDesigner({
   const [bankSubjectFilter, setBankSubjectFilter] = useState<string>('all');
   const [saveTitle, setSaveTitle] = useState(config.title || '');
   const [saveYear, setSaveYear] = useState(config.academicYear || '2568');
-  const [saveTerm, setSaveTerm] = useState(config.term || '1');
+  const saveTerm = config.term || '1';
   const [bankScope, setBankScope] = useState<'my_exams' | 'school_shared'>('my_exams');
   const [saveSharedToSchool, setSaveSharedToSchool] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);

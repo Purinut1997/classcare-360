@@ -144,7 +144,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       id: `omr-exam-${Date.now()}`,
       title: 'กระดาษคำตอบมาตรฐาน (Standard Answer Sheet)',
       subjectName: 'วิทยาศาสตร์และเทคโนโลยี',
-      schoolName: 'โรงเรียน ClassCare 360',
+      schoolName: session?.workspace?.schoolName || session?.workspace?.name || 'โรงเรียน ClassCare 360',
       isUniversalRoom: true,
       roomName: '',
       examDate: new Date().toISOString().slice(0, 10),
@@ -164,6 +164,26 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       teacherName: session?.profile?.displayName || 'ครูผู้สอน',
     };
   });
+
+  // Sync real school/teacher metadata when workspace session hydrates asynchronously
+  useEffect(() => {
+    const wsSchool = session?.workspace?.schoolName || session?.workspace?.name;
+    const teacherName = session?.profile?.displayName;
+    const teacherId = session?.profile?.id;
+    if (!wsSchool && !teacherName && !teacherId) return;
+    setConfig((prev) => {
+      const needsSchool = wsSchool && (!prev.schoolName || prev.schoolName === 'โรงเรียน ClassCare 360');
+      const needsTeacher = teacherName && (!prev.teacherName || prev.teacherName === 'ครูผู้สอน');
+      const needsTeacherId = teacherId && (!prev.teacherId || prev.teacherId === 'teacher_demo_01');
+      if (!needsSchool && !needsTeacher && !needsTeacherId) return prev;
+      return {
+        ...prev,
+        ...(needsSchool ? { schoolName: wsSchool } : {}),
+        ...(needsTeacher ? { teacherName } : {}),
+        ...(needsTeacherId ? { teacherId } : {}),
+      };
+    });
+  }, [session?.workspace?.schoolName, session?.workspace?.name, session?.profile?.displayName, session?.profile?.id]);
 
   // Automatically save any answer key or config updates to localStorage & Cloud
   useEffect(() => {
@@ -268,8 +288,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     }
   };
 
+  const refreshCloudExamsRef = useRef(refreshCloudExams);
+  refreshCloudExamsRef.current = refreshCloudExams;
+
   useEffect(() => {
-    refreshCloudExams();
+    void refreshCloudExamsRef.current();
   }, [session?.workspace?.id, session?.profile?.id]);
 
   // Generate Mobile Handoff QR Code

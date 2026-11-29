@@ -1010,8 +1010,8 @@ export function OmrScanner({
             </button>
           </div>
 
-          {/* Classroom Dropdown when studentMode is 'classroom' */}
-          {studentMode === 'classroom' && classrooms.length > 0 && (
+          {/* Classroom Dropdown when studentMode is 'classroom' (hidden when unified top bar already provides selector) */}
+          {!embeddedInUnifiedShell && studentMode === 'classroom' && classrooms.length > 0 && (
             <div className="pt-1">
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
                 ห้องเรียนเป้าหมายที่ต้องการบันทึกคะแนน:
@@ -1124,14 +1124,14 @@ export function OmrScanner({
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
             {/* View Switching Header */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-1.5">
+              <div className="inline-flex items-center gap-1 rounded-full bg-[#f2f4ef] p-1">
                 <button
                   type="button"
                   onClick={() => setScanMethod('camera')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
                     scanMethod === 'camera'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-[#2f7d5b] text-white shadow-2xs'
+                      : 'text-[#5c6861] hover:text-[#1f2924]'
                   }`}
                 >
                   <Camera size={14} />
@@ -1140,10 +1140,10 @@ export function OmrScanner({
                 <button
                   type="button"
                   onClick={() => setScanMethod('upload')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
                     scanMethod === 'upload'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      ? 'bg-[#2f7d5b] text-white shadow-2xs'
+                      : 'text-[#5c6861] hover:text-[#1f2924]'
                   }`}
                 >
                   <Upload size={14} />
@@ -1211,10 +1211,10 @@ export function OmrScanner({
                     key={String(opt.value)}
                     type="button"
                     onClick={() => setScanOrientation(opt.value as OmrScanOrientation)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-bold transition ${
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
                       scanOrientation === opt.value
-                        ? 'bg-slate-950 text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        ? 'bg-[#2f7d5b] text-white shadow-2xs'
+                        : 'text-[#5c6861] hover:text-[#1f2924] hover:bg-[#f2f4ef]'
                     }`}
                   >
                     {opt.label}
@@ -1463,7 +1463,11 @@ export function OmrScanner({
               {sessionResults.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSessionResults([])}
+                  onClick={() => {
+                    if (window.confirm(`ต้องการล้างรายการกระดาษที่สแกนแล้วทั้งหมด ${sessionResults.length} แผ่นใช่หรือไม่?`)) {
+                      setSessionResults([]);
+                    }
+                  }}
                   className="text-[11px] font-bold text-slate-400 hover:text-rose-500"
                 >
                   ล้างรายการ
@@ -1519,7 +1523,7 @@ export function OmrScanner({
                 <ImageIcon className="mx-auto text-slate-300" size={36} />
                 <p className="text-xs font-bold">ยังไม่มีกระดาษคำตอบที่สแกน</p>
                 <p className="text-[11px] text-slate-400">
-                  กดถ่ายภาพจากกล้อง หรือกดปุ่ม "ทดสอบตัวอย่าง 360°" / "ทดสอบภาพเอียง/เงา" เพื่อดูผลการตรวจ
+                  กดถ่ายภาพจากกล้อง อัปโหลดไฟล์ หรือลองใช้เมนู "ทดลองสแกนตัวอย่าง" ด้านบนเพื่อดูผลการตรวจ
                 </p>
               </div>
             ) : (
@@ -1679,11 +1683,11 @@ export function OmrScanner({
                       <span className="text-sm font-bold text-slate-400">/{activeReviewResult.maxScore}</span>
                     </div>
                   </div>
-                  <div className="rounded-xl bg-emerald-600 px-3 py-2 text-center text-white">
+                  <div className="rounded-xl bg-[#2f7d5b] px-3 py-2 text-center text-white">
                     <span className="block text-lg font-black font-mono leading-none">
                       {activeReviewResult.percentage}%
                     </span>
-                    <span className="text-[9px] font-bold text-emerald-100">ความแม่นยำ</span>
+                    <span className="text-[9px] font-bold text-emerald-100">ร้อยละคะแนน</span>
                   </div>
                 </div>
               </div>

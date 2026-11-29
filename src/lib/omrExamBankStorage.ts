@@ -113,10 +113,38 @@ export function getExamBankTemplates(): ExamBankTemplate[] {
   }
 }
 
+interface DbExamTemplateRow {
+  id: string;
+  title: string;
+  subject_name?: string | null;
+  school_name?: string | null;
+  teacher_id?: string | null;
+  teacher_name?: string | null;
+  workspace_id?: string | null;
+  is_shared_to_school?: boolean | null;
+  academic_year?: string | null;
+  term?: string | null;
+  room_name?: string | null;
+  is_universal_room?: boolean | null;
+  total_questions?: number | null;
+  choices_count?: number | null;
+  choice_label_type?: ExamBankTemplate['choiceLabelType'] | null;
+  layout?: ExamBankTemplate['layout'] | null;
+  student_id_format?: ExamBankTemplate['studentIdFormat'] | null;
+  total_score?: number | null;
+  theme_color?: ExamBankTemplate['themeColor'] | null;
+  exam_set?: string | null;
+  exam_sets?: Record<string, Record<number, string>> | null;
+  answer_keys?: Record<number, string> | null;
+  points_per_question?: Record<number, number> | null;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
 /**
  * Transform DB row from omr_exam_templates into frontend ExamBankTemplate.
  */
-function mapDbRowToTemplate(row: any): ExamBankTemplate {
+function mapDbRowToTemplate(row: DbExamTemplateRow): ExamBankTemplate {
   return {
     id: row.id,
     title: row.title,
@@ -124,7 +152,7 @@ function mapDbRowToTemplate(row: any): ExamBankTemplate {
     schoolName: row.school_name || undefined,
     teacherId: row.teacher_id || undefined,
     teacherName: row.teacher_name || undefined,
-    workspaceId: row.workspace_id,
+    workspaceId: row.workspace_id || undefined,
     isSharedToSchool: row.is_shared_to_school ?? true,
     academicYear: row.academic_year || '2568',
     term: row.term || '1',
@@ -191,9 +219,9 @@ export async function fetchCloudExamTemplates(
         .eq('id', profileId)
         .maybeSingle();
 
-      const meta = (prof?.metadata as Record<string, any>) || {};
+      const meta = (prof?.metadata as Record<string, unknown>) || {};
       if (Array.isArray(meta.omr_exam_bank) && meta.omr_exam_bank.length > 0) {
-        meta.omr_exam_bank.forEach((item: ExamBankTemplate) => {
+        (meta.omr_exam_bank as ExamBankTemplate[]).forEach((item: ExamBankTemplate) => {
           const existingIdx = cloudTemplates.findIndex((c) => c.id === item.id);
           if (existingIdx < 0) {
             cloudTemplates.push(item);
@@ -356,7 +384,7 @@ export async function saveCloudExamTemplate(
           .eq('id', effectiveTeacherId)
           .maybeSingle();
 
-        const currentMeta = (prof?.metadata as Record<string, any>) || {};
+        const currentMeta = (prof?.metadata as Record<string, unknown>) || {};
         const metaBank: ExamBankTemplate[] = Array.isArray(currentMeta.omr_exam_bank)
           ? [...currentMeta.omr_exam_bank]
           : [];
@@ -491,7 +519,7 @@ export async function deleteCloudExamTemplate(
           .eq('id', profileId)
           .maybeSingle();
 
-        const currentMeta = (prof?.metadata as Record<string, any>) || {};
+        const currentMeta = (prof?.metadata as Record<string, unknown>) || {};
         if (Array.isArray(currentMeta.omr_exam_bank)) {
           const nextMetaBank = currentMeta.omr_exam_bank.filter((m: ExamBankTemplate) => m.id !== id);
           await supabase
@@ -570,7 +598,7 @@ export async function saveCloudActiveDraft(
       .eq('id', profileId)
       .maybeSingle();
 
-    const currentMeta = (prof?.metadata as Record<string, any>) || {};
+    const currentMeta = (prof?.metadata as Record<string, unknown>) || {};
     await supabase
       .from('profiles')
       .update({
@@ -602,9 +630,10 @@ export async function fetchCloudActiveDraft(
       .eq('id', profileId)
       .maybeSingle();
 
-    const meta = (prof?.metadata as Record<string, any>) || {};
-    if (meta.omr_active_draft && meta.omr_active_draft.answerKeys) {
-      return meta.omr_active_draft as AnswerSheetConfig;
+    const meta = (prof?.metadata as Record<string, unknown>) || {};
+    const draft = meta.omr_active_draft as AnswerSheetConfig | undefined;
+    if (draft && draft.answerKeys) {
+      return draft;
     }
   } catch {
     // ignore
@@ -658,7 +687,11 @@ export function importExamBankFromJson(
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
     return { success: true, count: addedCount };
-  } catch (e: any) {
-    return { success: false, count: 0, error: e?.message || 'ไม่สามารถอ่านไฟล์ JSON ได้' };
+  } catch (e: unknown) {
+    return {
+      success: false,
+      count: 0,
+      error: e instanceof Error ? e.message : 'ไม่สามารถอ่านไฟล์ JSON ได้',
+    };
   }
 }

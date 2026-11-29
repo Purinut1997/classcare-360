@@ -176,8 +176,12 @@ export function LiveQuizHostPanel({
   }, [activeSession, isLocalFallback, session?.workspace?.id]);
 
   // Countdown tick during live quiz 'active' question
+  const activeSessionId = activeSession?.id;
+  const activeSessionMode = activeSession?.mode;
+  const activeSessionStatus = activeSession?.status;
+  const activeSessionQuestionIdx = activeSession?.current_question_index;
   useEffect(() => {
-    if (!activeSession || activeSession.mode !== 'live_quiz' || activeSession.status !== 'active') {
+    if (!activeSessionId || activeSessionMode !== 'live_quiz' || activeSessionStatus !== 'active') {
       return;
     }
     setCountdownSec(25);
@@ -185,7 +189,7 @@ export function LiveQuizHostPanel({
       setCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeSession?.id, activeSession?.mode, activeSession?.status, activeSession?.current_question_index]);
+  }, [activeSessionId, activeSessionMode, activeSessionStatus, activeSessionQuestionIdx]);
 
   const handleLaunchSession = async (targetMode: OnlineExamMode = launchMode) => {
     setIsLaunching(true);

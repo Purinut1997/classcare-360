@@ -336,7 +336,7 @@ export async function analyzeAnswerSheetImage(
 
   // Step 2: Perspective fiducial detection + homography warp + deterministic orientation lock
   const warpResult = warpPerspectiveToCanvas(baseCanvas, geometry);
-  const { warpedCanvas, perspectiveCorrected, detectedOrientation } = warpResult;
+  const { warpedCanvas, perspectiveCorrected } = warpResult;
 
   const wCtx = warpedCanvas.getContext('2d', { willReadFrequently: true });
   const imgData = wCtx
