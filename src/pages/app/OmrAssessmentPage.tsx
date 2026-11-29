@@ -885,6 +885,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       defaultKeys[i] = 'A';
       defaultPoints[i] = 1;
     }
+    setSelectedAssessmentId(null);
     setConfig({
       ...config,
       id: `omr-exam-${Date.now()}`,
@@ -893,8 +894,14 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       totalQuestions: totalQ,
       choicesCount: 4,
       choiceLabelType: 'THAI',
+      layout: 'eco_half',
+      examSet: '01',
+      examSets: { '01': defaultKeys },
       answerKeys: defaultKeys,
       pointsPerQuestion: defaultPoints,
+      bonusQuestions: {},
+      multiAnswerKeys: {},
+      assessmentId: null,
       questions: [],
       totalScore: totalQ,
     });

@@ -613,10 +613,12 @@ export function OmrScanner({
     setActiveReviewResult(null);
   };
 
-  // Modify individual question in review drawer (honoring Bonus + Multi-Key rules)
+  // Modify individual question in review drawer (click selected choice again to clear to blank)
   const handleOverrideChoiceInReview = (questionNum: number, choiceKey: string) => {
     if (!activeReviewResult) return;
 
+    const currentDetected = activeReviewResult.detectedAnswers[questionNum];
+    const nextChoice: string | null = currentDetected === choiceKey ? null : choiceKey;
     const effectiveKeys = resolveEffectiveAnswerKeys(
       config,
       activeReviewResult.detectedExamSet || config.examSet || '01'
@@ -626,11 +628,11 @@ export function OmrScanner({
       if (item.questionNumber === questionNum) {
         return gradeSingleQuestion(
           questionNum,
-          choiceKey,
+          nextChoice,
           item.fillRatios,
           config,
           effectiveKeys,
-          'ok'
+          nextChoice ? 'ok' : 'blank'
         );
       }
       return item;
@@ -639,6 +641,8 @@ export function OmrScanner({
     const newScore =
       Math.round(updatedDetails.reduce((sum, d) => sum + d.scoreAwarded, 0) * 100) / 100;
     const newCorrect = updatedDetails.filter((d) => d.isCorrect).length;
+    const newBlank = updatedDetails.filter((d) => !d.isBonus && !d.detectedChoice).length;
+    const newMultiple = updatedDetails.filter((d) => !d.isBonus && d.detectedChoice === 'MULTIPLE').length;
     const newPercent =
       activeReviewResult.maxScore > 0
         ? Math.round((newScore / activeReviewResult.maxScore) * 1000) / 10
@@ -650,10 +654,12 @@ export function OmrScanner({
       totalScore: newScore,
       correctCount: newCorrect,
       incorrectCount: updatedDetails.length - newCorrect,
+      blankCount: newBlank,
+      multipleCount: newMultiple,
       percentage: newPercent,
       detectedAnswers: {
         ...activeReviewResult.detectedAnswers,
-        [questionNum]: choiceKey,
+        [questionNum]: nextChoice,
       },
     });
   };
@@ -730,6 +736,8 @@ export function OmrScanner({
       const newScore =
         Math.round(updatedDetails.reduce((sum, d) => sum + d.scoreAwarded, 0) * 100) / 100;
       const newCorrect = updatedDetails.filter((d) => d.isCorrect).length;
+      const newBlank = updatedDetails.filter((d) => !d.isBonus && !d.detectedChoice).length;
+      const newMultiple = updatedDetails.filter((d) => !d.isBonus && d.detectedChoice === 'MULTIPLE').length;
       const newPercent =
         activeReviewResult.maxScore > 0
           ? Math.round((newScore / activeReviewResult.maxScore) * 1000) / 10
@@ -742,6 +750,8 @@ export function OmrScanner({
         totalScore: newScore,
         correctCount: newCorrect,
         incorrectCount: updatedDetails.length - newCorrect,
+        blankCount: newBlank,
+        multipleCount: newMultiple,
         percentage: newPercent,
         usedAiFallback: true,
         flags: [

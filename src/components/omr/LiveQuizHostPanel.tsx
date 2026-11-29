@@ -322,7 +322,18 @@ export function LiveQuizHostPanel({
   };
 
   const currentQuestion = authoredQuestions[activeSession?.current_question_index || 0] || authoredQuestions[0];
-  const currentKey = activeSession?.status === 'revealed' && currentQuestion ? currentQuestion.correctChoice : null;
+  const isRevealed = activeSession?.status === 'revealed';
+  const isCurrentBonus = Boolean(currentQuestion && config.bonusQuestions?.[currentQuestion.number]);
+  const revealedCorrectKeys = useMemo(() => {
+    if (!isRevealed || !currentQuestion) return new Set<string>();
+    if (currentQuestion.type === 'multiple_choice' && currentQuestion.correctChoices?.length) {
+      return new Set(currentQuestion.correctChoices.map((k) => k.trim().toUpperCase()));
+    }
+    if (currentQuestion.correctChoice) {
+      return new Set([currentQuestion.correctChoice.trim().toUpperCase()]);
+    }
+    return new Set<string>();
+  }, [isRevealed, currentQuestion]);
   const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || s.score || 0));
   const hasOnlyPlaceholderPrompts = useMemo(
     () =>
@@ -640,13 +651,13 @@ export function LiveQuizHostPanel({
                   <p className="text-lg font-extrabold sm:text-2xl">{currentQuestion.prompt || `ข้อที่ ${currentQuestion.number}`}</p>
                 </div>
 
-                {/* Options Grid */}
-                {(currentQuestion.choices || []).length > 0 && (
+                {/* Options Grid or Short-Answer Reveal Banner */}
+                {(currentQuestion.choices || []).length > 0 ? (
                   <div className="grid gap-3 sm:grid-cols-2">
                     {(currentQuestion.choices || []).map((choiceText, idx) => {
                       const code = normalizeChoiceKey(idx);
-                      const isCorrectOption = currentKey && currentKey.toUpperCase() === code;
-                      const dimmed = Boolean(currentKey && !isCorrectOption);
+                      const isCorrectOption = isRevealed && (isCurrentBonus || revealedCorrectKeys.has(code));
+                      const dimmed = Boolean(isRevealed && !isCurrentBonus && revealedCorrectKeys.size > 0 && !isCorrectOption);
                       return (
                         <div
                           key={`${currentQuestion.id}-opt-${idx}`}
@@ -665,7 +676,24 @@ export function LiveQuizHostPanel({
                       );
                     })}
                   </div>
-                )}
+                ) : isRevealed ? (
+                  <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-500/20 p-4 text-center">
+                    <p className="text-xs font-bold text-emerald-200">
+                      {isCurrentBonus ? 'ข้อนี้แจกคะแนนฟรีทุกคน!' : 'คำตอบที่ถูกต้อง'}
+                    </p>
+                    {!isCurrentBonus ? (
+                      <p className="mt-1 text-xl font-black text-white">
+                        {(currentQuestion.acceptedTextAnswers || []).join(' / ') || 'ตรวจโดยคุณครู'}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {isRevealed && isCurrentBonus && (currentQuestion.choices || []).length > 0 ? (
+                  <p className="rounded-full bg-sky-400/25 py-1.5 text-center text-xs font-black text-sky-100">
+                    ข้อนี้ตั้งเป็นข้อแจกฟรี — นักเรียนทุกคนได้รับคะแนนเต็ม!
+                  </p>
+                ) : null}
 
                 {/* Revealed Leaderboard Card */}
                 {activeSession.status === 'revealed' && (

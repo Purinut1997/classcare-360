@@ -291,7 +291,6 @@ export function detectFiducialCorners(
 
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
-      const minSide = Math.min(w, h);
       if (area >= 4 && bw <= w * 0.14 && bh <= h * 0.14 && bw >= 3 && bh >= 3) {
         components.push({
           id: label,

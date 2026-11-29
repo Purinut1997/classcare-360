@@ -332,8 +332,12 @@ export function syncQuestionsToOmrConfig(
     [currentSet]: { ...nextKeys },
   };
 
+  const nextLayout =
+    omrQuestionCount > 60 && config.layout === 'eco_half' ? 'single_full' : config.layout;
+
   return {
     ...config,
+    layout: nextLayout,
     questions,
     totalQuestions: omrQuestionCount,
     totalScore: Math.max(0.5, Math.round(totalScore * 100) / 100),

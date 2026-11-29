@@ -862,11 +862,12 @@ export function calculateItemAnalysis(
 
   const stats: ItemAnalysisStat[] = [];
   const choiceKeys = CHOICE_KEYS_ABCD.slice(0, config.choicesCount);
+  const effectiveKeys = resolveEffectiveAnswerKeys(config);
 
   for (let q = 1; q <= config.totalQuestions; q++) {
     const isBonus = Boolean(config.bonusQuestions?.[q]);
     const multi = config.multiAnswerKeys?.[q];
-    const primaryKey = config.answerKeys[q] || 'A';
+    const primaryKey = effectiveKeys[q] || 'A';
     const accepted = multi && multi.length > 0 ? multi : [primaryKey];
     const displayKey = isBonus ? 'FREE' : accepted.join('/');
 
