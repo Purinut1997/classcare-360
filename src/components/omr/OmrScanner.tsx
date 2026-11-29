@@ -107,6 +107,7 @@ interface OmrScannerProps {
   onBatchSyncToGradebook?: () => Promise<void>;
   isBatchSyncing?: boolean;
   settingsRequest?: number;
+  embeddedInUnifiedShell?: boolean;
 }
 
 export function OmrScanner({
@@ -133,6 +134,7 @@ export function OmrScanner({
   onBatchSyncToGradebook,
   isBatchSyncing = false,
   settingsRequest = 0,
+  embeddedInUnifiedShell = false,
 }: OmrScannerProps) {
   const examReadiness = getExamReadiness(config);
   const settingsRef = useRef<HTMLDetailsElement | null>(null);
@@ -777,7 +779,8 @@ export function OmrScanner({
         </div>
       )}
 
-      {/* Active Exam Header Bar: Shows which exam, category/subject, set, and question count are being graded */}
+      {/* Active Exam Header Bar: Shown only in standalone mode; unified shell already displays this cleanly */}
+      {!embeddedInUnifiedShell && (
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-950 text-cyan-400 shadow-xs shrink-0 ring-1 ring-slate-800">
@@ -858,6 +861,7 @@ export function OmrScanner({
           </button>
         </div>
       </div>
+      )}
 
       {/* Gradebook Assessment Linking & Batch Sync Bar */}
       {recordingMode !== 'display_only' && (
@@ -1149,31 +1153,38 @@ export function OmrScanner({
 
               {/* Quick Actions */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSimulateTestSheet()}
-                  disabled={isProcessing}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-900 hover:bg-amber-100 transition shadow-2xs"
-                  title="จำลองกระดาษคำตอบที่ฝนแล้วเพื่อทดสอบตรวจทันที (สุ่มมุม 360°)"
-                >
-                  <Sparkles size={13} className="text-amber-600" />
-                  ทดสอบตัวอย่าง 360°
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSimulateTestSheet(undefined, true)}
-                  disabled={isProcessing}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-black text-indigo-900 hover:bg-indigo-100 transition shadow-2xs"
-                  title="จำลองภาพเอียง ±16° + มุมเปอร์สเปกทีฟ + เงาทาบบนโต๊ะ เพื่อทดสอบอัลกอริทึม Homography"
-                >
-                  <Compass size={13} className="text-indigo-600" />
-                  ทดสอบภาพเอียง/เงา
-                </button>
+                <details className="relative">
+                  <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-full border border-[#f5dfc0] bg-[#fffaf0] px-3 py-1.5 text-xs font-bold text-[#946208] transition hover:bg-[#fff3d6]">
+                    <Sparkles size={13} className="text-[#d98b26]" />
+                    <span>ทดลองสแกนตัวอย่าง</span>
+                    <ChevronDown size={12} />
+                  </summary>
+                  <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 space-y-1 rounded-2xl border border-[#e5e8e1] bg-white p-1.5 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => handleSimulateTestSheet()}
+                      disabled={isProcessing}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-[#1f2924] hover:bg-[#fffaf0]"
+                    >
+                      <Sparkles size={13} className="text-[#d98b26]" />
+                      <span>จำลองกระดาษมาตรฐาน 360°</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSimulateTestSheet(undefined, true)}
+                      disabled={isProcessing}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-[#1f2924] hover:bg-[#f5f0ff]"
+                    >
+                      <Compass size={13} className="text-[#7c3aed]" />
+                      <span>จำลองภาพเอียง / เงาบนโต๊ะ</span>
+                    </button>
+                  </div>
+                </details>
                 {onEditConfig && (
                   <button
                     type="button"
                     onClick={onEditConfig}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-900"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#dce3d7] bg-white px-3 py-1.5 text-xs font-bold text-[#4c5751] hover:bg-[#f4f6f1]"
                   >
                     <Sliders size={13} />
                     แก้ไขเฉลย

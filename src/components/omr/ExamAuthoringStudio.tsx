@@ -4,14 +4,18 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ClipboardList,
   Copy,
   Eye,
   FileText,
+  Gift,
   KeyRound,
   Plus,
+  Printer,
   Settings2,
   Sparkles,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import { getEffectiveAiConfig } from '../../lib/aiSettings';
@@ -97,6 +101,50 @@ function isQuestionKeyed(q: ExamQuestionItem): boolean {
   return true;
 }
 
+function escapePrintHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function parseQuickPasteAnswerKeys(input: string, totalQuestions: number): Record<number, string> {
+  const result: Record<number, string> = {};
+  if (!input || !input.trim()) return result;
+
+  const thaiMap: Record<string, string> = { ก: 'A', ข: 'B', ค: 'C', ง: 'D', จ: 'E' };
+  const engMap: Record<string, string> = { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E' };
+  const numMap: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
+
+  const indexedMatches = Array.from(
+    input.matchAll(/(?:^|[^\d])(\d{1,3})\s*[:.)\-=]\s*([ก-จa-eA-E1-5])/gi),
+  );
+  if (indexedMatches.length > 0) {
+    for (const match of indexedMatches) {
+      const qNum = parseInt(match[1], 10);
+      const rawChoice = match[2];
+      const mapped = thaiMap[rawChoice] || engMap[rawChoice.toUpperCase()] || numMap[rawChoice];
+      if (qNum >= 1 && qNum <= totalQuestions && mapped) {
+        result[qNum] = mapped;
+      }
+    }
+    if (Object.keys(result).length > 0) return result;
+  }
+
+  let q = 1;
+  for (const ch of input) {
+    if (q > totalQuestions) break;
+    const mapped = thaiMap[ch] || engMap[ch.toUpperCase()];
+    if (mapped) {
+      result[q] = mapped;
+      q += 1;
+    }
+  }
+  return result;
+}
+
 export function ExamAuthoringStudio({
   config,
   onChangeConfig,
@@ -115,6 +163,8 @@ export function ExamAuthoringStudio({
   const [aiMessage, setAiMessage] = useState<string | null>(null);
   const [shortAnswerDraft, setShortAnswerDraft] = useState<Record<string, string>>({});
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
+  const [isQuickPasteOpen, setIsQuickPasteOpen] = useState(false);
+  const [quickPasteText, setQuickPasteText] = useState('');
 
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -272,6 +322,187 @@ export function ExamAuthoringStudio({
     commitQuestions(questions.map((q) => (q.id === id ? { ...q, ...patch } : q)));
   };
 
+  const handleApplyQuickPaste = () => {
+    const parsed = parseQuickPasteAnswerKeys(quickPasteText, questions.length);
+    const matchedCount = Object.keys(parsed).length;
+    if (matchedCount === 0) {
+      setAiMessage('ไม่พบรูปแบบเฉลยที่รองรับ ลองพิมพ์เช่น "1.ก 2.ข 3.ค" หรือ "กขคง"');
+      return;
+    }
+    const updated = questions.map((q) => {
+      const nextKey = parsed[q.number];
+      if (!nextKey || (q.type !== 'single_choice' && q.type !== 'multiple_choice')) return q;
+      if (q.type === 'single_choice') {
+        return { ...q, correctChoice: nextKey };
+      }
+      return { ...q, correctChoices: [nextKey] };
+    });
+    commitQuestions(updated);
+    setQuickPasteText('');
+    setIsQuickPasteOpen(false);
+    setAiMessage(`วางเฉลยด่วนสำเร็จ ${matchedCount} ข้อเรียบร้อยแล้ว`);
+  };
+
+  const handleToggleBonusQuestion = (questionNumber: number) => {
+    const nextBonus = { ...(config.bonusQuestions || {}) };
+    if (nextBonus[questionNumber]) {
+      delete nextBonus[questionNumber];
+    } else {
+      nextBonus[questionNumber] = true;
+    }
+    onChangeConfig({
+      ...config,
+      bonusQuestions: nextBonus,
+    });
+  };
+
+  const handlePrintQuestionPaper = (includeAnswerKey: boolean) => {
+    const printWin = window.open('', '_blank', 'width=900,height=1040');
+    if (!printWin) {
+      setAiMessage('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up เพื่อพิมพ์ชุดข้อสอบ');
+      return;
+    }
+
+    const schoolName = escapePrintHtml(config.schoolName || 'โรงเรียน ClassCare 360');
+    const title = escapePrintHtml(config.title || 'แบบทดสอบ');
+    const subjectName = escapePrintHtml(config.subjectName || 'รายวิชาทั่วไป');
+    const instructions = escapePrintHtml(
+      config.instructions || 'จงเลือกคำตอบที่ถูกต้องที่สุดเพียงข้อเดียว',
+    );
+    const totalPts = questions.reduce((s, q) => s + (Number.isFinite(q.points) ? q.points : 1), 0);
+
+    const questionsHtml = questions
+      .map((q) => {
+        const isBonus = Boolean(config.bonusQuestions?.[q.number]);
+        const promptText = escapePrintHtml(q.prompt || `ข้อที่ ${q.number}`);
+        const choicesHtml =
+          (q.type === 'single_choice' || q.type === 'multiple_choice') && (q.choices || []).length > 0
+            ? `<div class="choices">${(q.choices || [])
+                .map((c, cIdx) => {
+                  const lbl = escapePrintHtml(getChoiceDisplayLabel(config.choiceLabelType, cIdx));
+                  const code = normalizeChoiceKey(cIdx);
+                  const isAns =
+                    includeAnswerKey &&
+                    (q.type === 'single_choice'
+                      ? (q.correctChoice || '').toUpperCase() === code
+                      : (q.correctChoices || []).includes(code));
+                  return `<div class="choice${isAns ? ' is-correct' : ''}"><span class="lbl">${lbl}.</span> ${escapePrintHtml(c)}${isAns ? ' <strong class="tag">[เฉลย]</strong>' : ''}</div>`;
+                })
+                .join('')}</div>`
+            : q.type === 'short_answer'
+              ? `<div class="lines">คำตอบ: ......................................................................................${
+                  includeAnswerKey && q.acceptedTextAnswers?.length
+                    ? `<div class="key-note">เฉลย: ${escapePrintHtml(q.acceptedTextAnswers.join(' / '))}</div>`
+                    : ''
+                }</div>`
+              : `<div class="lines">.............................................................................................................<br/>.............................................................................................................</div>`;
+
+        return `<div class="q-item">
+          <div class="q-head">
+            <span class="q-num">${q.number}.</span>
+            <span class="q-prompt">${promptText}</span>
+            <span class="q-pts">(${q.points} คะแนน${isBonus && includeAnswerKey ? ' · แจกฟรี' : ''})</span>
+          </div>
+          ${choicesHtml}
+        </div>`;
+      })
+      .join('');
+
+    const answerTableHtml = includeAnswerKey
+      ? `<div class="answer-summary">
+          <h3>ตารางเฉลยสำหรับครูผู้สอน</h3>
+          <div class="key-grid">
+            ${questions
+              .map((q) => {
+                const isBonus = Boolean(config.bonusQuestions?.[q.number]);
+                let keyLabel = '-';
+                if (isBonus) {
+                  keyLabel = 'ฟรี';
+                } else if (q.type === 'single_choice' && q.correctChoice) {
+                  const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(q.correctChoice.toUpperCase());
+                  keyLabel = idx >= 0 ? getChoiceDisplayLabel(config.choiceLabelType, idx) : q.correctChoice;
+                } else if (q.type === 'multiple_choice' && q.correctChoices?.length) {
+                  keyLabel = q.correctChoices
+                    .map((k) => {
+                      const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(k.toUpperCase());
+                      return idx >= 0 ? getChoiceDisplayLabel(config.choiceLabelType, idx) : k;
+                    })
+                    .join(',');
+                } else if (q.type === 'short_answer' && q.acceptedTextAnswers?.length) {
+                  keyLabel = q.acceptedTextAnswers[0];
+                } else if (q.type === 'essay') {
+                  keyLabel = 'อัตนัย';
+                }
+                return `<div class="key-cell"><span>ข้อ ${q.number}</span><strong>${escapePrintHtml(keyLabel)}</strong></div>`;
+              })
+              .join('')}
+          </div>
+        </div>`
+      : '';
+
+    const html = `<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <title>${title}${includeAnswerKey ? ' (เฉลยครู)' : ''}</title>
+  <style>
+    @page { size: A4; margin: 16mm 18mm; }
+    body { font-family: 'Sarabun', 'Noto Sans Thai', -apple-system, sans-serif; color: #111827; font-size: 13.5px; line-height: 1.55; margin: 0; }
+    .header { text-align: center; border-bottom: 1.5px solid #1f2937; padding-bottom: 10px; margin-bottom: 14px; }
+    .school { font-size: 15px; font-weight: 700; }
+    .title { font-size: 17px; font-weight: 800; margin-top: 2px; }
+    .meta { font-size: 12.5px; color: #374151; margin-top: 4px; }
+    .student-bar { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; margin-bottom: 12px; padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; }
+    .instructions { font-size: 12.5px; background: #f9fafb; border-left: 3px solid #2f7d5b; padding: 6px 10px; margin-bottom: 14px; }
+    .q-item { break-inside: avoid; margin-bottom: 12px; }
+    .q-head { font-weight: 700; }
+    .q-num { margin-right: 6px; }
+    .q-pts { font-weight: 500; font-size: 11.5px; color: #6b7280; margin-left: 6px; }
+    .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; margin-top: 4px; padding-left: 20px; }
+    .choice { font-size: 13px; }
+    .choice.is-correct { font-weight: 700; color: #166534; }
+    .tag { font-size: 11px; }
+    .lbl { font-weight: 700; }
+    .lines { padding-left: 20px; margin-top: 6px; color: #6b7280; line-height: 2; }
+    .key-note { color: #166534; font-weight: 700; font-size: 12px; line-height: 1.4; }
+    .answer-summary { page-break-before: always; padding-top: 8px; }
+    .answer-summary h3 { font-size: 15px; margin: 0 0 10px; border-bottom: 1px solid #d1d5db; padding-bottom: 6px; }
+    .key-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+    .key-cell { display: flex; justify-content: space-between; border: 1px solid #d1d5db; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+    .no-print { text-align: right; margin-bottom: 10px; }
+    .no-print button { background: #2f7d5b; color: #fff; border: 0; border-radius: 999px; padding: 8px 18px; font-weight: 700; cursor: pointer; font-family: inherit; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button onclick="window.print()">สั่งพิมพ์ / บันทึกเป็น PDF</button>
+  </div>
+  <div class="header">
+    <div class="school">${schoolName}</div>
+    <div class="title">${title}${includeAnswerKey ? ' (ฉบับเฉลยสำหรับครู)' : ''}</div>
+    <div class="meta">รายวิชา ${subjectName} · จำนวน ${questions.length} ข้อ · คะแนนเต็ม ${totalPts} คะแนน</div>
+  </div>
+  ${
+    !includeAnswerKey
+      ? `<div class="student-bar">
+          <span>ชื่อ-สกุล ..............................................................</span>
+          <span>ชั้น ......................</span>
+          <span>เลขที่ ............</span>
+        </div>`
+      : ''
+  }
+  <div class="instructions"><strong>คำชี้แจง:</strong> ${instructions}</div>
+  ${questionsHtml}
+  ${answerTableHtml}
+</body>
+</html>`;
+
+    printWin.document.open();
+    printWin.document.write(html);
+    printWin.document.close();
+  };
+
   const handleGenerateWithAi = async () => {
     const topicText = aiTopic.trim() || config.subjectName || 'ความรู้ทั่วไป';
     const count = Math.max(1, Math.min(20, Math.trunc(aiCount) || 5));
@@ -412,6 +643,29 @@ export function ExamAuthoringStudio({
             <Sparkles size={14} aria-hidden="true" />
             <span>AI สร้างโจทย์</span>
           </button>
+
+          {editorMode === 'write' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => handlePrintQuestionPaper(false)}
+                title="พิมพ์กระดาษโจทย์ข้อสอบ A4 แจกนักเรียน"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#cfe4fc] bg-[#eaf4ff] px-3.5 text-xs font-extrabold text-[#1d4ed8] transition hover:bg-[#dcebff]"
+              >
+                <Printer size={14} aria-hidden="true" />
+                <span>พิมพ์ชุดข้อสอบ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrintQuestionPaper(true)}
+                title="พิมพ์ชุดข้อสอบพร้อมตารางเฉลยสำหรับครู"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#4c5751] transition hover:bg-[#f5f7f3]"
+              >
+                <KeyRound size={13} aria-hidden="true" />
+                <span>พิมพ์เฉลยครู</span>
+              </button>
+            </>
+          ) : null}
 
           {onOpenSettings ? (
             <button
@@ -587,6 +841,15 @@ export function ExamAuthoringStudio({
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setIsQuickPasteOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#f5dfc0] bg-[#fff5e6] px-3 text-[11px] font-extrabold text-[#c7741a] transition hover:bg-[#ffecd1]"
+              >
+                <ClipboardList size={13} aria-hidden="true" />
+                <span>วางเฉลยรวดเดียว</span>
+              </button>
             </div>
           </div>
 
@@ -594,10 +857,15 @@ export function ExamAuthoringStudio({
           <div className="grid grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-2">
             {singleChoiceQuestions.map((q) => {
               const currentKey = (q.correctChoice || '').toUpperCase();
+              const isBonus = Boolean(config.bonusQuestions?.[q.number]);
               return (
                 <div
                   key={q.id}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-[#eff1ec] bg-[#fafbf9] px-3 py-2 transition hover:border-[#d5e5db] hover:bg-white"
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 transition ${
+                    isBonus
+                      ? 'border-[#cfe4fc] bg-[#f4f9ff]'
+                      : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#d5e5db] hover:bg-white'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="grid h-7 w-9 place-items-center rounded-xl bg-white text-xs font-extrabold tabular-nums text-[#1f2924] ring-1 ring-[#e5e8e1]">
@@ -638,19 +906,35 @@ export function ExamAuthoringStudio({
                     </div>
                   </div>
 
-                  <label className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#75827a] ring-1 ring-[#e5e8e1]">
-                    <input
-                      type="number"
-                      min="0.5"
-                      step="0.5"
-                      value={q.points}
-                      onChange={(e) =>
-                        handleUpdateQuestion(q.id, { points: Math.max(0.5, Number(e.target.value) || 1) })
-                      }
-                      className="w-8 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
-                    />
-                    <span>ค.</span>
-                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBonusQuestion(q.number)}
+                      title={isBonus ? 'ยกเลิกแจกฟรีข้อนี้' : 'ตั้งเป็นข้อแจกฟรี (ตอบอะไรก็ได้คะแนน)'}
+                      className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-[10.5px] font-extrabold transition ${
+                        isBonus
+                          ? 'bg-[#2563eb] text-white shadow-2xs'
+                          : 'bg-white text-[#75827a] ring-1 ring-[#e5e8e1] hover:bg-[#eaf4ff] hover:text-[#1d4ed8]'
+                      }`}
+                    >
+                      <Gift size={11} aria-hidden="true" />
+                      <span>ฟรี</span>
+                    </button>
+
+                    <label className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#75827a] ring-1 ring-[#e5e8e1]">
+                      <input
+                        type="number"
+                        min="0.5"
+                        step="0.5"
+                        value={q.points}
+                        onChange={(e) =>
+                          handleUpdateQuestion(q.id, { points: Math.max(0.5, Number(e.target.value) || 1) })
+                        }
+                        className="w-8 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
+                      />
+                      <span>ค.</span>
+                    </label>
+                  </div>
                 </div>
               );
             })}
@@ -1012,6 +1296,68 @@ export function ExamAuthoringStudio({
           </section>
         </div>
       )}
+
+      {/* Quick Paste Answer Keys Modal */}
+      {isQuickPasteOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="วางเฉลยรวดเดียว"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
+          onClick={() => setIsQuickPasteOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-[28px] bg-white p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
+                  <ClipboardList size={17} aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#1f2924]">วางเฉลยรวดเดียว (Quick Paste)</h3>
+                  <p className="text-[11px] font-medium text-[#75827a]">
+                    รองรับทั้ง ก ข ค ง, A B C D หรือแบบใส่เลขข้อ (1.ก 2.ข 3.ค)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickPasteOpen(false)}
+                className="grid h-8 w-8 place-items-center rounded-full text-[#75827a] hover:bg-[#f2f4ef]"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <textarea
+              rows={5}
+              value={quickPasteText}
+              onChange={(e) => setQuickPasteText(e.target.value)}
+              placeholder={'ตัวอย่าง:\n1.ก 2.ข 3.ค 4.ง 5.ก\nหรือพิมพ์เรียงตัวอักษร: กขคงกขคง...'}
+              className="w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] p-3.5 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+            />
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsQuickPasteOpen(false)}
+                className="h-9 rounded-full border border-[#dce3d7] bg-white px-4 text-xs font-bold text-[#5c6861] hover:bg-[#f5f7f3]"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyQuickPaste}
+                className="h-9 rounded-full bg-[#2f7d5b] px-5 text-xs font-extrabold text-white shadow-2xs hover:brightness-105"
+              >
+                นำเฉลยไปใช้ทันที
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

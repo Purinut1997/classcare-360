@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import type { AnswerSheetConfig, AnswerSheetLayout, ChoiceLabelType, StudentIdFormat, ExamBankTemplate } from '../../types/omr';
 import { CHOICE_KEYS_ABCD, generateSyntheticFilledSheet, getChoiceLabel } from '../../lib/omrEngine';
+import { buildDefaultQuestionsFromOmrConfig, syncQuestionsToOmrConfig } from '../../lib/hybridExamService';
 import {
   getExamBankTemplates,
   saveExamBankTemplate,
@@ -124,6 +125,8 @@ interface AnswerSheetDesignerProps {
   activeClassroomName?: string;
   scannedResultsCount?: number;
   onRegradeScanned?: () => void;
+  embeddedInUnifiedShell?: boolean;
+  onTemplatesChanged?: () => void;
 }
 
 export function AnswerSheetDesigner({
@@ -139,6 +142,8 @@ export function AnswerSheetDesigner({
   activeClassroomName,
   scannedResultsCount = 0,
   onRegradeScanned,
+  embeddedInUnifiedShell = false,
+  onTemplatesChanged,
 }: AnswerSheetDesignerProps) {
   const [activeSubTab, setActiveSubTab] = useState<'settings' | 'answer_key' | 'preview'>(initialSubTab);
 
@@ -215,6 +220,34 @@ export function AnswerSheetDesigner({
       totalScore += updated.pointsPerQuestion[q] ?? 1;
     }
     updated.totalScore = totalScore;
+
+    // Keep authored questions synchronized whenever keys, points, or question count change
+    if (
+      updates.answerKeys !== undefined ||
+      updates.totalQuestions !== undefined ||
+      updates.pointsPerQuestion !== undefined ||
+      updates.choicesCount !== undefined
+    ) {
+      const baseQuestions = buildDefaultQuestionsFromOmrConfig({
+        ...updated,
+        questions:
+          updates.totalQuestions !== undefined && updates.totalQuestions !== config.totalQuestions
+            ? (updated.questions || []).slice(0, updates.totalQuestions)
+            : updated.questions,
+      });
+      const syncedQuestions = baseQuestions.map((q) => {
+        const key = updated.answerKeys[q.number];
+        const pts = updated.pointsPerQuestion[q.number];
+        return {
+          ...q,
+          ...(q.type === 'single_choice' && key ? { correctChoice: key } : {}),
+          ...(typeof pts === 'number' ? { points: pts } : {}),
+        };
+      });
+      onChangeConfig(syncQuestionsToOmrConfig(updated, syncedQuestions));
+      return;
+    }
+
     onChangeConfig(updated);
   };
 
@@ -464,12 +497,14 @@ export function AnswerSheetDesigner({
     });
     const updated = await fetchCloudExamTemplates(workspaceId, effectiveTeacherId);
     setBankTemplates(updated);
+    onTemplatesChanged?.();
     showToast(`บันทึกชุดข้อสอบ "${saved.title}" เข้าคลังและซิงค์คลาวด์เรียบร้อยแล้ว`);
   };
 
   const handleToggleShare = (templateId: string) => {
     const updated = toggleShareExamBankTemplate(templateId);
     setBankTemplates(updated);
+    onTemplatesChanged?.();
     showToast('ปรับสถานะการแชร์ข้อสอบเข้าคลังส่วนกลางแล้ว');
   };
 
@@ -507,6 +542,7 @@ export function AnswerSheetDesigner({
     if (!confirm(`คุณต้องการลบชุดข้อสอบ "${title}" ออกจากคลังใช่หรือไม่?`)) return;
     const remaining = await deleteCloudExamTemplate(templateId);
     setBankTemplates(remaining);
+    onTemplatesChanged?.();
     showToast(`ลบชุดข้อสอบออกจากคลังแล้ว`);
   };
 
@@ -614,6 +650,118 @@ export function AnswerSheetDesigner({
         </div>
       )}
 
+      {/* Compact Soft Bento Preset & Subtab Bar when embedded in Unified Shell */}
+      {embeddedInUnifiedShell ? (
+        <div className="print:hidden omr-no-print exam-bento-card p-3.5 space-y-3">
+          {/* Quick 1-Click Paper Presets */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1f2924] mr-1">
+                <Sparkles size={14} className="text-[#c7741a]" aria-hidden="true" />
+                แม่แบบด่วน:
+              </span>
+              {[
+                { totalQuestions: 20, layout: 'eco_half' as AnswerSheetLayout, label: '20 ข้อ (ครึ่ง A4)' },
+                { totalQuestions: 30, layout: 'single_full' as AnswerSheetLayout, label: '30 ข้อ (กลางภาค)' },
+                { totalQuestions: 60, layout: 'single_full' as AnswerSheetLayout, label: '60 ข้อ (2 คอลัมน์)' },
+                { totalQuestions: 100, layout: 'single_full' as AnswerSheetLayout, label: '100 ข้อ (4 คอลัมน์)' },
+              ].map((preset) => {
+                const isSelected =
+                  config.totalQuestions === preset.totalQuestions && config.layout === preset.layout;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      applyQuickPreset({
+                        totalQuestions: preset.totalQuestions,
+                        layout: preset.layout,
+                        choicesCount: 4,
+                        choiceLabelType: config.choiceLabelType || 'THAI',
+                        label: preset.label,
+                      })
+                    }
+                    className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                      isSelected
+                        ? 'border-[#bfe0cd] bg-[#eaf5ef] text-[#1c573d]'
+                        : 'border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861] hover:border-[#bfe0cd] hover:bg-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleDownloadSampleSheet}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#4c5751] hover:bg-[#f4f6f1]"
+                title="ดาวน์โหลดภาพตัวอย่างกระดาษที่ฝนแล้วเพื่อนำไปทดลองสแกน"
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>ตัวอย่างฝน</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#2f7d5b] px-4 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105"
+              >
+                <Printer size={13} aria-hidden="true" />
+                <span>พิมพ์กระดาษ A4</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Clean Subtab Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eff1ec] pt-2.5">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[#f2f4ef] p-1">
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('preview')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold transition ${
+                  activeSubTab === 'preview'
+                    ? 'bg-white text-[#1c573d] shadow-2xs ring-1 ring-[#bfe0cd]'
+                    : 'text-[#5c6861] hover:text-[#1f2924]'
+                }`}
+              >
+                <FileText size={13} aria-hidden="true" />
+                <span>ตัวอย่าง &amp; พิมพ์ A4</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('settings')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold transition ${
+                  activeSubTab === 'settings'
+                    ? 'bg-white text-[#1c573d] shadow-2xs ring-1 ring-[#bfe0cd]'
+                    : 'text-[#5c6861] hover:text-[#1f2924]'
+                }`}
+              >
+                <Sliders size={13} aria-hidden="true" />
+                <span>ปรับหัวกระดาษ &amp; QR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('answer_key')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold transition ${
+                  activeSubTab === 'answer_key'
+                    ? 'bg-white text-[#1c573d] shadow-2xs ring-1 ring-[#bfe0cd]'
+                    : 'text-[#5c6861] hover:text-[#1f2924]'
+                }`}
+              >
+                <Check size={13} aria-hidden="true" />
+                <span>ชุดข้อสอบหลายชุด ({availableSets.length} ชุด) &amp; ข้อฟรี</span>
+              </button>
+            </div>
+
+            <span className="text-[11px] font-semibold text-[#75827a]">
+              {config.totalQuestions} ข้อ · {config.totalScore} คะแนน · บันทึกล่าสุด {lastSavedTime}
+            </span>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* 1-Click Express Presets Bar for Non-Tech Teachers */}
       <div className="rounded-3xl border-2 border-[#DCE3D7] bg-gradient-to-r from-[#E9F0EA]/80 via-[#FAFBF8] to-[#E9F0EA]/60 p-4 sm:p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -886,6 +1034,8 @@ export function AnswerSheetDesigner({
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {/* Subtab 1: Settings Form */}
       {activeSubTab === 'settings' && (

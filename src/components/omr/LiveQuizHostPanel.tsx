@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   Check,
@@ -57,6 +58,7 @@ interface LiveQuizHostPanelProps {
   ) => Promise<boolean>;
   preferredMode?: OnlineExamMode;
   onGoToStudio: () => void;
+  embeddedInUnifiedShell?: boolean;
 }
 
 const OPTION_COLORS = [
@@ -81,6 +83,7 @@ export function LiveQuizHostPanel({
   onBatchSaveScores,
   preferredMode = 'mobile_exam',
   onGoToStudio,
+  embeddedInUnifiedShell = false,
 }: LiveQuizHostPanelProps) {
   const [launchMode, setLaunchMode] = useState<OnlineExamMode>(preferredMode);
   const [activeSession, setActiveSession] = useState<OnlineExamSessionRecord | null>(null);
@@ -317,41 +320,79 @@ export function LiveQuizHostPanel({
   const currentQuestion = authoredQuestions[activeSession?.current_question_index || 0] || authoredQuestions[0];
   const currentKey = activeSession?.status === 'revealed' && currentQuestion ? currentQuestion.correctChoice : null;
   const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || s.score || 0));
+  const hasOnlyPlaceholderPrompts = useMemo(
+    () =>
+      authoredQuestions.length > 0 &&
+      authoredQuestions.every((q) => {
+        const txt = (q.prompt || '').trim();
+        return !txt || /^ข้อที่ \d+ \(.+\)$/.test(txt);
+      }),
+    [authoredQuestions],
+  );
 
   return (
     <div className="space-y-4">
       {/* Control & Context Setup Card */}
-      <div className="rounded-2xl border border-[#e5e8e1] bg-white p-4 shadow-2xs space-y-4">
+      <div className="exam-bento-card p-5 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h2 className="font-display text-lg font-extrabold text-[#1f2924]">
-              สอบบนมือถือ & ควิซสดทั้งห้อง (ชุดข้อสอบ: {config.title})
-            </h2>
-            <p className="text-xs font-medium text-[#75827a]">
-              ใช้ข้อสอบชุดเดียว ({authoredQuestions.length} ข้อ) เลือกได้ว่าจะให้นักเรียนทำบนมือถือหรือเปิดเล่นควิซสดหน้าจอโปรเจกเตอร์
-            </p>
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#dfd3fb] bg-[#f3eeff] text-[#7c3aed]">
+              <MonitorPlay size={15} aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-base font-extrabold text-[#1f2924]">
+                สอบบนมือถือ &amp; ควิซสดทั้งห้อง
+              </h2>
+              <p className="text-xs font-medium text-[#75827a]">
+                ชุดข้อสอบ "{config.title}" ({authoredQuestions.length} ข้อ) · แชร์ด้วย PIN 6 หลัก หรือ QR Code
+              </p>
+            </div>
           </div>
 
           <button
             type="button"
             onClick={onGoToStudio}
-            className="inline-flex h-9 items-center gap-1.5 self-start rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] hover:bg-[#f0f3ee]"
+            className="inline-flex h-9 items-center gap-1.5 self-start rounded-full border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-xs font-bold text-[#1f2924] transition hover:bg-[#f0f3ee]"
           >
-            แก้ไขโจทย์และเฉลยในสตูดิโอ
+            แก้ไขโจทย์และเฉลย
           </button>
         </div>
 
-        {/* Select Mode + Classroom + Assessment */}
-        <div className="grid gap-3 md:grid-cols-3">
+        {/* Friendly guard if teacher only used Quick OMR Key and hasn't typed question text yet */}
+        {hasOnlyPlaceholderPrompts ? (
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-[#f5dfc0] bg-[#fffaf0] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[#c7741a]" aria-hidden="true" />
+              <div className="text-xs">
+                <p className="font-extrabold text-[#7d5207]">
+                  ข้อสอบชุดนี้ยังไม่มีข้อความโจทย์ (ตั้งไว้เฉพาะเฉลย OMR)
+                </p>
+                <p className="mt-0.5 font-medium text-[#946208]">
+                  หากเปิดสอบบนมือถือหรือควิซสดตอนนี้ นักเรียนจะเห็นเป็น "ข้อที่ 1, ข้อที่ 2..." — แนะนำให้พิมพ์โจทย์หรือให้ AI ช่วยสร้างก่อน
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onGoToStudio}
+              className="inline-flex h-8 shrink-0 items-center justify-center rounded-full bg-[#c7741a] px-3.5 text-xs font-extrabold text-white transition hover:brightness-105"
+            >
+              ไปพิมพ์โจทย์ / AI สร้างโจทย์
+            </button>
+          </div>
+        ) : null}
+
+        {/* Select Mode + Classroom (hidden when unified top bar already has classroom selector) + Assessment */}
+        <div className={`grid gap-3 ${embeddedInUnifiedShell ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
           <div>
             <label className="block text-[11px] font-bold text-[#75827a]">เลือกรูปแบบห้องสอบ</label>
-            <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-xl bg-[#f1f3ef] p-1">
+            <div className="mt-1 grid grid-cols-2 gap-1 rounded-full bg-[#f2f4ef] p-1">
               <button
                 type="button"
                 onClick={() => setLaunchMode('mobile_exam')}
-                className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-xs font-bold transition ${
+                className={`inline-flex h-8 items-center justify-center gap-1 rounded-full text-xs font-extrabold transition ${
                   launchMode === 'mobile_exam'
-                    ? 'bg-white text-[#1f2924] shadow-2xs'
+                    ? 'bg-white text-[#1c573d] shadow-2xs ring-1 ring-[#bfe0cd]'
                     : 'text-[#5b6a5f]'
                 }`}
               >
@@ -361,9 +402,9 @@ export function LiveQuizHostPanel({
               <button
                 type="button"
                 onClick={() => setLaunchMode('live_quiz')}
-                className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg text-xs font-bold transition ${
+                className={`inline-flex h-8 items-center justify-center gap-1 rounded-full text-xs font-extrabold transition ${
                   launchMode === 'live_quiz'
-                    ? 'bg-[#1c342b] text-white shadow-2xs'
+                    ? 'bg-[#6d28d9] text-white shadow-2xs'
                     : 'text-[#5b6a5f]'
                 }`}
               >
@@ -373,29 +414,31 @@ export function LiveQuizHostPanel({
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-[#75827a]">ห้องเรียนเป้าหมาย</label>
-            <select
-              value={activeClassroomId}
-              onChange={(e) => onSelectClassroom(e.target.value)}
-              className="mt-1 h-10 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none"
-            >
-              {classrooms.length === 0 ? <option value="">ห้องเรียนทั่วไป</option> : null}
-              {classrooms.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!embeddedInUnifiedShell ? (
+            <div>
+              <label className="block text-[11px] font-bold text-[#75827a]">ห้องเรียนเป้าหมาย</label>
+              <select
+                value={activeClassroomId}
+                onChange={(e) => onSelectClassroom(e.target.value)}
+                className="mt-1 h-10 w-full rounded-full border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-xs font-bold text-[#1f2924] outline-none"
+              >
+                {classrooms.length === 0 ? <option value="">ห้องเรียนทั่วไป</option> : null}
+                {classrooms.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
 
           <div>
-            <label className="block text-[11px] font-bold text-[#75827a]">ช่องคะแนน ปพ.5 ที่เชื่อมไว้</label>
+            <label className="block text-[11px] font-bold text-[#75827a]">ช่องคะแนน ปพ.๕ ที่เชื่อมไว้</label>
             <div className="mt-1 flex gap-1.5">
               <select
                 value={selectedAssessmentId || ''}
                 onChange={(e) => onSelectAssessment(e.target.value || null)}
-                className="h-10 min-w-0 flex-1 rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none"
+                className="h-10 min-w-0 flex-1 rounded-full border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-xs font-bold text-[#1f2924] outline-none"
               >
                 <option value="">เลือกช่องคะแนนภายหลัง...</option>
                 {assessments.map((a) => (
@@ -409,7 +452,7 @@ export function LiveQuizHostPanel({
                 disabled={isCreatingAssess}
                 onClick={() => void handleQuickCreateAssessment()}
                 title="สร้างช่องคะแนนใหม่ทันที"
-                className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#BFE0CD] bg-[#E6F4EC] px-2.5 text-xs font-bold text-[#1C573D]"
+                className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full border border-[#bfe0cd] bg-[#eaf5ef] px-3.5 text-xs font-extrabold text-[#1c573d]"
               >
                 <Plus size={14} aria-hidden="true" />
                 <span>สร้างช่อง</span>
@@ -418,7 +461,7 @@ export function LiveQuizHostPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f0f2ee] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#eff1ec] pt-3">
           <div className="text-xs font-medium text-[#75827a]">
             {launchMode === 'mobile_exam'
               ? 'นักเรียนทำข้อสอบบนมือถือตามจังหวะของตัวเอง ปักธงข้อที่อยากกลับมาทวนได้ แล้วส่งเมื่อพร้อม'
@@ -429,7 +472,7 @@ export function LiveQuizHostPanel({
             type="button"
             disabled={isLaunching}
             onClick={() => void handleLaunchSession(launchMode)}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#2f7d5b] px-5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#1c573d] disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-[#2f7d5b] px-5 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
           >
             {activeSession ? <RefreshCw size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
             <span>

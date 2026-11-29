@@ -267,8 +267,11 @@ export async function saveCloudExamTemplate(
     examSets,
     answerKeys: { ...config.answerKeys },
     pointsPerQuestion: { ...config.pointsPerQuestion },
+    questions: config.questions ? [...config.questions] : undefined,
     bonusQuestions: config.bonusQuestions ? { ...config.bonusQuestions } : undefined,
     multiAnswerKeys: config.multiAnswerKeys ? { ...config.multiAnswerKeys } : undefined,
+    shortAnswerStrictness: config.shortAnswerStrictness,
+    postSubmitMessage: config.postSubmitMessage,
     savedAt: new Date().toISOString(),
   };
 
@@ -409,8 +412,11 @@ export function saveExamBankTemplate(
     examSets,
     answerKeys: { ...config.answerKeys },
     pointsPerQuestion: { ...config.pointsPerQuestion },
+    questions: config.questions ? [...config.questions] : undefined,
     bonusQuestions: config.bonusQuestions ? { ...config.bonusQuestions } : undefined,
     multiAnswerKeys: config.multiAnswerKeys ? { ...config.multiAnswerKeys } : undefined,
+    shortAnswerStrictness: config.shortAnswerStrictness,
+    postSubmitMessage: config.postSubmitMessage,
     savedAt: new Date().toISOString(),
   };
 

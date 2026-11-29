@@ -17,8 +17,10 @@ import {
   KeyRound,
   MonitorPlay,
   Plus,
+  Save,
   Settings2,
   Smartphone,
+  Trash2,
   Users,
   Printer,
   QrCode,
@@ -42,7 +44,13 @@ import { writeAuditLog } from '../../lib/auditLog';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { isDemoSession, withDemoContext } from '../../lib/auth';
 import { IMAGE_WEBP_PRESETS } from '../../lib/imageOptimizer';
-import type { OnlineExamMode } from '../../lib/hybridExamService';
+import {
+  buildDefaultQuestionsFromOmrConfig,
+  getChoiceDisplayLabel,
+  normalizeChoiceKey,
+  syncQuestionsToOmrConfig,
+  type OnlineExamMode,
+} from '../../lib/hybridExamService';
 import { EvidenceVaultSection } from '../../components/shared/EvidenceVaultSection';
 import { DEMO_PRIMARY_CLASSROOMS, DEMO_PRIMARY_STUDENTS } from '../../data/p5MasterTemplate';
 import { AnswerSheetDesigner } from '../../components/omr/AnswerSheetDesigner';
@@ -59,6 +67,8 @@ import {
   fetchCloudExamTemplates,
   fetchCloudActiveDraft,
   saveCloudActiveDraft,
+  saveCloudExamTemplate,
+  deleteCloudExamTemplate,
 } from '../../lib/omrExamBankStorage';
 
 const STORAGE_DRAFT_KEY = 'classcare_omr_active_draft';
@@ -87,10 +97,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const appliedDeepLinkRef = useRef<string>('');
   const [designerSubTab, setDesignerSubTab] = useState<'settings' | 'answer_key' | 'preview'>('settings');
   const [studioInitialMode, setStudioInitialMode] = useState<StudioEditorMode>('quick_key');
-  const [scannerSettingsRequest, setScannerSettingsRequest] = useState(0);
   const [livePreferredMode, setLivePreferredMode] = useState<OnlineExamMode>('mobile_exam');
   const [isSettingsDrawerOpen, setIsSettingsDrawerOpen] = useState(false);
   const [isExamPickerOpen, setIsExamPickerOpen] = useState(false);
+  const [isSavingToBank, setIsSavingToBank] = useState(false);
 
   // Classroom & Students Data
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string; grade_level?: string }>>([]);
@@ -780,6 +790,70 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const handleSaveCurrentExamToBank = async () => {
+    setIsSavingToBank(true);
+    try {
+      const saved = await saveCloudExamTemplate(
+        config,
+        {
+          id: config.id,
+          title: config.title || 'ชุดข้อสอบของคุณครู',
+          subjectName: config.subjectName || 'วิชาทั่วไป',
+          schoolName: config.schoolName || session?.workspace?.name,
+          teacherId: session?.profile?.id,
+          teacherName: session?.profile?.displayName,
+          workspaceId: session?.workspace?.id,
+        },
+        session,
+      );
+      setBankTemplates(getExamBankTemplates());
+      setToastMessage(`บันทึก "${saved.title}" ลงคลังข้อสอบเรียบร้อยแล้ว`);
+      setTimeout(() => setToastMessage(null), 3500);
+      void refreshCloudExams();
+    } catch {
+      setToastMessage('ไม่สามารถบันทึกชุดข้อสอบลงคลังได้ กรุณาลองใหม่');
+      setTimeout(() => setToastMessage(null), 3500);
+    } finally {
+      setIsSavingToBank(false);
+    }
+  };
+
+  const handleDeleteTemplateFromBank = async (tplId: string, tplTitle: string) => {
+    if (!window.confirm(`ต้องการลบชุดข้อสอบ "${tplTitle}" ออกจากคลังใช่หรือไม่?`)) return;
+    const remaining = await deleteCloudExamTemplate(tplId, session);
+    setBankTemplates(remaining);
+    setToastMessage(`ลบชุดข้อสอบ "${tplTitle}" ออกจากคลังแล้ว`);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const handleSettingsChoicesCountChange = (nextChoicesCount: 3 | 4 | 5) => {
+    const existingQuestions = buildDefaultQuestionsFromOmrConfig(config);
+    const validKeys = new Set(Array.from({ length: nextChoicesCount }, (_, i) => normalizeChoiceKey(i)));
+    const resizedQuestions = existingQuestions.map((q) => {
+      if (q.type !== 'single_choice' && q.type !== 'multiple_choice') return q;
+      const prevChoices = q.choices || [];
+      const nextChoices = Array.from({ length: nextChoicesCount }, (_, idx) => {
+        return prevChoices[idx] || `ตัวเลือก ${getChoiceDisplayLabel(config.choiceLabelType, idx)}`;
+      });
+      return {
+        ...q,
+        choices: nextChoices,
+        correctChoice:
+          q.type === 'single_choice'
+            ? validKeys.has((q.correctChoice || '').toUpperCase())
+              ? q.correctChoice
+              : 'A'
+            : q.correctChoice,
+        correctChoices:
+          q.type === 'multiple_choice'
+            ? (q.correctChoices || []).filter((k) => validKeys.has(k.toUpperCase()))
+            : q.correctChoices,
+      };
+    });
+    const synced = syncQuestionsToOmrConfig({ ...config, choicesCount: nextChoicesCount }, resizedQuestions);
+    setConfig(synced);
+  };
+
   const handleCreateNewExam = (startMode: StudioEditorMode) => {
     const totalQ = 20;
     const defaultKeys: Record<number, string> = {};
@@ -821,6 +895,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     const avgScore =
       confirmedResults.reduce((sum, r) => sum + r.totalScore, 0) / confirmedResults.length;
     return Math.round((avgScore / config.totalScore) * 100);
+  }, [confirmedResults, config.totalScore]);
+  const passRatePercent = useMemo(() => {
+    if (confirmedResults.length === 0 || config.totalScore <= 0) return 0;
+    const threshold = config.totalScore * 0.5;
+    const passed = confirmedResults.filter((r) => r.totalScore >= threshold).length;
+    return Math.round((passed / confirmedResults.length) * 100);
   }, [confirmedResults, config.totalScore]);
 
   const isRunStage = currentTab === 'designer' || currentTab === 'scanner' || currentTab === 'live';
@@ -995,6 +1075,15 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <Camera size={14} aria-hidden="true" />
                   <span>เริ่มสแกนตรวจ OMR</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={isSavingToBank}
+                  onClick={() => void handleSaveCurrentExamToBank()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3.5 text-xs font-bold text-[#4c5751] transition hover:bg-[#f5f7f3] disabled:opacity-50"
+                >
+                  <Save size={13} aria-hidden="true" />
+                  <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกลงคลัง'}</span>
+                </button>
               </div>
             </section>
 
@@ -1050,17 +1139,22 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
               </div>
 
               <div className="flex items-center justify-between border-t border-[#eff1ec] pt-2.5 text-[11px] font-semibold text-[#75827a]">
-                <span className="inline-flex items-center gap-1.5">
-                  <Cloud size={13} className="text-[#2f7d5b]" aria-hidden="true" />
-                  {isCloudSynced ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกอัตโนมัติในเครื่อง'}
-                </span>
                 <button
                   type="button"
                   onClick={() => void refreshCloudExams()}
                   disabled={isSyncingCloud}
-                  className="inline-flex items-center gap-1 font-bold text-[#1c573d] hover:underline"
+                  title="รีเฟรชข้อมูลคลังข้อสอบจากคลาวด์"
+                  className="inline-flex items-center gap-1.5 hover:text-[#1c573d]"
                 >
-                  <RefreshCw size={11} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
+                  <Cloud size={13} className="text-[#2f7d5b]" aria-hidden="true" />
+                  <span>{isCloudSynced ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกอัตโนมัติในเครื่อง'}</span>
+                  <RefreshCw size={10} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsExamPickerOpen(true)}
+                  className="inline-flex items-center gap-1 font-extrabold text-[#1c573d] hover:underline"
+                >
                   <span>ดูทั้งหมด ({bankTemplates.length}) ›</span>
                 </button>
               </div>
@@ -1288,6 +1382,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
           {currentTab === 'live' && (
             <LiveQuizHostPanel
+              embeddedInUnifiedShell
               config={config}
               session={session}
               classrooms={classrooms}
@@ -1309,7 +1404,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
           {currentTab === 'scanner' && (
             <OmrScanner
-              settingsRequest={scannerSettingsRequest}
+              embeddedInUnifiedShell
+              settingsRequest={0}
               config={config}
               session={session}
               classrooms={classrooms}
@@ -1341,6 +1437,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
           {currentTab === 'designer' && (
             <AnswerSheetDesigner
+              embeddedInUnifiedShell
+              onTemplatesChanged={() => void refreshCloudExams()}
               config={config}
               onChangeConfig={(newCfg) => setConfig(newCfg)}
               onStartScanning={() => setOmrTab('scanner')}
@@ -1363,8 +1461,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       {/* ===================================================================== */}
       {currentTab === 'analysis' && (
         <div className="space-y-3.5">
-          {/* Top Bento KPI Summary Row */}
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+          {/* Top Bento KPI Summary Row (4 clean non-duplicated KPI cards) */}
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             <div className="exam-bento-card flex items-center justify-between p-4">
               <div>
                 <div className="flex items-center gap-2">
@@ -1380,7 +1478,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   </span>
                 </p>
               </div>
-              {confirmedResults.length > 0 ? <CuteAllGradedIllustration className="h-14 w-16" /> : null}
+              {confirmedResults.length > 0 ? <CuteAllGradedIllustration className="h-12 w-14" /> : null}
             </div>
 
             <div className="exam-bento-card flex flex-col justify-between p-4">
@@ -1398,16 +1496,29 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
               </p>
             </div>
 
+            <div className="exam-bento-card flex flex-col justify-between p-4">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#cfe4fc] bg-[#eaf4ff] text-[#2563eb]">
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                </span>
+                <span className="text-xs font-extrabold text-[#5c6861]">อัตราผ่าน (≥ 50%)</span>
+              </div>
+              <p className="mt-2 text-2xl font-extrabold tabular-nums text-[#1d4ed8]">
+                {passRatePercent}%{' '}
+                <span className="text-xs font-bold text-[#75827a]">ของนักเรียนที่ตรวจ</span>
+              </p>
+            </div>
+
             <div className="exam-bento-card flex flex-col justify-between gap-2 p-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#dfd3fb] bg-[#f3eeff] text-[#7c3aed]">
                     <GraduationCap size={14} aria-hidden="true" />
                   </span>
-                  <span className="text-xs font-extrabold text-[#5c6861]">ส่งลงสมุดคะแนน ปพ.๕</span>
+                  <span className="text-xs font-extrabold text-[#5c6861]">ส่งลง ปพ.๕</span>
                 </div>
                 <span className="rounded-full bg-[#eaf5ef] px-2 py-0.5 text-[11px] font-extrabold text-[#1c573d]">
-                  ส่งแล้ว {syncedResultsCount} คน
+                  ส่งแล้ว {syncedResultsCount}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1417,7 +1528,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   onClick={() => void handleBatchSyncToGradebook()}
                   className="inline-flex h-8 flex-1 items-center justify-center rounded-full bg-[#2f7d5b] px-3 text-xs font-extrabold text-white transition hover:brightness-105 disabled:opacity-40"
                 >
-                  {isBatchSyncing ? 'กำลังส่ง...' : 'ส่งคะแนนทั้งหมดลง ปพ.๕'}
+                  {isBatchSyncing ? 'กำลังส่ง...' : 'ส่งคะแนนทั้งหมด'}
                 </button>
                 {realResults.length > 0 ? (
                   <button
@@ -1433,7 +1544,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             </div>
           </div>
 
-          <OmrItemAnalysis config={config} results={realResults} />
+          <OmrItemAnalysis
+            embeddedInUnifiedShell
+            config={config}
+            results={realResults}
+            onGoToScanner={() => setOmrTab('scanner')}
+          />
 
           {session ? (
             <EvidenceVaultSection
@@ -1538,7 +1654,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     <button
                       key={cnt}
                       type="button"
-                      onClick={() => setConfig({ ...config, choicesCount: cnt })}
+                      onClick={() => handleSettingsChoicesCountChange(cnt)}
                       className={`h-9 rounded-full border text-xs font-extrabold transition ${
                         (config.choicesCount || 4) === cnt
                           ? 'border-[#2f7d5b] bg-[#2f7d5b] text-white'
@@ -1709,52 +1825,88 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
               {/* Saved Templates List */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-extrabold text-[#4c5751]">
                     ชุดข้อสอบที่บันทึกไว้ ({bankTemplates.length})
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => void refreshCloudExams()}
-                    disabled={isSyncingCloud}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1c573d] hover:underline"
-                  >
-                    <RefreshCw size={11} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
-                    <span>รีเฟรชคลาวด์</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSavingToBank}
+                      onClick={() => void handleSaveCurrentExamToBank()}
+                      className="inline-flex h-7 items-center gap-1 rounded-full bg-[#eaf5ef] px-2.5 text-[11px] font-extrabold text-[#1c573d] transition hover:brightness-95 disabled:opacity-50"
+                    >
+                      <Save size={11} aria-hidden="true" />
+                      <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกชุดปัจจุบัน'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void refreshCloudExams()}
+                      disabled={isSyncingCloud}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1c573d] hover:underline"
+                    >
+                      <RefreshCw size={11} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
+                      <span>รีเฟรช</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
                   {bankTemplates.map((tpl) => {
                     const isCurrent = tpl.id === config.id;
+                    const isBuiltInDemo = tpl.id.startsWith('bank_standard_');
                     return (
-                      <button
+                      <div
                         key={tpl.id}
-                        type="button"
-                        onClick={() => {
-                          handleSelectTemplate(tpl);
-                          setIsExamPickerOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-left transition ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
                           isCurrent
                             ? 'border-[#bfe0cd] bg-[#eaf5ef]/75'
                             : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#dce3d7] hover:bg-white'
                         }`}
                       >
-                        <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSelectTemplate(tpl);
+                            setIsExamPickerOpen(false);
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
                           <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
                           <p className="mt-0.5 text-[11px] font-medium text-[#75827a]">
                             {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
                           </p>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isCurrent ? (
+                            <span className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                              กำลังใช้
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleSelectTemplate(tpl);
+                                setIsExamPickerOpen(false);
+                              }}
+                              className="rounded-full px-2 py-1 text-xs font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
+                            >
+                              เลือก ›
+                            </button>
+                          )}
+                          {!isBuiltInDemo ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
+                              title="ลบชุดข้อสอบนี้ออกจากคลัง"
+                              aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
+                              className="grid h-7 w-7 place-items-center rounded-full text-[#9aa59e] transition hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                            </button>
+                          ) : null}
                         </div>
-                        {isCurrent ? (
-                          <span className="shrink-0 rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
-                            กำลังใช้
-                          </span>
-                        ) : (
-                          <span className="shrink-0 text-xs font-bold text-[#1c573d]">เลือก ›</span>
-                        )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
