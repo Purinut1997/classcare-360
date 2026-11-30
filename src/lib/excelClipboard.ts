@@ -125,6 +125,14 @@ export async function copyTableToExcelClipboard({
   }
 }
 
+export interface ExtraWorkbookSheet {
+  sheetName: string;
+  title?: string;
+  headers?: string[];
+  rows: (string | number | null | undefined)[][];
+  textColumns?: number[];
+}
+
 /**
  * Exports structured table data directly into a styled .xlsx file
  */
@@ -134,77 +142,104 @@ export async function exportTableToXlsxFile({
   title,
   headers,
   rows,
+  textColumns = [],
+  extraSheets = [],
 }: {
   filename: string;
   sheetName?: string;
   title?: string;
   headers: string[];
   rows: (string | number | null | undefined)[][];
+  textColumns?: number[];
+  extraSheets?: ExtraWorkbookSheet[];
 }) {
   const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'ClassCare 360';
   workbook.created = new Date();
 
-  const safeSheetName = sheetName.replace(/[\\/?*\[\]]/g, '').slice(0, 31);
-  const ws = workbook.addWorksheet(safeSheetName, {
-    pageSetup: { paperSize: 9, orientation: 'landscape' },
-  });
-
-  let currentRow = 1;
-
-  if (title) {
-    ws.mergeCells(currentRow, 1, currentRow, headers.length);
-    const titleCell = ws.getCell(currentRow, 1);
-    titleCell.value = title;
-    titleCell.font = { name: 'TH Sarabun New', size: 16, bold: true };
-    titleCell.alignment = { horizontal: 'center' };
-    currentRow += 2;
-  }
-
-  // Header Row
-  const headerRow = ws.addRow(headers);
-  headerRow.eachCell((cell) => {
-    cell.font = { name: 'TH Sarabun New', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
-    cell.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF1F4E79' }, // Navy Blue
-    };
-    cell.alignment = { horizontal: 'center', vertical: 'middle' };
-    cell.border = {
-      top: { style: 'thin' },
-      left: { style: 'thin' },
-      bottom: { style: 'medium' },
-      right: { style: 'thin' },
-    };
-  });
-  headerRow.height = 28;
-
-  // Data Rows
-  rows.forEach((r) => {
-    const row = ws.addRow(r.map((val) => sanitizeSpreadsheetCell(val)));
-    row.height = 22;
-    row.eachCell((cell) => {
-      cell.font = { name: 'TH Sarabun New', size: 13 };
-      cell.alignment = { vertical: 'middle' };
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFD9D9D9' } },
-        left: { style: 'thin', color: { argb: 'FFD9D9D9' } },
-        bottom: { style: 'thin', color: { argb: 'FFD9D9D9' } },
-        right: { style: 'thin', color: { argb: 'FFD9D9D9' } },
-      };
+  const populateWorksheet = (sheetSpec: ExtraWorkbookSheet & { headers: string[] }) => {
+    const safeName = (sheetSpec.sheetName.replace(/[\\/?*[\]]/g, '').trim() || 'Sheet').slice(0, 31);
+    const ws = workbook.addWorksheet(safeName, {
+      pageSetup: { paperSize: 9, orientation: 'landscape' },
     });
+    const textColSet = new Set(sheetSpec.textColumns || []);
+    const colCount = Math.max(sheetSpec.headers.length, ...sheetSpec.rows.map((r) => r.length), 1);
+
+    if (sheetSpec.title) {
+      ws.mergeCells(1, 1, 1, colCount);
+      const titleCell = ws.getCell(1, 1);
+      titleCell.value = sheetSpec.title;
+      titleCell.font = { name: 'TH Sarabun New', size: 16, bold: true };
+      titleCell.alignment = { horizontal: 'center' };
+    }
+
+    if (sheetSpec.headers.length > 0) {
+      const headerRow = ws.addRow(sheetSpec.headers);
+      headerRow.eachCell((cell) => {
+        cell.font = { name: 'TH Sarabun New', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF1F4E79' },
+        };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.border = {
+          top: { style: 'thin' },
+          left: { style: 'thin' },
+          bottom: { style: 'medium' },
+          right: { style: 'thin' },
+        };
+      });
+      headerRow.height = 28;
+    }
+
+    sheetSpec.rows.forEach((r) => {
+      const row = ws.addRow(r.map((val) => sanitizeSpreadsheetCell(val)));
+      row.height = 22;
+      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        cell.font = { name: 'TH Sarabun New', size: 13 };
+        cell.alignment = { vertical: 'middle' };
+        if (textColSet.has(colNumber - 1)) {
+          cell.numFmt = '@';
+        }
+        cell.border = {
+          top: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+          left: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+          bottom: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+          right: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+        };
+      });
+    });
+
+    for (let idx = 0; idx < colCount; idx += 1) {
+      const headerText = sheetSpec.headers[idx] || '';
+      let maxLen = headerText.length * 1.5;
+      sheetSpec.rows.forEach((r) => {
+        const s = String(r[idx] ?? '');
+        if (s.length > maxLen) maxLen = s.length;
+      });
+      const column = ws.getColumn(idx + 1);
+      column.width = Math.min(55, Math.max(12, maxLen + 3));
+      if (textColSet.has(idx)) {
+        column.numFmt = '@';
+      }
+    }
+  };
+
+  populateWorksheet({
+    sheetName,
+    title,
+    headers,
+    rows,
+    textColumns,
   });
 
-  // Auto-fit Column Widths
-  headers.forEach((h, idx) => {
-    let maxLen = h.length * 1.5;
-    rows.forEach((r) => {
-      const s = String(r[idx] ?? '');
-      if (s.length > maxLen) maxLen = s.length;
+  extraSheets.forEach((extra) => {
+    populateWorksheet({
+      ...extra,
+      headers: extra.headers || [],
     });
-    ws.getColumn(idx + 1).width = Math.min(45, Math.max(12, maxLen + 3));
   });
 
   const buffer = await workbook.xlsx.writeBuffer();

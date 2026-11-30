@@ -31,13 +31,21 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { readSheet } from 'read-excel-file/browser';
+import readXlsxFile from 'read-excel-file/browser';
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
 
 import { exportTableToXlsxFile } from '../../lib/excelClipboard';
 import { writeAuditLog } from '../../lib/auditLog';
 import { getEffectivePlanCode, getWorkspaceLimitErrorMessage, planLabels, planLimits } from '../../lib/entitlements';
 import { translateDatabaseError } from '../../lib/errorTranslator';
+import {
+  type ImportDmcClassOption,
+  type ImportPreviewRow,
+  extractGradeLevelLabel,
+  findMatchingClassroom,
+  parseGeneralExcelRows,
+  parseWorkbookSheets,
+} from '../../lib/studentImportParser';
 import { purgeStudentsPermanently } from '../../lib/studentOperations';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import type { AppSessionContext } from '../../types/core';
@@ -91,34 +99,8 @@ interface StudentRosterReviewRow {
   workspace_id: string;
 }
 
-interface PreviewRow {
-  careFlags?: Record<string, unknown>;
-  classroomName: string;
-  dmcGrade?: string;
-  dmcRoom?: string;
-  errors: string[];
-  birthDate?: string | null;
-  firstName: string;
-  gender?: 'male' | 'female' | 'other' | 'unspecified';
-  healthFlags?: Record<string, unknown>;
-  lastName: string;
-  metadata?: Record<string, unknown>;
-  nickname: string;
-  populatedFieldCount?: number;
-  rowNumber: number;
-  source?: 'csv' | 'dmc' | 'manual';
-  sourceColumnCount?: number;
-  studentCode: string;
-  warnings: string[];
-}
-
-interface DmcClassOption {
-  classroomName: string;
-  count: number;
-  grade: string;
-  key: string;
-  room: string;
-}
+type PreviewRow = ImportPreviewRow;
+type DmcClassOption = ImportDmcClassOption;
 
 interface GuardianPreviewRow {
   consentStatus: 'pending' | 'granted' | 'revoked';
@@ -221,14 +203,12 @@ function parseCsvLine(line: string) {
   return values;
 }
 
-function parseStudentCsv(text: string, existingCodes: Set<string>, defaultClassroomName = 'ป.5/1') {
+function parseDelimitedTextToMatrix(text: string): unknown[][] {
   const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim().length > 0);
-  if (lines.length === 0) return [];
-  const rows = lines.map((line) => {
+  return lines.map((line) => {
     if (line.includes('\t')) return line.split('\t').map((c) => c.trim());
     return parseCsvLine(line);
   });
-  return parseGeneralExcelRows(rows, existingCodes, defaultClassroomName);
 }
 
 function parsePastedRosterText(
@@ -236,483 +216,8 @@ function parsePastedRosterText(
   existingCodes: Set<string>,
   defaultClassroomName = 'ป.5/1'
 ): PreviewRow[] {
-  return parseStudentCsv(pastedText, existingCodes, defaultClassroomName);
-}
-
-function normalizeCell(value: unknown) {
-  return String(value ?? '').trim();
-}
-
-function normalizeHeader(value: unknown) {
-  return normalizeCell(value).replace(/\s+/g, '');
-}
-
-function normalizeGender(value: unknown): PreviewRow['gender'] {
-  const text = normalizeCell(value).toLowerCase().replace(/\.$/, '');
-  if (['ช', 'ชาย', 'เด็กชาย', 'ด.ช', 'ดช', 'นาย', 'male', 'm'].includes(text)) return 'male';
-  if (['ญ', 'หญิง', 'เด็กหญิง', 'ด.ญ', 'ดญ', 'นางสาว', 'น.ส', 'นส', 'นาง', 'female', 'f'].includes(text)) return 'female';
-  if (!text || text === '-') return 'unspecified';
-  return 'other';
-}
-
-function normalizeDmcBirthDate(value: unknown) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const y = value.getFullYear();
-    const m = (value.getMonth() + 1).toString().padStart(2, '0');
-    const d = value.getDate().toString().padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-
-  const text = normalizeCell(value);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-    return text;
-  }
-  const match = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (!match) return null;
-
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]) > 2400 ? Number(match[3]) - 543 : Number(match[3]);
-  if (!day || !month || !year) return null;
-
-  return `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
-}
-
-function nullableText(value: unknown) {
-  const text = normalizeCell(value);
-  return text && text !== '-' ? text : null;
-}
-
-function findHeaderIndex(rows: unknown[][]) {
-  return rows.findIndex((row) => {
-    const headers = row.map(normalizeHeader);
-    return headers.includes('ชั้น') && headers.includes('ห้อง') && headers.includes('ชื่อ') && headers.includes('นามสกุล');
-  });
-}
-
-function getColumnIndex(headers: string[], label: string, fallback = -1) {
-  const index = headers.findIndex((header) => header === label);
-  return index >= 0 ? index : fallback;
-}
-
-function parseGeneralExcelRows(
-  rows: unknown[][],
-  existingCodes: Set<string>,
-  defaultClassroomName = 'ป.5/1'
-): PreviewRow[] {
-  // Find header row or use row 0
-  const headerIndex = rows.findIndex((row) => {
-    const headers = row.map(normalizeHeader);
-    const hasFirst = headers.some((h) =>
-      h === 'ชื่อ' || h === 'ชื่อจริง' || h === 'first_name' || h === 'firstname' || h === 'ชื่อ-สกุล' || h === 'ชื่อ-นามสกุล' || h === 'ชื่อสกุล' || h === 'รายชื่อ'
-    );
-    const hasLast = headers.some((h) => h === 'นามสกุล' || h === 'last_name' || h === 'lastname' || h.includes('สกุล'));
-    return hasFirst || hasLast;
-  });
-
-  const effectiveHeaderIndex = headerIndex >= 0 ? headerIndex : 0;
-  if (rows.length <= effectiveHeaderIndex) return [];
-
-  const headers = rows[effectiveHeaderIndex].map(normalizeHeader);
-  const rollNoIndex = headers.findIndex((h) => h === 'เลขที่' || h === 'ลำดับที่' || h === 'ที่' || h === 'no' || h === 'roll_no');
-  const studentCodeIndex = headers.findIndex((h) =>
-    h === 'เลขประจำตัวนักเรียน' || h === 'เลขประจำตัว' || h === 'รหัสนักเรียน' || h === 'รหัส' || h === 'student_code' || h === 'student_id' || h === 'รหัสประจำตัว'
-  );
-  const prefixIndex = headers.findIndex((h) => h === 'คำนำหน้า' || h === 'คำนำหน้าชื่อ' || h === 'คำนำ' || h === 'title' || h === 'prefix');
-  const firstNameIndex = headers.findIndex((h) => h === 'ชื่อ' || h === 'ชื่อจริง' || h === 'first_name' || h === 'firstname');
-  const lastNameIndex = headers.findIndex((h) => h === 'นามสกุล' || h === 'last_name' || h === 'lastname');
-  const fullNameIndex = headers.findIndex((h) => h === 'ชื่อ-สกุล' || h === 'ชื่อ-นามสกุล' || h === 'ชื่อสกุล' || h === 'fullname' || h === 'ชื่อและนามสกุล' || h === 'รายชื่อ');
-  const classroomIndex = headers.findIndex((h) => h === 'ห้องเรียน' || h === 'ชั้น' || h === 'ห้อง' || h === 'ชั้น/ห้อง' || h === 'classroom_name' || h === 'ระดับชั้น' || h === 'ชั้นเรียน');
-  const nicknameIndex = headers.findIndex((h) => h === 'ชื่อเล่น' || h === 'nickname');
-  const genderIndex = headers.findIndex((h) => h === 'เพศ' || h === 'gender');
-  const birthDateIndex = headers.findIndex((h) => h === 'วันเกิด' || h === 'วัน/เดือน/ปีเกิด' || h === 'birth_date' || h === 'dob');
-  const guardianPhoneIndex = headers.findIndex((h) => h === 'เบอร์โทร' || h === 'เบอร์โทรศัพท์' || h === 'เบอร์โทรผู้ปกครอง' || h === 'phone' || h === 'guardian_phone' || h === 'ติดต่อ');
-
-  // If no header row was detected (raw data), detect columns by position
-  const isPositional = headerIndex < 0;
-  const dataRows = isPositional ? rows : rows.slice(effectiveHeaderIndex + 1);
-
-  return dataRows.map((row, index) => {
-    let rollNo = '';
-    let studentCode = '';
-    let rawPrefix = '';
-    let firstName = '';
-    let lastName = '';
-    let classroomName = '';
-    let nickname = '';
-    let gender: PreviewRow['gender'] = 'unspecified';
-    let birthDate: string | null = null;
-    let guardianPhone: string | null = null;
-
-    if (isPositional) {
-      const cells = row.map(normalizeCell).filter(Boolean);
-      if (cells.length === 2) {
-        firstName = cells[0];
-        lastName = cells[1];
-      } else if (cells.length === 3) {
-        if (/^\d+$/.test(cells[0])) {
-          rollNo = cells[0];
-          firstName = cells[1];
-          lastName = cells[2];
-        } else {
-          firstName = cells[0];
-          lastName = cells[1];
-          classroomName = cells[2];
-        }
-      } else if (cells.length === 4) {
-        if (/^\d+$/.test(cells[0]) && /^\d+$/.test(cells[1])) {
-          rollNo = cells[0];
-          studentCode = cells[1];
-          firstName = cells[2];
-          lastName = cells[3];
-        } else if (/^\d+$/.test(cells[0])) {
-          rollNo = cells[0];
-          firstName = cells[1];
-          lastName = cells[2];
-          classroomName = cells[3];
-        } else {
-          firstName = cells[0];
-          lastName = cells[1];
-          nickname = cells[2];
-          classroomName = cells[3];
-        }
-      } else if (cells.length >= 5) {
-        rollNo = cells[0];
-        studentCode = cells[1];
-        firstName = cells[2];
-        lastName = cells[3];
-        classroomName = cells[4];
-      }
-    } else {
-      rollNo = rollNoIndex >= 0 ? normalizeCell(row[rollNoIndex]) : '';
-      studentCode = studentCodeIndex >= 0 ? normalizeCell(row[studentCodeIndex]) : '';
-      rawPrefix = prefixIndex >= 0 ? normalizeCell(row[prefixIndex]) : '';
-      firstName = firstNameIndex >= 0 ? normalizeCell(row[firstNameIndex]) : '';
-      lastName = lastNameIndex >= 0 ? normalizeCell(row[lastNameIndex]) : '';
-      classroomName = classroomIndex >= 0 ? normalizeCell(row[classroomIndex]) : '';
-      nickname = nicknameIndex >= 0 ? normalizeCell(row[nicknameIndex]) : '';
-      gender = genderIndex >= 0 ? normalizeGender(row[genderIndex]) : 'unspecified';
-      birthDate = birthDateIndex >= 0 ? normalizeDmcBirthDate(row[birthDateIndex]) : null;
-      guardianPhone = guardianPhoneIndex >= 0 ? normalizeCell(row[guardianPhoneIndex]) : null;
-
-      if (!firstName && fullNameIndex >= 0) {
-        let full = normalizeCell(row[fullNameIndex]);
-        // Extract Thai prefix cleanly even when separated by spaces (e.g. "ด.ช. สมชาย ใจดี")
-        const fullPrefixMatch = full.match(/^(เด็กชาย|เด็กหญิง|ด\.ช\.?|ด\.ญ\.?|นาย|นางสาว|น\.ส\.?|นาง)\s*(.+)$/);
-        if (fullPrefixMatch) {
-          if (!rawPrefix) rawPrefix = fullPrefixMatch[1].trim();
-          full = fullPrefixMatch[2].trim();
-        }
-        const parts = full.split(/\s+/).filter(Boolean);
-        firstName = parts[0] || '';
-        lastName = parts.slice(1).join(' ') || '';
-      }
-    }
-
-    // Auto-detect prefix & gender from firstName if not provided (handling optional trailing space)
-    if (!rawPrefix && firstName) {
-      const prefixMatch = firstName.match(/^(เด็กชาย|เด็กหญิง|ด\.ช\.?|ด\.ญ\.?|นาย|นางสาว|น\.ส\.?|นาง)\s*(.+)$/);
-      if (prefixMatch) {
-        rawPrefix = prefixMatch[1].trim();
-        firstName = prefixMatch[2].trim();
-      }
-    }
-    if (gender === 'unspecified' && rawPrefix) {
-      gender = normalizeGender(rawPrefix);
-    }
-
-    // Classroom fallback
-    if (!classroomName) {
-      classroomName = defaultClassroomName;
-    }
-
-    const errors: string[] = [];
-    const warnings: string[] = [];
-
-    if (!firstName) errors.push('ไม่มีชื่อ');
-    if (!lastName) errors.push('ไม่มีนามสกุล');
-
-    if (!studentCode) {
-      const fallbackRoll = rollNo ? rollNo.padStart(2, '0') : (index + 1).toString().padStart(2, '0');
-      studentCode = `${classroomName.replace(/[^\wก-๙]/g, '') || 'std'}-${fallbackRoll}`;
-      warnings.push(`ไม่มีเลขประจำตัว (กำหนดรหัสชั่วคราว: ${studentCode})`);
-    } else if (existingCodes.has(studentCode)) {
-      warnings.push('พบข้อมูลเดิม ระบบจะเติมและอัปเดตข้อมูลนักเรียนคนนี้');
-    }
-
-    return {
-      classroomName,
-      errors,
-      firstName,
-      gender,
-      lastName,
-      nickname,
-      birthDate,
-      metadata: {
-        roll_no: rollNo || undefined,
-        prefix: rawPrefix || undefined,
-        guardian_phone: guardianPhone || undefined,
-      },
-      rowNumber: effectiveHeaderIndex + index + 2,
-      source: 'csv' as const,
-      studentCode,
-      warnings,
-    };
-  }).filter((r) => r.firstName || r.lastName || r.studentCode);
-}
-
-function parseDmcWorkbookRows(rows: unknown[][], existingCodes: Set<string>) {
-  const headerIndex = findHeaderIndex(rows);
-  if (headerIndex < 0) {
-    throw new Error('ไม่พบหัวตาราง DMC: ต้องมีคอลัมน์ ชั้น, ห้อง, ชื่อ, นามสกุล');
-  }
-
-  const headers = rows[headerIndex].map(normalizeHeader);
-
-  // 1. Collect all candidate indices for citizen ID and student code
-  const codeCandidateIndices: number[] = [];
-  headers.forEach((h, idx) => {
-    if (
-      h === 'เลขประจำตัวนักเรียน' ||
-      h === 'เลขประจำตัว' ||
-      h === 'รหัสนักเรียน' ||
-      h === 'student_code' ||
-      h === 'student_id' ||
-      h === 'เลขประจำตัวประชาชน' ||
-      h === 'เลขประชาชน' ||
-      h === 'เลขบัตรประชาชน' ||
-      h === 'citizen_id' ||
-      h === 'id_card' ||
-      ((h.includes('เลขประจำตัว') || h.includes('รหัส')) && !h.includes('โรงเรียน') && !h.includes('ไปรษณีย์'))
-    ) {
-      codeCandidateIndices.push(idx);
-    }
-  });
-
-  // Explicit citizen ID header?
-  let idCardIndex = headers.findIndex((h) =>
-    h === 'เลขประจำตัวประชาชน' || h === 'เลขประชาชน' || h === 'เลขบัตรประชาชน' || h === 'citizen_id' || h === 'id_card'
-  );
-  let studentCodeIndex = -1;
-
-  // Inspect sample data rows (up to 25 rows) to disambiguate 13-digit citizen id vs shorter student code
-  const sampleRows = rows.slice(headerIndex + 1, headerIndex + 25);
-  for (const candidateIdx of codeCandidateIndices) {
-    if (candidateIdx === idCardIndex) continue;
-    let thirteenDigitCount = 0;
-    let shortCodeCount = 0;
-    let totalSampleCount = 0;
-
-    for (const sRow of sampleRows) {
-      const val = normalizeCell(sRow[candidateIdx]).replace(/\D/g, '');
-      if (val) {
-        totalSampleCount += 1;
-        if (val.length === 13) thirteenDigitCount += 1;
-        else if (val.length > 0 && val.length <= 10) shortCodeCount += 1;
-      }
-    }
-
-    if (totalSampleCount > 0) {
-      if (thirteenDigitCount > totalSampleCount / 2) {
-        if (idCardIndex < 0) idCardIndex = candidateIdx;
-      } else if (shortCodeCount > 0) {
-        if (studentCodeIndex < 0) studentCodeIndex = candidateIdx;
-      }
-    }
-  }
-
-  // Fallbacks if not set
-  if (studentCodeIndex < 0) {
-    const remaining = codeCandidateIndices.filter((idx) => idx !== idCardIndex);
-    if (remaining.length > 0) {
-      studentCodeIndex = remaining[0];
-    } else if (idCardIndex >= 0) {
-      studentCodeIndex = idCardIndex;
-    }
-  }
-
-  const rollNoIndex = headers.findIndex((h) => h === 'เลขที่' || h === 'ลำดับที่' || h === 'ที่');
-  const schoolCodeIndex = getColumnIndex(headers, 'รหัสโรงเรียน', 0);
-  const schoolNameIndex = getColumnIndex(headers, 'ชื่อโรงเรียน', 1);
-  const gradeIndex = getColumnIndex(headers, 'ชั้น', 3);
-  const roomIndex = getColumnIndex(headers, 'ห้อง', 4);
-  const genderIndex = getColumnIndex(headers, 'เพศ', 6);
-  const prefixIndex = getColumnIndex(headers, 'คำนำหน้าชื่อ', 7);
-  const firstNameIndex = getColumnIndex(headers, 'ชื่อ', 8);
-  const lastNameIndex = getColumnIndex(headers, 'นามสกุล', 9);
-  const birthDateIndex = getColumnIndex(headers, 'วันเกิด', 10);
-  const ageIndex = getColumnIndex(headers, 'อายุ(ปี)', 11);
-  const weightIndex = getColumnIndex(headers, 'น้ำหนัก', 12);
-  const heightIndex = getColumnIndex(headers, 'ส่วนสูง', 13);
-  const bloodTypeIndex = getColumnIndex(headers, 'กลุ่มเลือด', 14);
-  const religionIndex = getColumnIndex(headers, 'ศาสนา', 15);
-  const ethnicityIndex = getColumnIndex(headers, 'เชื้อชาติ', 16);
-  const nationalityIndex = getColumnIndex(headers, 'สัญชาติ', 17);
-  const houseNoIndex = getColumnIndex(headers, 'บ้านเลขที่', 18);
-  const villageNoIndex = getColumnIndex(headers, 'หมู่', 19);
-  const roadIndex = getColumnIndex(headers, 'ถนน/ซอย', 20);
-  const subdistrictIndex = getColumnIndex(headers, 'ตำบล', 21);
-  const districtIndex = getColumnIndex(headers, 'อำเภอ', 22);
-  const provinceIndex = getColumnIndex(headers, 'จังหวัด', 23);
-  const guardianPrefixIndex = getColumnIndex(headers, 'คำนำหน้าชื่อผู้ปกครอง', 24);
-  const guardianFirstNameIndex = getColumnIndex(headers, 'ชื่อผู้ปกครอง', 25);
-  const guardianLastNameIndex = getColumnIndex(headers, 'นามสกุลผู้ปกครอง', 26);
-  const guardianJobIndex = getColumnIndex(headers, 'อาชีพของผู้ปกครอง', 27);
-  const guardianRelationIndex = getColumnIndex(headers, 'ความเกี่ยวข้องของผู้ปกครองกับนักเรียน', 28);
-  const fatherPrefixIndex = getColumnIndex(headers, 'คำนำหน้าชื่อบิดา', 29);
-  const fatherFirstNameIndex = getColumnIndex(headers, 'ชื่อบิดา', 30);
-  const fatherLastNameIndex = getColumnIndex(headers, 'นามสกุลบิดา', 31);
-  const fatherJobIndex = getColumnIndex(headers, 'อาชีพของบิดา', 32);
-  const motherPrefixIndex = getColumnIndex(headers, 'คำนำหน้าชื่อมารดา', 33);
-  const motherFirstNameIndex = getColumnIndex(headers, 'ชื่อมารดา', 34);
-  const motherLastNameIndex = getColumnIndex(headers, 'นามสกุลมารดา', 35);
-  const motherJobIndex = getColumnIndex(headers, 'อาชีพของมารดา', 36);
-  const disadvantageIndex = getColumnIndex(headers, 'ความด้อยโอกาส', 37);
-  const cannotDisposeIndex = headers.findIndex((h) => h.includes('ยังไม่สามารถจำหน่ายได้'));
-
-  const seenCodes = new Set<string>();
-  const previewRows = rows.slice(headerIndex + 1).flatMap((row, index) => {
-    const grade = normalizeCell(row[gradeIndex]);
-    const room = normalizeCell(row[roomIndex]);
-    const firstName = normalizeCell(row[firstNameIndex]);
-    const lastName = normalizeCell(row[lastNameIndex]);
-    const rawCode = studentCodeIndex >= 0 ? normalizeCell(row[studentCodeIndex]) : '';
-    const rawIdCard = idCardIndex >= 0 ? normalizeCell(row[idCardIndex]) : '';
-    const cleanRawCode = rawCode.endsWith('.0') ? rawCode.slice(0, -2) : rawCode;
-    const cleanRawIdCard = rawIdCard.endsWith('.0') ? rawIdCard.slice(0, -2) : rawIdCard;
-    const rollNo = rollNoIndex >= 0 ? normalizeCell(row[rollNoIndex]) : '';
-    const studentCode = cleanRawCode || cleanRawIdCard || (rollNo ? `${grade || 'ห้อง'}-${rollNo}` : '');
-    const prefix = normalizeCell(row[prefixIndex]);
-    const birthDate = normalizeDmcBirthDate(row[birthDateIndex]);
-    const classroomName = [grade, room].filter(Boolean).join('/') || grade || room;
-    const address = {
-      district: nullableText(row[districtIndex]),
-      house_no: nullableText(row[houseNoIndex]),
-      province: nullableText(row[provinceIndex]),
-      road_or_soi: nullableText(row[roadIndex]),
-      subdistrict: nullableText(row[subdistrictIndex]),
-      village_no: nullableText(row[villageNoIndex]),
-    };
-    const guardian = {
-      first_name: nullableText(row[guardianFirstNameIndex]),
-      last_name: nullableText(row[guardianLastNameIndex]),
-      occupation: nullableText(row[guardianJobIndex]),
-      prefix: nullableText(row[guardianPrefixIndex]),
-      relation: nullableText(row[guardianRelationIndex]),
-    };
-    const father = {
-      first_name: nullableText(row[fatherFirstNameIndex]),
-      last_name: nullableText(row[fatherLastNameIndex]),
-      occupation: nullableText(row[fatherJobIndex]),
-      prefix: nullableText(row[fatherPrefixIndex]),
-    };
-    const mother = {
-      first_name: nullableText(row[motherFirstNameIndex]),
-      last_name: nullableText(row[motherLastNameIndex]),
-      occupation: nullableText(row[motherJobIndex]),
-      prefix: nullableText(row[motherPrefixIndex]),
-    };
-    const rawWeight = nullableText(row[weightIndex]);
-    const rawHeight = nullableText(row[heightIndex]);
-    const numWeight = rawWeight ? Number(rawWeight) : null;
-    const numHeight = rawHeight ? Number(rawHeight) : null;
-    let bmiStr: string | null = null;
-    if (
-      numWeight !== null &&
-      numHeight !== null &&
-      !Number.isNaN(numWeight) &&
-      !Number.isNaN(numHeight) &&
-      numHeight > 0
-    ) {
-      const calculatedBmi = Math.round((numWeight / Math.pow(numHeight / 100, 2)) * 100) / 100;
-      bmiStr = String(calculatedBmi);
-    }
-    const healthFlags = {
-      blood_type: nullableText(row[bloodTypeIndex]),
-      bmi: bmiStr,
-      height_cm: rawHeight,
-      source: 'DMC',
-      weight_kg: rawWeight,
-    };
-    const careFlags = {
-      cannot_dispose_status: cannotDisposeIndex >= 0 ? nullableText(row[cannotDisposeIndex]) : null,
-      disadvantage: nullableText(row[disadvantageIndex]),
-      source: 'DMC',
-    };
-    const errors: string[] = [];
-    const warnings: string[] = [];
-
-    if (!grade && !room && !firstName && !lastName && !studentCode) return [];
-    if (!grade) errors.push('ไม่มีชั้น');
-    if (!room) errors.push('ไม่มีห้อง');
-    if (!firstName) errors.push('ไม่มีชื่อ');
-    if (!lastName) errors.push('ไม่มีนามสกุล');
-    if (!studentCode) warnings.push('ไม่มีเลขประจำตัวนักเรียน (ระบบจะสร้างให้อัตโนมัติ)');
-    if (studentCode && existingCodes.has(studentCode)) warnings.push('พบข้อมูลเดิม ระบบจะเติมและอัปเดตข้อมูลนักเรียนคนนี้');
-    if (studentCode && seenCodes.has(studentCode)) warnings.push('เลขประจำตัวซ้ำในไฟล์ DMC เดียวกัน');
-    if (studentCode) seenCodes.add(studentCode);
-
-    return [{
-      birthDate,
-      careFlags,
-      classroomName,
-      dmcGrade: grade,
-      dmcRoom: room,
-      errors,
-      firstName,
-      gender: normalizeGender(row[genderIndex]),
-      healthFlags,
-      lastName,
-      metadata: {
-        citizen_id: cleanRawIdCard || null,
-        dmc_address: address,
-        dmc_age_years: nullableText(row[ageIndex]),
-        dmc_birth_date_raw: normalizeCell(row[birthDateIndex]) || null,
-        dmc_ethnicity: nullableText(row[ethnicityIndex]),
-        dmc_father: father,
-        dmc_grade: grade || null,
-        dmc_guardian: guardian,
-        dmc_id_card: cleanRawIdCard || null,
-        dmc_import_source: 'DMC',
-        dmc_mother: mother,
-        dmc_nationality: nullableText(row[nationalityIndex]),
-        dmc_prefix: prefix || null,
-        dmc_religion: nullableText(row[religionIndex]),
-        dmc_room: room || null,
-        dmc_school_code: normalizeCell(row[schoolCodeIndex]) || null,
-        dmc_school_name: normalizeCell(row[schoolNameIndex]) || null,
-        prefix: prefix || null,
-        roll_no: rollNo || undefined,
-      },
-      nickname: '',
-      populatedFieldCount: row.slice(0, headers.length).filter((value) => Boolean(normalizeCell(value))).length,
-      rowNumber: headerIndex + index + 2,
-      source: 'dmc' as const,
-      sourceColumnCount: headers.filter(Boolean).length,
-      studentCode,
-      warnings,
-    }];
-  });
-
-  const optionMap = new Map<string, DmcClassOption>();
-  previewRows.forEach((row) => {
-    const grade = row.dmcGrade || '';
-    const room = row.dmcRoom || '';
-    const key = `${grade}::${room}`;
-    const existing = optionMap.get(key);
-    optionMap.set(key, {
-      classroomName: row.classroomName,
-      count: (existing?.count || 0) + 1,
-      grade,
-      key,
-      room,
-    });
-  });
-
-  return {
-    classOptions: Array.from(optionMap.values()).sort((a, b) => a.classroomName.localeCompare(b.classroomName, 'th')),
-    previewRows,
-  };
+  const rows = parseDelimitedTextToMatrix(pastedText);
+  return parseGeneralExcelRows(rows, existingCodes, defaultClassroomName);
 }
 
 function parseBooleanCell(value: string) {
@@ -782,7 +287,6 @@ function downloadText(filename: string, content: string, mimeType: string) {
 export function ImportExportPage({ session }: ImportExportPageProps) {
   const useRealBackend = Boolean(supabase) && !isDevelopmentDemo;
   const dmcFileInputRef = useRef<HTMLInputElement | null>(null);
-  const studentCsvInputRef = useRef<HTMLInputElement | null>(null);
   const guardianCsvInputRef = useRef<HTMLInputElement | null>(null);
   const previewSectionRef = useRef<HTMLDivElement | null>(null);
   const [classrooms, setClassrooms] = useState<ClassroomRow[]>(demoClassrooms);
@@ -824,7 +328,10 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
   const [reviewClassification, setReviewClassification] = useState<RosterReviewClassification>('belongs_here');
   const [reviewNote, setReviewNote] = useState('');
   const [activeMainTab, setActiveMainTab] = useState<'import' | 'roster' | 'export_backup'>('import');
-  const [targetClassroomMode, setTargetClassroomMode] = useState<'current_workspace' | 'from_file'>('current_workspace');
+  const [targetClassroomMode, setTargetClassroomMode] = useState<'from_file' | 'specific_classroom'>('from_file');
+  const [selectedTargetClassroomName, setSelectedTargetClassroomName] = useState(
+    () => session.workspace?.classroomName || demoClassrooms[0].name,
+  );
   const [nameMismatchModalOpen, setNameMismatchModalOpen] = useState(false);
   const [pendingNameMismatches, setPendingNameMismatches] = useState<Array<{
     studentCode: string;
@@ -847,9 +354,63 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       ),
     [students],
   );
-  const validPreviewRows = previewRows.filter(
-    (row) => row.errors.length === 0 && !row.warnings.some((warning) => warning.includes('ซ้ำในไฟล์')),
+  const validPreviewRows = useMemo(
+    () =>
+      previewRows.filter(
+        (row) => row.errors.length === 0 && !row.warnings.some((warning) => warning.includes('ซ้ำในไฟล์')),
+      ),
+    [previewRows],
   );
+  const targetClassroomOptions = useMemo(() => {
+    const names = new Set<string>();
+    classrooms.filter((c) => c.status === 'active').forEach((c) => names.add(c.name));
+    if (session.workspace?.classroomName) names.add(session.workspace.classroomName);
+    if (selectedTargetClassroomName.trim()) names.add(selectedTargetClassroomName.trim());
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [classrooms, selectedTargetClassroomName, session.workspace?.classroomName]);
+  const effectiveTargetClassroomName =
+    selectedTargetClassroomName.trim() ||
+    session.workspace?.classroomName ||
+    classrooms.find((c) => c.status === 'active')?.name ||
+    classrooms[0]?.name ||
+    'ป.5/1';
+  const resolvedTargetSummary = useMemo(() => {
+    const groups = new Map<string, { count: number; isNew: boolean; label: string; matchedId: string | null }>();
+    for (const row of validPreviewRows) {
+      const resolvedName =
+        targetClassroomMode === 'specific_classroom'
+          ? effectiveTargetClassroomName
+          : row.classroomName.trim() || effectiveTargetClassroomName;
+      const matched = findMatchingClassroom(resolvedName, classrooms);
+      const key = matched ? `id:${matched.id}` : `new:${resolvedName}`;
+      const existing = groups.get(key);
+      groups.set(key, {
+        count: (existing?.count || 0) + 1,
+        isNew: !matched,
+        label: matched ? matched.name : resolvedName,
+        matchedId: matched?.id || null,
+      });
+    }
+    return Array.from(groups.values()).sort((a, b) => a.label.localeCompare(b.label, 'th'));
+  }, [classrooms, effectiveTargetClassroomName, targetClassroomMode, validPreviewRows]);
+  const conflictingFileRooms = useMemo(() => {
+    if (targetClassroomMode !== 'specific_classroom') return [] as string[];
+    const targetMatched = findMatchingClassroom(effectiveTargetClassroomName, classrooms);
+    const conflicts = new Set<string>();
+    for (const row of validPreviewRows) {
+      if (!row.hasExplicitClassroom || !row.classroomName.trim()) continue;
+      const rowName = row.classroomName.trim();
+      const rowMatched = findMatchingClassroom(rowName, classrooms);
+      const isSameRoom =
+        targetMatched && rowMatched
+          ? targetMatched.id === rowMatched.id
+          : rowName === effectiveTargetClassroomName;
+      if (!isSameRoom) {
+        conflicts.add(rowName);
+      }
+    }
+    return Array.from(conflicts).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [classrooms, effectiveTargetClassroomName, targetClassroomMode, validPreviewRows]);
   const effectivePlanCode = getEffectivePlanCode(session.subscription);
   const workspaceLimits = planLimits[effectivePlanCode];
   const activeStudentCount = students.filter((student) => (student.status || 'active') === 'active').length;
@@ -1001,39 +562,68 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
     const headers = [
       'เลขที่',
       'เลขประจำตัว',
+      'เลขบัตรประชาชน',
       'คำนำหน้า',
       'ชื่อ',
       'นามสกุล',
       'ชื่อเล่น',
       'ชั้น/ห้อง',
       'เพศ',
-      'วันเกิด (วว/ดด/ปปปป)',
+      'วันเกิด',
       'เบอร์โทรผู้ปกครอง',
     ];
 
     const currentClass = session.workspace?.classroomName || 'ป.5/1';
     const sampleRows = [
-      [1, '10001', 'เด็กชาย', 'กิตติศักดิ์', 'รักการเรียน', 'กิต', currentClass, 'ชาย', '15/05/2557', '0812345678'],
-      [2, '10002', 'เด็กหญิง', 'กัลยาณี', 'มุ่งมั่นศึกษา', 'กิ๊ฟ', currentClass, 'หญิง', '20/08/2557', '0898765432'],
-      [3, '10003', 'เด็กชาย', 'ชลวิทย์', 'เจริญพร', 'บอส', currentClass, 'ชาย', '02/11/2557', '0861112233'],
+      [1, '10001', '1330501234561', 'เด็กชาย', 'กิตติศักดิ์', 'รักการเรียน', 'กิต', currentClass, 'ชาย', '15/05/2557', '0812345678'],
+      [2, '10002', '1330501234562', 'เด็กหญิง', 'กัลยาณี', 'มุ่งมั่นศึกษา', 'กิ๊ฟ', currentClass, 'หญิง', '20/08/2557', '0898765432'],
+      [3, '10003', '1330501234563', 'เด็กชาย', 'ชลวิทย์', 'เจริญพร', 'บอส', currentClass, 'ชาย', '02/11/2557', '0861112233'],
     ];
 
     void exportTableToXlsxFile({
+      extraSheets: [
+        {
+          sheetName: 'คู่มือการกรอก',
+          title: 'คำแนะนำการกรอกไฟล์นำเข้ารายชื่อนักเรียน ClassCare 360',
+          headers: ['หัวข้อ', 'ตัวอย่างที่ถูกต้อง', 'คำอธิบาย'],
+          rows: [
+            ['ชั้น/ห้อง (สำคัญมาก)', 'อ.2/1, ป.4/1, ป.5/1, ป.6/1, ม.1/2', 'ระบบจะแยกนำเข้าตามห้องที่ระบุในคอลัมน์นี้ รองรับหลายชั้นในไฟล์เดียว หรือแยก 1 ชีตต่อ 1 ห้อง (ตั้งชื่อชีตเป็น ป.6/1)'],
+            ['เลขประจำตัว', '10001 หรือ 00254', 'ตั้งรูปแบบเป็นข้อความ (Text) แล้ว เลข 0 นำหน้าจะไม่หาย หากเว้นว่างระบบจะสร้างรหัสชั่วคราวให้'],
+            ['เลขบัตรประชาชน', '1330501234567', 'กรอก 13 หลัก (ไม่บังคับ) เพื่อเปิดใช้งานระบบค้นหารายงานผู้ปกครองหน้าเว็บ'],
+            ['วันเกิด', '15/05/2557 หรือ 2014-05-15', 'กรอกเป็น วว/ดด/ปปปป (พ.ศ. หรือ ค.ศ. ก็ได้)'],
+            ['เบอร์โทรผู้ปกครอง', '0812345678', 'ตั้งรูปแบบเป็นข้อความ (Text) แล้ว เลข 0 นำหน้าจะไม่หาย ระบบจะบันทึกเข้าสมุดรายชื่อผู้ปกครองให้อัตโนมัติ'],
+            ['ชื่อ-นามสกุล', 'แยกคอลัมน์ ชื่อ / นามสกุล หรือใช้ ชื่อ-สกุล', 'หากมีคำนำหน้า ด.ช./ด.ญ./นาย ติดมาในช่องชื่อ ระบบจะแยกคำนำหน้าและระบุเพศให้อัตโนมัติ'],
+          ],
+        },
+      ],
       filename: 'แบบฟอร์มรายชื่อนักเรียน_ClassCare360.xlsx',
-      sheetName: 'รายชื่อนักเรียน',
-      title: `แบบฟอร์มนำเข้ารายชื่อนักเรียน (${session.workspace?.name || 'ClassCare 360'}) - กรอกแล้วอัปโหลดเข้าระบบได้ทันที`,
       headers,
       rows: sampleRows,
+      sheetName: 'รายชื่อนักเรียน',
+      textColumns: [1, 2, 9, 10],
+      title: `แบบฟอร์มนำเข้ารายชื่อนักเรียน (${session.workspace?.name || 'ClassCare 360'}) - แก้ไขคอลัมน์ "ชั้น/ห้อง" ให้ตรงกับชั้นเรียนจริงก่อนอัปโหลด`,
     });
   }
 
   function exportCsvTemplate() {
-    const headers = ['เลขที่', 'เลขประจำตัว', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'ชื่อเล่น', 'ชั้น/ห้อง', 'เพศ', 'เบอร์โทรผู้ปกครอง'];
+    const headers = [
+      'เลขที่',
+      'เลขประจำตัว',
+      'เลขบัตรประชาชน',
+      'คำนำหน้า',
+      'ชื่อ',
+      'นามสกุล',
+      'ชื่อเล่น',
+      'ชั้น/ห้อง',
+      'เพศ',
+      'วันเกิด',
+      'เบอร์โทรผู้ปกครอง',
+    ];
     const currentClass = session.workspace?.classroomName || 'ป.5/1';
     const sampleRows = [
-      `1,10001,เด็กชาย,กิตติศักดิ์,รักการเรียน,กิต,${currentClass},ชาย,0812345678`,
-      `2,10002,เด็กหญิง,กัลยาณี,มุ่งมั่นศึกษา,กิ๊ฟ,${currentClass},หญิง,0898765432`,
-      `3,10003,เด็กชาย,ชลวิทย์,เจริญพร,บอส,${currentClass},ชาย,0861112233`,
+      `1,10001,1330501234561,เด็กชาย,กิตติศักดิ์,รักการเรียน,กิต,${currentClass},ชาย,15/05/2557,0812345678`,
+      `2,10002,1330501234562,เด็กหญิง,กัลยาณี,มุ่งมั่นศึกษา,กิ๊ฟ,${currentClass},หญิง,20/08/2557,0898765432`,
+      `3,10003,1330501234563,เด็กชาย,ชลวิทย์,เจริญพร,บอส,${currentClass},ชาย,02/11/2557,0861112233`,
     ];
     const csvContent = '\uFEFF' + [headers.join(','), ...sampleRows].join('\r\n');
     downloadText('แบบฟอร์มรายชื่อนักเรียน_ClassCare360.csv', csvContent, 'text/csv;charset=utf-8');
@@ -1049,12 +639,22 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       return;
     }
 
-    const targetClass = pastedTargetClassroom.trim() || session.workspace?.classroomName || 'ป.5/1';
+    const targetClass = pastedTargetClassroom.trim() || effectiveTargetClassroomName;
     const parsed = parsePastedRosterText(pastedRosterText, existingCodes, targetClass);
 
     if (parsed.length === 0) {
       setNotice('ไม่พบข้อมูลรายชื่อนักเรียนในข้อความที่วาง กรุณาตรวจสอบรูปแบบข้อความ');
       return;
+    }
+
+    setDmcRows([]);
+    setDmcClassOptions([]);
+    setSelectedDmcClassKeys([]);
+    if (parsed.some((row) => row.hasExplicitClassroom)) {
+      setTargetClassroomMode('from_file');
+    } else {
+      setSelectedTargetClassroomName(targetClass);
+      setTargetClassroomMode('specific_classroom');
     }
 
     setPreviewRows((current) => [...parsed, ...current]);
@@ -1104,72 +704,83 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
   }
 
   async function handleDmcFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const inputElement = event.target;
+    const file = inputElement.files?.[0];
     if (!file) return;
 
-    const fallbackClass = session.workspace?.classroomName || manualStudent.classroomName || 'ป.5/1';
+    const fallbackClass = effectiveTargetClassroomName;
     try {
-      let rowsArray: unknown[][] = [];
+      let sheets: Array<{ data: unknown[][]; sheet: string }> = [];
       const fileNameLower = file.name.toLowerCase();
 
       if (fileNameLower.endsWith('.csv') || file.type === 'text/csv') {
         const text = await file.text();
-        const cleanText = text.replace(/^\uFEFF/, '');
-        const lines = cleanText.split(/\r?\n/).filter((line) => line.trim().length > 0);
-        rowsArray = lines.map((line) => {
-          if (line.includes('\t')) return line.split('\t').map((c) => c.trim());
-          return parseCsvLine(line);
-        });
+        const matrix = parseDelimitedTextToMatrix(text);
+        if (matrix.length > 0) {
+          sheets = [{ data: matrix, sheet: file.name }];
+        }
       } else {
         try {
-          const sheetRows = await readSheet(file);
-          rowsArray = sheetRows as unknown[][];
+          const workbookSheets = await readXlsxFile(file);
+          sheets = workbookSheets.map((item) => ({
+            data: item.data as unknown[][],
+            sheet: item.sheet,
+          }));
         } catch (excelErr) {
-          try {
-            const text = await file.text();
-            const cleanText = text.replace(/^\uFEFF/, '');
-            const lines = cleanText.split(/\r?\n/).filter((line) => line.trim().length > 0);
-            rowsArray = lines.map((line) => {
-              if (line.includes('\t')) return line.split('\t').map((c) => c.trim());
-              return parseCsvLine(line);
-            });
-          } catch {
+          const text = await file.text();
+          const matrix = parseDelimitedTextToMatrix(text);
+          if (matrix.length > 0) {
+            sheets = [{ data: matrix, sheet: file.name }];
+          } else {
             throw excelErr;
           }
         }
       }
 
-      if (rowsArray.length === 0) {
+      if (sheets.length === 0) {
         setNotice('ไม่พบข้อมูลในไฟล์ที่เลือก');
         return;
       }
 
-      const dmcHeaderIdx = findHeaderIndex(rowsArray);
-      if (dmcHeaderIdx >= 0) {
-        const parsed = parseDmcWorkbookRows(rowsArray, existingCodes);
-        const firstClassKey = parsed.classOptions[0]?.key;
+      const parsed = parseWorkbookSheets(sheets, existingCodes, fallbackClass);
+      if (parsed.previewRows.length === 0) {
+        setNotice('ไม่พบข้อมูลรายชื่อนักเรียนที่สามารถอ่านได้จากไฟล์นี้ กรุณาตรวจสอบหัวตาราง (ต้องมีคอลัมน์ ชื่อ และ นามสกุล หรือ ชื่อ-สกุล)');
+        return;
+      }
+
+      if (parsed.isDmc) {
+        const firstClassKey = parsed.dmcClassOptions[0]?.key;
         const initialKeys = firstClassKey ? [firstClassKey] : [];
-        setDmcRows(parsed.previewRows);
-        setDmcClassOptions(parsed.classOptions);
+        setDmcRows(parsed.dmcRows);
+        setDmcClassOptions(parsed.dmcClassOptions);
         setSelectedDmcClassKeys(initialKeys);
-        if (parsed.classOptions.length > 1) {
-          setTargetClassroomMode('from_file');
-        }
-        setPreviewRows(
-          firstClassKey
-            ? parsed.previewRows.filter((row) => `${row.dmcGrade || ''}::${row.dmcRoom || ''}` === firstClassKey)
-            : parsed.previewRows,
-        );
+        setTargetClassroomMode('from_file');
+        const initialPreview = firstClassKey
+          ? parsed.dmcRows.filter((row) => `${row.dmcGrade || ''}::${row.dmcRoom || ''}` === firstClassKey)
+          : parsed.previewRows;
+        setPreviewRows(initialPreview);
+        const multiHint = parsed.dmcClassOptions.length > 1
+          ? ` (ระบบเลือกห้องแรกให้อัตโนมัติ สามารถติ๊กเลือกเพิ่มหรือกด "เลือกทั้งหมด" ได้)`
+          : '';
         setNotice(
-          `อ่านไฟล์ DMC "${file.name}" สำเร็จ: พบ ${parsed.classOptions.length} ชั้น/ห้อง รวม ${parsed.previewRows.length} รายชื่อ พร้อมข้อมูลสุขภาพและที่อยู่`
+          `อ่านไฟล์ DMC "${file.name}" สำเร็จ: พบ ${parsed.dmcClassOptions.length} ชั้น/ห้อง รวม ${parsed.dmcRows.length} รายชื่อ${multiHint}`
         );
       } else {
-        const generalRows = parseGeneralExcelRows(rowsArray, existingCodes, fallbackClass);
-        setPreviewRows(generalRows);
-        setNotice(`อ่านไฟล์ทั่วไป "${file.name}" แล้ว พบ ${generalRows.length} รายชื่อ (แปลงเข้าสู่ระบบเรียบร้อย)`);
+        setDmcRows([]);
+        setDmcClassOptions([]);
+        setSelectedDmcClassKeys([]);
+        setTargetClassroomMode(parsed.hasExplicitClassroom ? 'from_file' : 'specific_classroom');
+        setPreviewRows(parsed.previewRows);
+        const roomList = Array.from(new Set(parsed.previewRows.map((row) => row.classroomName).filter(Boolean)));
+        const roomSummary = parsed.hasExplicitClassroom
+          ? `แยกตามห้องในไฟล์: ${roomList.slice(0, 6).join(', ')}${roomList.length > 6 ? ` และอีก ${roomList.length - 6} ห้อง` : ''}`
+          : `ไฟล์ไม่ได้ระบุห้อง — ใช้ห้องเป้าหมาย "${fallbackClass}"`;
+        setNotice(`อ่านไฟล์ "${file.name}" (${parsed.sheetsRead.length} ชีต) สำเร็จ พบ ${parsed.previewRows.length} รายชื่อ (${roomSummary})`);
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'อ่านไฟล์ไม่สำเร็จ');
+    } finally {
+      inputElement.value = '';
     }
   }
 
@@ -1190,11 +801,14 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
     setPreviewRows((current) => [
       {
         classroomName,
+        dmcGrade: extractGradeLevelLabel(classroomName) || undefined,
         errors,
         firstName,
         gender: 'unspecified',
+        hasExplicitClassroom: Boolean(classroomName),
         lastName,
         metadata: {
+          dmc_grade: extractGradeLevelLabel(classroomName) || undefined,
           manual_added_by: session.profile.id,
           manual_source: 'ImportExportPage',
         },
@@ -1206,6 +820,9 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       },
       ...current,
     ]);
+    if (classroomName) {
+      setTargetClassroomMode('from_file');
+    }
     setManualStudent((current) => ({
       ...current,
       firstName: '',
@@ -1225,44 +842,22 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
     setNotice(`อ่านไฟล์ ${file.name} แล้ว กรุณาตรวจ preview ผู้ปกครองก่อน import`);
   }
 
-  async function ensureClassroomByName(classroomName: string, gradeLevel?: string, runtimeClassroomsMap?: Map<string, string>) {
+  async function ensureClassroomByName(
+    classroomName: string,
+    gradeLevel?: string,
+    runtimeClassroomsMap?: Map<string, string>,
+    runtimeClassrooms?: ClassroomRow[],
+  ) {
     const raw = classroomName.trim();
+    const classroomPool = runtimeClassrooms || classrooms;
 
     // 0. Check in-memory map first (CRITICAL: prevents duplicate classrooms in import loop!)
     if (runtimeClassroomsMap && runtimeClassroomsMap.has(raw)) {
       return runtimeClassroomsMap.get(raw)!;
     }
 
-    // 1. Direct exact match
-    let existing = classrooms.find((classroom) => classroom.name === raw);
-
-    // 2. Intelligent matching: if incoming is "ป.5" or "ประถมศึกษาปีที่ 5", match existing "ป.5/1"
-    if (!existing) {
-      const matchGrade = raw.match(/^(?:ชั้น)?(?:ประถมศึกษาปีที่|ป\.)?\s*([1-6])(?:\/(\d+))?$/);
-      if (matchGrade) {
-        const gradeNum = matchGrade[1];
-        const roomNum = matchGrade[2] || '1';
-        existing = classrooms.find((c) =>
-          c.status === 'active' && (
-            c.name === `ป.${gradeNum}/${roomNum}` ||
-            c.name === `ประถมศึกษาปีที่ ${gradeNum}/${roomNum}` ||
-            c.name.includes(`${gradeNum}/${roomNum}`) ||
-            c.name.includes(`ป.${gradeNum}`)
-          )
-        ) || classrooms.find((c) =>
-          c.name === `ป.${gradeNum}/${roomNum}` ||
-          c.name === `ประถมศึกษาปีที่ ${gradeNum}/${roomNum}` ||
-          c.name.includes(`ป.${gradeNum}`)
-        );
-      }
-    }
-
-    // 3. Match against current workspace classroom
-    if (!existing && session.workspace?.classroomName) {
-      if (session.workspace.classroomName === raw || session.workspace.classroomName.startsWith(raw)) {
-        existing = classrooms.find((c) => c.name === session.workspace?.classroomName);
-      }
-    }
+    // 1. Safe canonical match (exact match, Thai/Arabic numeral equivalence, single room fallback only)
+    const existing = findMatchingClassroom(raw, classroomPool);
 
     if (existing?.status === 'active') {
       runtimeClassroomsMap?.set(raw, existing.id);
@@ -1272,8 +867,14 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
 
     if (existing) {
       if (!useRealBackend || !supabase || !session.workspace) {
-        setClassrooms((current) => current.map((classroom) => classroom.id === existing.id ? { ...classroom, status: 'active' } : classroom));
+        const reactivated: ClassroomRow = { ...existing, status: 'active' };
+        setClassrooms((current) => current.map((classroom) => (classroom.id === existing.id ? reactivated : classroom)));
+        if (runtimeClassrooms) {
+          const idx = runtimeClassrooms.findIndex((c) => c.id === existing.id);
+          if (idx >= 0) runtimeClassrooms[idx] = reactivated;
+        }
         runtimeClassroomsMap?.set(raw, existing.id);
+        runtimeClassroomsMap?.set(existing.name, existing.id);
         return existing.id;
       }
       const { data, error } = await supabase
@@ -1284,15 +885,27 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
         .select('id,name,status')
         .single();
       if (error) throw error;
-      setClassrooms((current) => current.map((classroom) => classroom.id === existing.id ? (data as ClassroomRow) : classroom));
-      runtimeClassroomsMap?.set(raw, existing.id);
-      runtimeClassroomsMap?.set(existing.name, existing.id);
-      return existing.id;
+      const reactivated = data as ClassroomRow;
+      setClassrooms((current) => current.map((classroom) => (classroom.id === existing.id ? reactivated : classroom)));
+      if (runtimeClassrooms) {
+        const idx = runtimeClassrooms.findIndex((c) => c.id === existing.id);
+        if (idx >= 0) runtimeClassrooms[idx] = reactivated;
+      }
+      runtimeClassroomsMap?.set(raw, reactivated.id);
+      runtimeClassroomsMap?.set(reactivated.name, reactivated.id);
+      return reactivated.id;
     }
 
+    const resolvedGradeLevel = gradeLevel || extractGradeLevelLabel(raw) || null;
+
     if (!useRealBackend || !supabase || !session.workspace) {
-      const localClassroom: ClassroomRow = { id: `demo-classroom-${Date.now()}-${classroomName}`, name: classroomName, status: 'active' };
+      const localClassroom: ClassroomRow = {
+        id: `demo-classroom-${Date.now()}-${raw}`,
+        name: raw,
+        status: 'active',
+      };
       setClassrooms((current) => [...current, localClassroom]);
+      runtimeClassrooms?.push(localClassroom);
       runtimeClassroomsMap?.set(raw, localClassroom.id);
       return localClassroom.id;
     }
@@ -1301,9 +914,9 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       .from('classrooms')
       .insert({
         academic_year: session.workspace.academicYear,
-        grade_level: gradeLevel || null,
+        grade_level: resolvedGradeLevel,
         homeroom_teacher_profile_id: session.profile.id,
-        name: classroomName,
+        name: raw,
         workspace_id: session.workspace.id,
       })
       .select('id,name,status')
@@ -1312,6 +925,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
     if (error) throw error;
     const nextClassroom = data as ClassroomRow;
     setClassrooms((current) => [...current, nextClassroom]);
+    runtimeClassrooms?.push(nextClassroom);
     runtimeClassroomsMap?.set(raw, nextClassroom.id);
     runtimeClassroomsMap?.set(nextClassroom.name, nextClassroom.id);
     return nextClassroom.id;
@@ -1560,28 +1174,32 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       return;
     }
 
-    const targetClassroomName = targetClassroomMode === 'current_workspace'
-      ? (session.workspace?.classroomName || classrooms[0]?.name || 'ห้องหลัก')
-      : null;
-
     const newActiveStudents = validPreviewRows.filter((row) => !row.studentCode || !studentsByCode.has(row.studentCode)).length;
-    const requestedClassroomNames = targetClassroomMode === 'current_workspace'
-      ? new Set([targetClassroomName!])
-      : new Set(validPreviewRows.map((row) => row.classroomName.trim()).filter(Boolean));
-    const existingClassroomNames = new Set(classrooms.filter((classroom) => classroom.status === 'active').map((classroom) => classroom.name));
-    const newActiveClassrooms = [...requestedClassroomNames].filter((name) => !existingClassroomNames.has(name)).length;
+    const requestedClassroomNames =
+      targetClassroomMode === 'specific_classroom'
+        ? [effectiveTargetClassroomName]
+        : Array.from(new Set(validPreviewRows.map((row) => row.classroomName.trim() || effectiveTargetClassroomName)));
+
+    let newActiveClassrooms = 0;
+    const simulatedRooms = [...classrooms];
+    for (const reqName of requestedClassroomNames) {
+      if (!findMatchingClassroom(reqName, simulatedRooms)) {
+        newActiveClassrooms += 1;
+        simulatedRooms.push({ id: `pending-${newActiveClassrooms}`, name: reqName, status: 'active' });
+      }
+    }
+
+    const targetClassroomIds = new Set(
+      requestedClassroomNames
+        .map((name) => findMatchingClassroom(name, classrooms)?.id)
+        .filter((id): id is string => Boolean(id)),
+    );
 
     let projectedActiveStudents = activeStudentCount + newActiveStudents;
     if (importMode === 'overwrite') {
       if (overwriteScope === 'all_workspace') {
         projectedActiveStudents = validPreviewRows.length;
       } else {
-        const targetRoomNames = targetClassroomMode === 'current_workspace'
-          ? new Set([targetClassroomName!])
-          : new Set(validPreviewRows.map((r) => r.classroomName.trim()).filter(Boolean));
-        const targetClassroomIds = new Set(
-          classrooms.filter((c) => targetRoomNames.has(c.name)).map((c) => c.id),
-        );
         const keptStudents = students.filter(
           (s) => s.status === 'active' && (!s.classroom_id || !targetClassroomIds.has(s.classroom_id)),
         );
@@ -1595,13 +1213,14 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       return;
     }
     if (activeClassroomCount + newActiveClassrooms > workspaceLimits.activeClassrooms) {
-      setNotice(`นำเข้าไม่ได้: ต้องสร้างห้องใหม่ ${newActiveClassrooms} ห้อง ซึ่งเกินโควตา ${workspaceLimits.activeClassrooms} ห้องของแพ็กเกจ ${planLabels[effectivePlanCode]} (แนะนำให้เลือกตัวเลือก "นำเข้าเข้าห้องปัจจุบันทั้งหมด")`);
+      setNotice(`นำเข้าไม่ได้: ต้องสร้างห้องใหม่ ${newActiveClassrooms} ห้อง ซึ่งเกินโควตา ${workspaceLimits.activeClassrooms} ห้องของแพ็กเกจ ${planLabels[effectivePlanCode]} (แนะนำให้เลือกรูปแบบ "บังคับลงห้องเดียว" หรือเก็บถาวรห้องเดิมที่ไม่ใช้งาน)`);
       setIsSubmitting(false);
       return;
     }
 
     try {
       // In-memory cache to prevent duplicate classroom inserts in loop
+      const runtimeClassrooms = [...classrooms];
       const runtimeClassroomsMap = new Map<string, string>();
       for (const c of classrooms) {
         runtimeClassroomsMap.set(c.name.trim(), c.id);
@@ -1613,16 +1232,6 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
         if (overwriteScope === 'all_workspace') {
           studentsToPurge = students;
         } else {
-          const targetRoomNames = targetClassroomMode === 'current_workspace'
-            ? new Set([targetClassroomName!])
-            : new Set(validPreviewRows.map((r) => r.classroomName.trim()).filter(Boolean));
-
-          const targetClassroomIds = new Set(
-            classrooms
-              .filter((c) => targetRoomNames.has(c.name))
-              .map((c) => c.id),
-          );
-
           studentsToPurge = students.filter(
             (s) => s.classroom_id && targetClassroomIds.has(s.classroom_id),
           );
@@ -1642,10 +1251,16 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       const rowsToInsert: StudentInsertRow[] = [];
 
       for (const row of validPreviewRows) {
-        const rowClassroomName = targetClassroomMode === 'current_workspace'
-          ? (session.workspace?.classroomName || classrooms[0]?.name || row.classroomName)
-          : row.classroomName;
-        const classroomId = await ensureClassroomByName(rowClassroomName, row.dmcGrade, runtimeClassroomsMap);
+        const rowClassroomName =
+          targetClassroomMode === 'specific_classroom'
+            ? effectiveTargetClassroomName
+            : row.classroomName.trim() || effectiveTargetClassroomName;
+        const classroomId = await ensureClassroomByName(
+          rowClassroomName,
+          row.dmcGrade,
+          runtimeClassroomsMap,
+          runtimeClassrooms,
+        );
         const existingStudent = row.studentCode ? studentsByCode.get(row.studentCode) : null;
 
         let firstName = row.firstName;
@@ -1674,7 +1289,18 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
             ...(row.metadata || {}),
             citizen_id: row.metadata?.citizen_id || existingStudent?.metadata?.citizen_id || undefined,
             dmc_id_card: row.metadata?.dmc_id_card || existingStudent?.metadata?.dmc_id_card || undefined,
-            prefix: row.metadata?.prefix || existingStudent?.metadata?.prefix || undefined,
+            dmc_prefix:
+              row.metadata?.dmc_prefix ||
+              row.metadata?.prefix ||
+              existingStudent?.metadata?.dmc_prefix ||
+              existingStudent?.metadata?.prefix ||
+              undefined,
+            prefix:
+              row.metadata?.prefix ||
+              row.metadata?.dmc_prefix ||
+              existingStudent?.metadata?.prefix ||
+              existingStudent?.metadata?.dmc_prefix ||
+              undefined,
             import_source: row.source || 'student_csv',
             last_imported_at: new Date().toISOString(),
             reactivated_from_archive: existingStudent?.status === 'archived' ? true : undefined,
@@ -1693,12 +1319,6 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
             if (overwriteScope === 'all_workspace') {
               remainingStudents = [];
             } else {
-              const targetRoomNames = targetClassroomMode === 'current_workspace'
-                ? new Set([targetClassroomName!])
-                : new Set(validPreviewRows.map((r) => r.classroomName.trim()).filter(Boolean));
-              const targetClassroomIds = new Set(
-                classrooms.filter((c) => targetRoomNames.has(c.name)).map((c) => c.id),
-              );
               remainingStudents = current.filter(
                 (s) => !s.classroom_id || !targetClassroomIds.has(s.classroom_id),
               );
@@ -1750,14 +1370,19 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
       if (importedIds.length > 0) {
         const { data: existingGuardianRows, error: guardianReadError } = await supabase
           .from('student_guardians')
-          .select('id,student_id,consent_status,is_primary,metadata,phone')
+          .select('id,student_id,display_name,relation,consent_status,is_primary,metadata,phone')
           .in('student_id', importedIds)
           .eq('workspace_id', workspaceId);
         if (guardianReadError) throw guardianReadError;
 
-        const guardianByStudentId = new Map(
-          (existingGuardianRows || []).map((guardian) => [guardian.student_id as string, guardian]),
-        );
+        const guardianByStudentId = new Map<string, NonNullable<typeof existingGuardianRows>[number]>();
+        for (const existingRow of existingGuardianRows || []) {
+          const sid = existingRow.student_id as string;
+          const prev = guardianByStudentId.get(sid);
+          if (!prev || (!prev.is_primary && existingRow.is_primary)) {
+            guardianByStudentId.set(sid, existingRow);
+          }
+        }
         const importedByCode = new Map(
           importedStudents
             .filter((student) => student.student_code)
@@ -1765,33 +1390,41 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
         );
         const guardianUpserts = validPreviewRows.flatMap((row) => {
           const importedStudent = importedByCode.get(row.studentCode);
-          const guardian = row.metadata?.dmc_guardian;
-          if (!importedStudent || !guardian || typeof guardian !== 'object' || Array.isArray(guardian)) return [];
-
-          const guardianRecord = guardian as Record<string, unknown>;
-          const displayName = [
-            guardianRecord.prefix,
-            guardianRecord.first_name,
-            guardianRecord.last_name,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .trim();
-          if (!displayName) return [];
+          if (!importedStudent) return [];
 
           const existingGuardian = guardianByStudentId.get(importedStudent.id);
+          const guardianRaw = row.metadata?.dmc_guardian;
+          const guardianRecord =
+            guardianRaw && typeof guardianRaw === 'object' && !Array.isArray(guardianRaw)
+              ? (guardianRaw as Record<string, unknown>)
+              : null;
+
+          const dmcDisplayName = guardianRecord
+            ? [guardianRecord.prefix, guardianRecord.first_name, guardianRecord.last_name]
+                .filter(Boolean)
+                .join(' ')
+                .trim()
+            : '';
+          const generalGuardianName =
+            typeof row.metadata?.guardian_name === 'string' ? row.metadata.guardian_name.trim() : '';
+          const incomingPhone =
+            typeof row.metadata?.guardian_phone === 'string' ? row.metadata.guardian_phone.trim() : '';
+
+          const displayName = dmcDisplayName || generalGuardianName;
+          if (!displayName && !incomingPhone) return [];
+
           return [{
             consent_status: existingGuardian?.consent_status || 'pending',
-            display_name: displayName,
+            display_name: displayName || String(existingGuardian?.display_name || 'ผู้ปกครองหลัก'),
             existing_id: existingGuardian?.id as string | undefined,
             is_primary: existingGuardian?.is_primary ?? true,
             metadata: {
               ...((existingGuardian?.metadata as Record<string, unknown> | null) || {}),
-              imported_from: 'DMC',
-              occupation: guardianRecord.occupation || null,
+              imported_from: row.source === 'dmc' ? 'DMC' : 'excel_import',
+              ...(guardianRecord?.occupation ? { occupation: guardianRecord.occupation } : {}),
             },
-            phone: existingGuardian?.phone || null,
-            relation: String(guardianRecord.relation || 'ผู้ปกครอง'),
+            phone: incomingPhone || (existingGuardian?.phone as string | null) || null,
+            relation: String(guardianRecord?.relation || existingGuardian?.relation || 'ผู้ปกครอง'),
             student_id: importedStudent.id,
             workspace_id: workspaceId,
           }];
@@ -2047,6 +1680,114 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
     setIsSubmitting(false);
   }
 
+  function renderTargetClassroomBox(variant: 'compact' | 'banner' = 'compact') {
+    const isBanner = variant === 'banner';
+    return (
+      <div
+        className={
+          isBanner
+            ? 'mt-4 rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-cyan-50/60 to-emerald-50/40 p-4 dark:border-cyan-500/20 dark:from-cyan-950/20 dark:to-emerald-950/20'
+            : 'mt-3 rounded-2xl border border-cyan-300/80 bg-white/95 p-3 shadow-xs dark:border-cyan-800/60 dark:bg-slate-900/70'
+        }
+      >
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-black text-cyan-800 border border-cyan-500/30 dark:text-cyan-300">
+              <Building2 size={12} aria-hidden="true" />
+              ห้องเรียนเป้าหมายที่จะนำเข้า
+            </span>
+            {isBanner ? (
+              <p className="mt-1 text-xs text-slate-700 dark:text-slate-300 font-bold">
+                เลือกแยกห้องตามข้อมูลในไฟล์ (ป.4 / ป.5 / ป.6) หรือบังคับนำเข้าลงห้องเดียว
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setTargetClassroomMode('from_file')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-black transition-all ${
+                targetClassroomMode === 'from_file'
+                  ? 'border-cyan-600 bg-cyan-600 text-white shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              <CheckCircle2 size={13} aria-hidden="true" />
+              แยกตามห้องในไฟล์ (แนะนำ)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTargetClassroomMode('specific_classroom')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-black transition-all ${
+                targetClassroomMode === 'specific_classroom'
+                  ? 'border-cyan-600 bg-cyan-600 text-white shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              <Filter size={13} aria-hidden="true" />
+              บังคับลงห้องเดียว
+            </button>
+          </div>
+        </div>
+
+        {targetClassroomMode === 'specific_classroom' && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70">
+            <span className="text-xs font-black text-slate-600 dark:text-slate-300">เลือกห้องปลายทาง:</span>
+            <select
+              className="nexus-field h-9 min-w-[160px] px-2.5 text-xs font-black"
+              onChange={(e) => setSelectedTargetClassroomName(e.target.value)}
+              value={effectiveTargetClassroomName}
+            >
+              {targetClassroomOptions.map((roomName) => (
+                <option key={roomName} value={roomName}>
+                  {roomName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {resolvedTargetSummary.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-black text-slate-500">จะนำเข้าเข้าห้อง:</span>
+            {resolvedTargetSummary.map((item) => (
+              <span
+                key={`${item.label}-${item.isNew ? 'new' : 'existing'}`}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black ring-1 ${
+                  item.isNew
+                    ? 'bg-sky-50 text-sky-800 ring-sky-200'
+                    : 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                }`}
+              >
+                {item.label} ({item.count} คน · {item.isNew ? 'สร้างห้องใหม่' : 'ห้องเดิม'})
+              </span>
+            ))}
+          </div>
+        )}
+
+        {conflictingFileRooms.length > 0 && (
+          <div className="mt-2.5 flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+            <span className="flex items-start gap-1.5 leading-5">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                คำเตือน: ในไฟล์ระบุห้อง <strong>{conflictingFileRooms.join(', ')}</strong> แต่คุณเลือกบังคับนำเข้าลงห้อง <strong>{effectiveTargetClassroomName}</strong> — นักเรียนทั้งหมดจะถูกย้ายไปห้องนี้
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setTargetClassroomMode('from_file')}
+              className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-black text-white hover:bg-amber-700 transition"
+            >
+              เปลี่ยนเป็นแยกตามห้องในไฟล์
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <main className={`app-page ${validPreviewRows.length > 0 && activeMainTab === 'import' ? 'pb-28' : ''}`}>
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
@@ -2202,12 +1943,12 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
               </button>
             </div>
             <p className="mt-3 text-sm font-bold leading-6 text-slate-600">
-              อัปโหลดไฟล์รายชื่อจาก Excel (.xlsx), CSV ทั่วไป หรือไฟล์ DMC ระบบจะตรวจจับหัวตารางและแยกคำนำหน้า/เพศให้อัตโนมัติ
+              อัปโหลดไฟล์รายชื่อจาก Excel (.xlsx หลายชีตได้), CSV หรือไฟล์ DMC ระบบจะแยกห้องเรียน คำนำหน้า เพศ วันเกิด และเบอร์โทรผู้ปกครองให้อัตโนมัติ
             </p>
             <label className="mt-4 flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-3xl border border-dashed border-cyan-300 bg-cyan-50/60 p-4 text-center transition hover:bg-white">
               <Upload className="text-cyan-700" size={26} aria-hidden="true" />
               <span className="mt-2 text-sm font-black text-slate-700">เลือกไฟล์ Excel (.xlsx) / CSV หรือ DMC</span>
-              <span className="mt-1 text-xs font-bold text-slate-500">รองรับหัวตาราง: เลขที่, เลขประจำตัว, คำนำหน้า, ชื่อ, นามสกุล, ชื่อเล่น, ชั้น/ห้อง</span>
+              <span className="mt-1 text-xs font-bold text-slate-500">รองรับ: เลขที่, เลขประจำตัว, เลขบัตรประชาชน, คำนำหน้า, ชื่อ, นามสกุล, ชื่อเล่น, ชั้น/ห้อง, วันเกิด, เบอร์โทรผู้ปกครอง</span>
               <input
                 accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv,text/csv"
                 className="sr-only"
@@ -2318,6 +2059,8 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                   </span>
                 </div>
 
+                {renderTargetClassroomBox('compact')}
+
                 {/* Import Strategy Options right inside Card 1 */}
                 <div className="mt-3">
                   <div className="text-[11px] font-black uppercase text-slate-500 mb-1.5">
@@ -2377,7 +2120,13 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                           onChange={() => setOverwriteScope('target_rooms')}
                           className="text-rose-600"
                         />
-                        <span>ลบเฉพาะห้องเป้าหมาย ({selectedDmcClassKeys.length > 0 ? `${selectedDmcClassKeys.length} ห้อง` : 'ห้องในไฟล์'})</span>
+                        <span>
+                          ลบเฉพาะห้องเป้าหมาย (
+                          {resolvedTargetSummary.length <= 3 && resolvedTargetSummary.length > 0
+                            ? resolvedTargetSummary.map((r) => r.label).join(', ')
+                            : `${resolvedTargetSummary.length} ห้อง`}
+                          )
+                        </span>
                       </label>
                       <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-white px-3 py-1.5 ring-1 ring-rose-200 text-rose-700">
                         <input
@@ -2690,54 +2439,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
             </div>
 
             {/* Target Classroom Selection Banner */}
-            {previewRows.length > 0 && (
-              <div className="mt-4 rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-cyan-50/60 to-emerald-50/40 p-4 dark:border-cyan-500/20 dark:from-cyan-950/20 dark:to-emerald-950/20">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="flex items-center gap-1 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-black text-cyan-800 dark:text-cyan-300 border border-cyan-500/30">
-                        <Sparkles size={12} /> ห้องเรียนเป้าหมายสำหรับนักเรียนที่นำเข้า
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-700 dark:text-slate-300 font-bold">
-                      เลือกห้องเรียนที่จะผูกกับรายชื่อนักเรียน หรือแยกตามข้อมูลห้องในไฟล์
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                    <label className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 transition-all ${
-                      targetClassroomMode === 'current_workspace'
-                        ? 'border-cyan-600 bg-white text-cyan-900 shadow-sm ring-1 ring-cyan-500/50 dark:border-cyan-400 dark:bg-slate-800 dark:text-cyan-200'
-                        : 'border-slate-200 bg-white/70 text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400'
-                    }`}>
-                      <input
-                        type="radio"
-                        name="targetClassroomMode"
-                        checked={targetClassroomMode === 'current_workspace'}
-                        onChange={() => setTargetClassroomMode('current_workspace')}
-                        className="text-cyan-600"
-                      />
-                      <span>นำเข้าเข้าห้อง "{session.workspace?.classroomName || 'ห้องปัจจุบัน'}" ทั้งหมด</span>
-                    </label>
-
-                    <label className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 transition-all ${
-                      targetClassroomMode === 'from_file'
-                        ? 'border-cyan-600 bg-white text-cyan-900 shadow-sm ring-1 ring-cyan-500/50 dark:border-cyan-400 dark:bg-slate-800 dark:text-cyan-200'
-                        : 'border-slate-200 bg-white/70 text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400'
-                    }`}>
-                      <input
-                        type="radio"
-                        name="targetClassroomMode"
-                        checked={targetClassroomMode === 'from_file'}
-                        onChange={() => setTargetClassroomMode('from_file')}
-                        className="text-cyan-600"
-                      />
-                      <span>แยกตามห้องในไฟล์ (แนะนำสำหรับไฟล์หลายห้อง)</span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-            )}
+            {previewRows.length > 0 && renderTargetClassroomBox('banner')}
 
             {/* Import Strategy Mode Selector */}
             {previewRows.length > 0 && (
@@ -2894,9 +2596,27 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {previewRows.map((row) => (
-                    <tr className="hover:bg-slate-50" key={`${row.rowNumber}-${row.studentCode}-${row.firstName}`}>
-                      <td className="whitespace-nowrap px-3 py-3 font-black text-slate-600">{row.rowNumber}</td>
+                  {previewRows.map((row, rowIndex) => {
+                    const matchedRoom =
+                      targetClassroomMode === 'specific_classroom'
+                        ? findMatchingClassroom(effectiveTargetClassroomName, classrooms)
+                        : findMatchingClassroom(row.classroomName, classrooms);
+                    const displayRoom =
+                      targetClassroomMode === 'specific_classroom'
+                        ? matchedRoom?.name || effectiveTargetClassroomName
+                        : matchedRoom?.name || row.classroomName || '-';
+
+                    return (
+                    <tr
+                      className="hover:bg-slate-50"
+                      key={`${row.sheetName || 'sheet'}-${rowIndex}-${row.rowNumber}-${row.studentCode}-${row.firstName}`}
+                    >
+                      <td className="whitespace-nowrap px-3 py-3 font-black text-slate-600">
+                        {row.rowNumber}
+                        {row.sheetName && !row.sheetName.includes('.') ? (
+                          <p className="text-[10px] font-bold text-slate-400">{row.sheetName}</p>
+                        ) : null}
+                      </td>
                       <td className="whitespace-nowrap px-3 py-3 font-bold text-slate-600">
                         <span>{row.studentCode || '-'}</span>
                         {row.metadata?.citizen_id ? (
@@ -2932,23 +2652,34 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                         ) : (
                           <p className="text-xs font-bold text-slate-500">
                             {row.nickname || 'ไม่มีชื่อเล่น'}
+                            {row.birthDate ? ` · เกิด ${row.birthDate}` : ''}
+                            {row.metadata?.guardian_phone ? ` · โทร ${String(row.metadata.guardian_phone)}` : ''}
                           </p>
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-bold text-slate-600">
-                        {targetClassroomMode === 'current_workspace' ? (
+                        {targetClassroomMode === 'specific_classroom' ? (
                           <div>
                             <span className="font-black text-cyan-700 dark:text-cyan-400">
-                              {session.workspace?.classroomName || 'ห้องปัจจุบัน'}
+                              {displayRoom}
                             </span>
-                            {row.classroomName && row.classroomName !== session.workspace?.classroomName && (
-                              <p className="text-[10px] text-slate-400">
+                            {row.hasExplicitClassroom && row.classroomName && row.classroomName !== displayRoom && (
+                              <p className="text-[10px] text-amber-700">
                                 (ในไฟล์: {row.classroomName})
                               </p>
                             )}
                           </div>
                         ) : (
-                          row.classroomName || '-'
+                          <div>
+                            <span className={`font-black ${matchedRoom ? 'text-emerald-700' : 'text-sky-700'}`}>
+                              {displayRoom}
+                            </span>
+                            {matchedRoom && matchedRoom.name !== row.classroomName ? (
+                              <p className="text-[10px] text-slate-400">(ในไฟล์: {row.classroomName})</p>
+                            ) : !matchedRoom && row.classroomName ? (
+                              <p className="text-[10px] text-sky-600">(สร้างห้องใหม่)</p>
+                            ) : null}
+                          </div>
                         )}
                       </td>
                       <td className="px-3 py-3">
@@ -2977,7 +2708,8 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -3772,7 +3504,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                     <tbody className="divide-y divide-slate-800 text-slate-300">
                       <tr className="hover:bg-slate-900/50">
                         <td className="px-3.5 py-2.5 font-bold text-white">1. ชื่อ</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">ชื่อ, first_name, name, ชื่อจริง (หรือ ชื่อ-สกุล)</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">ชื่อ, ชื่อจริง, first_name, name (หรือ ชื่อ-สกุล)</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-black text-rose-300 border border-rose-500/30">
                             จำเป็น
@@ -3785,7 +3517,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
 
                       <tr className="hover:bg-slate-900/50">
                         <td className="px-3.5 py-2.5 font-bold text-white">2. นามสกุล</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">นามสกุล, last_name, surname</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">นามสกุล, สกุล, last_name, surname</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-black text-amber-300 border border-amber-500/30">
                             แนะนำ
@@ -3798,7 +3530,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
 
                       <tr className="hover:bg-slate-900/50">
                         <td className="px-3.5 py-2.5 font-bold text-white">3. เลขประจำตัว</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เลขประจำตัว, รหัส, student_code, code</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เลขประจำตัว, รหัสนักเรียน, รหัส, student_code, code</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-black text-amber-300 border border-amber-500/30">
                             แนะนำ
@@ -3810,8 +3542,21 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">4. เลขที่</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เลขที่, no, number, ลำดับ</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">4. เลขบัตรประชาชน</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เลขบัตรประชาชน, เลขประจำตัวประชาชน, citizen_id, id_card</td>
+                        <td className="px-3.5 py-2.5">
+                          <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
+                            ทางเลือก
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-400">
+                          เลข 13 หลัก สำหรับใช้ยืนยันตัวตนดูรายงานผู้ปกครองออนไลน์
+                        </td>
+                      </tr>
+
+                      <tr className="hover:bg-slate-900/50">
+                        <td className="px-3.5 py-2.5 font-bold text-white">5. เลขที่</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เลขที่, ลำดับ, no, number, roll_no</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
                             ทางเลือก
@@ -3821,21 +3566,21 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">5. ชั้น/ห้อง</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">ชั้น/ห้อง, classroom, class, ห้อง</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">6. ชั้น/ห้อง</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">ชั้น/ห้อง, ห้องเรียน, ชั้น + ห้อง (แยกคอลัมน์ได้), classroom, class</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
                             ทางเลือก
                           </span>
                         </td>
                         <td className="px-3.5 py-2.5 text-slate-400">
-                          เช่น ป.5/1 (หากไม่มี ระบบจะใส่ห้องเรียนปัจจุบันของครูให้อัตโนมัติ)
+                          เช่น อ.2/1, ป.5/1, ป.6/1, ม.1/2 (รองรับแยกหลายชีตตามชื่อชั้น หรือรวมหลายชั้นในตารางเดียว)
                         </td>
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">6. คำนำหน้า</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">คำนำหน้า, prefix, title</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">7. คำนำหน้า</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">คำนำหน้า, คำนำหน้าชื่อ, prefix, title</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
                             ทางเลือก
@@ -3845,7 +3590,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">7. ชื่อเล่น</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">8. ชื่อเล่น</td>
                         <td className="px-3.5 py-2.5 font-mono text-cyan-400">ชื่อเล่น, nickname</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
@@ -3856,7 +3601,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">8. เพศ</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">9. เพศ</td>
                         <td className="px-3.5 py-2.5 font-mono text-cyan-400">เพศ, gender, sex</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
@@ -3867,25 +3612,25 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">9. วันเกิด</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">วันเกิด, birth_date, dob</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">10. วันเกิด</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">วันเกิด, วัน/เดือน/ปีเกิด, birth_date, dob</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
                             ทางเลือก
                           </span>
                         </td>
-                        <td className="px-3.5 py-2.5 text-slate-400">รูปแบบ วว/ดด/ปปปป เช่น 15/05/2557</td>
+                        <td className="px-3.5 py-2.5 text-slate-400">รูปแบบ วว/ดด/ปปปป เช่น 15/05/2557 (พ.ศ. หรือ ค.ศ.)</td>
                       </tr>
 
                       <tr className="hover:bg-slate-900/50">
-                        <td className="px-3.5 py-2.5 font-bold text-white">10. เบอร์โทร</td>
-                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เบอร์โทร, เบอร์โทรผู้ปกครอง, phone</td>
+                        <td className="px-3.5 py-2.5 font-bold text-white">11. เบอร์โทรผู้ปกครอง</td>
+                        <td className="px-3.5 py-2.5 font-mono text-cyan-400">เบอร์โทร, เบอร์โทรผู้ปกครอง, phone, guardian_phone</td>
                         <td className="px-3.5 py-2.5">
                           <span className="rounded-full bg-slate-500/20 px-2 py-0.5 text-[10px] font-black text-slate-300 border border-slate-500/30">
                             ทางเลือก
                           </span>
                         </td>
-                        <td className="px-3.5 py-2.5 text-slate-400">เช่น 0812345678</td>
+                        <td className="px-3.5 py-2.5 text-slate-400">เช่น 0812345678 (บันทึกเข้าสมุดผู้ปกครองอัตโนมัติ)</td>
                       </tr>
                     </tbody>
                   </table>
@@ -3904,44 +3649,56 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                       <tr className="border-b border-slate-800 text-emerald-400 font-bold">
                         <th className="px-2 py-1.5">เลขที่</th>
                         <th className="px-2 py-1.5">เลขประจำตัว</th>
+                        <th className="px-2 py-1.5">เลขบัตรประชาชน</th>
                         <th className="px-2 py-1.5">คำนำหน้า</th>
                         <th className="px-2 py-1.5">ชื่อ</th>
                         <th className="px-2 py-1.5">นามสกุล</th>
                         <th className="px-2 py-1.5">ชื่อเล่น</th>
                         <th className="px-2 py-1.5">ชั้น/ห้อง</th>
                         <th className="px-2 py-1.5">เพศ</th>
+                        <th className="px-2 py-1.5">วันเกิด</th>
+                        <th className="px-2 py-1.5">เบอร์โทรผู้ปกครอง</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 text-slate-300">
                       <tr>
                         <td className="px-2 py-1.5 text-slate-500">1</td>
                         <td className="px-2 py-1.5 text-cyan-400">10001</td>
+                        <td className="px-2 py-1.5 text-slate-400">1330501234561</td>
                         <td className="px-2 py-1.5 text-slate-400">เด็กชาย</td>
                         <td className="px-2 py-1.5 font-sans font-bold text-white">กิตติศักดิ์</td>
                         <td className="px-2 py-1.5 font-sans">รักการเรียน</td>
                         <td className="px-2 py-1.5 font-sans text-amber-300">กิต</td>
-                        <td className="px-2 py-1.5">ป.5/1</td>
+                        <td className="px-2 py-1.5 text-emerald-300">ป.5/1</td>
                         <td className="px-2 py-1.5 text-sky-400">ชาย</td>
+                        <td className="px-2 py-1.5 text-slate-400">15/05/2557</td>
+                        <td className="px-2 py-1.5 text-slate-300">0812345678</td>
                       </tr>
                       <tr>
                         <td className="px-2 py-1.5 text-slate-500">2</td>
                         <td className="px-2 py-1.5 text-cyan-400">10002</td>
+                        <td className="px-2 py-1.5 text-slate-400">1330501234562</td>
                         <td className="px-2 py-1.5 text-slate-400">เด็กหญิง</td>
                         <td className="px-2 py-1.5 font-sans font-bold text-white">กัลยาณี</td>
                         <td className="px-2 py-1.5 font-sans">มุ่งมั่นศึกษา</td>
                         <td className="px-2 py-1.5 font-sans text-amber-300">กิ๊ฟ</td>
-                        <td className="px-2 py-1.5">ป.5/1</td>
+                        <td className="px-2 py-1.5 text-emerald-300">ป.5/1</td>
                         <td className="px-2 py-1.5 text-pink-400">หญิง</td>
+                        <td className="px-2 py-1.5 text-slate-400">20/08/2557</td>
+                        <td className="px-2 py-1.5 text-slate-300">0898765432</td>
                       </tr>
                       <tr>
-                        <td className="px-2 py-1.5 text-slate-500">3</td>
+                        <td className="px-2 py-1.5 text-slate-500">1</td>
                         <td className="px-2 py-1.5 text-cyan-400">10003</td>
+                        <td className="px-2 py-1.5 text-slate-400">1330501234563</td>
                         <td className="px-2 py-1.5 text-slate-400">เด็กชาย</td>
                         <td className="px-2 py-1.5 font-sans font-bold text-white">ชลวิทย์</td>
                         <td className="px-2 py-1.5 font-sans">เจริญพร</td>
                         <td className="px-2 py-1.5 font-sans text-amber-300">บอส</td>
-                        <td className="px-2 py-1.5">ป.5/1</td>
+                        <td className="px-2 py-1.5 text-sky-300">ป.6/1</td>
                         <td className="px-2 py-1.5 text-sky-400">ชาย</td>
+                        <td className="px-2 py-1.5 text-slate-400">02/11/2556</td>
+                        <td className="px-2 py-1.5 text-slate-300">0861112233</td>
                       </tr>
                     </tbody>
                   </table>
@@ -4006,9 +3763,9 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
                   {importMode === 'overwrite' ? 'โหมดลบทับ' : 'โหมดผสาน'}
                 </span>
               </div>
-              <p className="text-xs text-emerald-100/75 font-bold truncate">
-                {selectedDmcClassKeys.length > 0
-                  ? `เลือก ${selectedDmcClassKeys.length} ห้องเรียน (จาก DMC)`
+              <p className="text-xs text-emerald-100/80 font-bold truncate">
+                {resolvedTargetSummary.length > 0
+                  ? `เป้าหมาย: ${resolvedTargetSummary.map((item) => `${item.label} (${item.count})`).join(', ')}`
                   : 'จากไฟล์ Excel / CSV'}
               </p>
             </div>
