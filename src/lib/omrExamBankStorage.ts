@@ -357,6 +357,7 @@ export async function fetchCloudExamTemplates(
               scaledMaxScore: dbItem.scaledMaxScore !== undefined ? dbItem.scaledMaxScore : item.scaledMaxScore,
               assessmentId: dbItem.assessmentId !== undefined ? dbItem.assessmentId : item.assessmentId,
               classroomId: dbItem.classroomId !== undefined ? dbItem.classroomId : item.classroomId,
+              roomName: dbItem.roomName !== undefined ? dbItem.roomName : item.roomName,
             };
           }
         });
@@ -396,6 +397,7 @@ export async function fetchCloudExamTemplates(
       scaledMaxScore: t.scaledMaxScore !== undefined ? t.scaledMaxScore : prev.scaledMaxScore,
       assessmentId: t.assessmentId !== undefined ? t.assessmentId : prev.assessmentId,
       classroomId: t.classroomId !== undefined ? t.classroomId : prev.classroomId,
+      roomName: t.roomName !== undefined ? t.roomName : prev.roomName,
     } : t);
   });
 
@@ -450,7 +452,7 @@ export async function saveCloudExamTemplate(
     isSharedToSchool: overrides?.isSharedToSchool ?? true,
     academicYear: overrides?.academicYear || config.academicYear || '2568',
     term: overrides?.term || config.term || '1',
-    roomName: overrides?.roomName || config.roomName,
+    roomName: overrides?.roomName !== undefined ? overrides.roomName : config.roomName,
     isUniversalRoom: config.isUniversalRoom !== false,
     totalQuestions: config.totalQuestions,
     choicesCount: config.choicesCount,
@@ -641,7 +643,7 @@ export function saveExamBankTemplate(
     isSharedToSchool: overrides?.isSharedToSchool ?? true,
     academicYear: overrides?.academicYear || config.academicYear || '2568',
     term: overrides?.term || config.term || '1',
-    roomName: overrides?.roomName || config.roomName,
+    roomName: overrides?.roomName !== undefined ? overrides.roomName : config.roomName,
     isUniversalRoom: config.isUniversalRoom !== false,
     totalQuestions: config.totalQuestions,
     choicesCount: config.choicesCount,

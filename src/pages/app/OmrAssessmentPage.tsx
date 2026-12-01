@@ -3,6 +3,7 @@ import { getExamReadiness, roundScoreTo2Decimals } from '../../lib/examReadiness
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   BarChart3,
   BookOpen,
   Camera,
@@ -170,6 +171,22 @@ function filterSubjectsForClassroom(
   };
 }
 
+function resolveClassroomIdForExam(
+  exam: { classroomId?: string | null; roomName?: string | null } | null | undefined,
+  roomList: Array<{ id: string; name: string }>,
+): string {
+  if (!exam || roomList.length === 0) return '';
+  if (exam.classroomId && roomList.some((c) => c.id === exam.classroomId)) {
+    return exam.classroomId;
+  }
+  const normalizedRoomName = (exam.roomName || '').trim();
+  if (normalizedRoomName) {
+    const matchedByName = roomList.find((c) => c.name.trim() === normalizedRoomName);
+    if (matchedByName) return matchedByName.id;
+  }
+  return '';
+}
+
 function buildScheduleSubjectEntries(
   settings: ScheduleSettings,
   academicRows: Array<{ subject_name?: string | null; subject_code?: string | null; grade_level?: string | null }> = [],
@@ -256,6 +273,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [newSelectedScheduleSubject, setNewSelectedScheduleSubject] = useState('');
   const [newScoreCategory, setNewScoreCategory] = useState<ExamScoreBand>('quiz');
   const [newTargetClassroomId, setNewTargetClassroomId] = useState('');
+  const [newCustomClassroomId, setNewCustomClassroomId] = useState('');
   const [newScaledMaxScore, setNewScaledMaxScore] = useState<number | null>(null);
   const [newScaledDraft, setNewScaledDraft] = useState<string | null>(null);
   const [settingsScaledDraft, setSettingsScaledDraft] = useState<string | null>(null);
@@ -439,6 +457,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setNewExamSubject('');
     setNewScoreCategory('quiz');
     setNewTargetClassroomId(targetRoomId);
+    setNewCustomClassroomId(selectedClassroomId || '');
     setNewScaledMaxScore(null);
     setNewExamQuestionsCount(20);
     setNewExamChoicesCount(4);
@@ -468,6 +487,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
     deletedIdsRef.current.delete(template.id);
 
+    const resolvedRoomId = resolveClassroomIdForExam(template, classrooms);
+    const resolvedRoom = classrooms.find((c) => c.id === resolvedRoomId);
+
     const loadedConfig: AnswerSheetConfig = {
       ...config,
       id: template.id,
@@ -478,14 +500,14 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       scoreCategory: template.scoreCategory,
       scaledMaxScore: template.scaledMaxScore ?? null,
       assessmentId: template.assessmentId ?? null,
-      classroomId: template.classroomId ?? null,
+      classroomId: resolvedRoomId || template.classroomId || null,
       schoolName: template.schoolName || config.schoolName,
       teacherId: template.teacherId || session?.profile?.id,
       teacherName: template.teacherName || session?.profile?.displayName,
       academicYear: template.academicYear,
       term: template.term,
       isUniversalRoom: template.isUniversalRoom !== false,
-      roomName: template.roomName || '',
+      roomName: resolvedRoom?.name || template.roomName || '',
       totalQuestions: template.totalQuestions,
       choicesCount: template.choicesCount,
       choiceLabelType: template.choiceLabelType,
@@ -503,11 +525,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       shortAnswerStrictness: template.shortAnswerStrictness || 'normal',
       postSubmitMessage: template.postSubmitMessage || '',
     };
+    setSelectedClassroomId(resolvedRoomId);
     if (template.id !== config.id) {
       setSessionResults([]);
-      if (template.classroomId && classrooms.some((c) => c.id === template.classroomId)) {
-        setSelectedClassroomId(template.classroomId);
-      }
       setSelectedAssessmentId(template.assessmentId ?? null);
     }
     setConfig(loadedConfig);
@@ -564,9 +584,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       const localRaw = localStorage.getItem(draftStorageKey);
       if (!localRaw && cloudDraft && cloudDraft.answerKeys && Object.keys(cloudDraft.answerKeys).length > 0) {
         setConfig(cloudDraft);
-        if (cloudDraft.classroomId && classrooms.some((c) => c.id === cloudDraft.classroomId)) {
-          setSelectedClassroomId(cloudDraft.classroomId);
-        }
+        setSelectedClassroomId(resolveClassroomIdForExam(cloudDraft, classrooms));
         setSelectedAssessmentId(cloudDraft.assessmentId ?? null);
       }
 
@@ -693,11 +711,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
           if (isMounted && clsData && clsData.length > 0) {
             setClassrooms(clsData);
-            const matchedRoomId =
-              urlClassroomId && clsData.some((c) => c.id === urlClassroomId)
-                ? urlClassroomId
-                : clsData[0].id;
-            setSelectedClassroomId(matchedRoomId);
+            if (urlClassroomId && clsData.some((c) => c.id === urlClassroomId)) {
+              setSelectedClassroomId(urlClassroomId);
+            }
 
             const { data: stuData } = await supabase
               .from('students')
@@ -718,11 +734,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       // Demo fallback only in demo session or when no workspace is selected
       if (isMounted && (!session?.workspace?.id || isDemoSession(session))) {
         setClassrooms(DEMO_PRIMARY_CLASSROOMS);
-        const demoRoomId =
-          urlClassroomId && DEMO_PRIMARY_CLASSROOMS.some((c) => c.id === urlClassroomId)
-            ? urlClassroomId
-            : DEMO_PRIMARY_CLASSROOMS[1].id; // ป.5
-        setSelectedClassroomId(demoRoomId);
+        if (urlClassroomId && DEMO_PRIMARY_CLASSROOMS.some((c) => c.id === urlClassroomId)) {
+          setSelectedClassroomId(urlClassroomId);
+        }
         setStudents(DEMO_PRIMARY_STUDENTS);
       }
     }
@@ -732,6 +746,20 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       isMounted = false;
     };
   }, [session, urlClassroomId]);
+
+  // Keep selectedClassroomId synchronized with the active exam template/config
+  useEffect(() => {
+    if (classrooms.length === 0) return;
+    const resolved = resolveClassroomIdForExam(
+      { classroomId: config.classroomId, roomName: config.roomName },
+      classrooms,
+    );
+    if (resolved) {
+      setSelectedClassroomId((prev) => (prev === resolved ? prev : resolved));
+    } else if (!urlClassroomId || !classrooms.some((c) => c.id === urlClassroomId)) {
+      setSelectedClassroomId((prev) => (prev === '' ? prev : ''));
+    }
+  }, [classrooms, config.id, config.classroomId, config.roomName, urlClassroomId]);
 
   // Hydrate live schedule subjects + academic subjects from workspace so teachers can link exams directly
   useEffect(() => {
@@ -878,9 +906,21 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   }, [session, selectedClassroomId, config.assessmentId]);
 
   const activeStudents = useMemo(() => {
-    if (!selectedClassroomId) return students;
+    if (!selectedClassroomId) return classrooms.length === 0 ? students : [];
     return students.filter((s) => s.classroom_id === selectedClassroomId);
-  }, [students, selectedClassroomId]);
+  }, [students, selectedClassroomId, classrooms.length]);
+
+  const studentCountByClassroom = useMemo(() => {
+    const counts: Record<string, number> = {};
+    students.forEach((stu) => {
+      if (stu.classroom_id) {
+        counts[stu.classroom_id] = (counts[stu.classroom_id] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [students]);
+
+  const needsClassroomSelection = classrooms.length > 0 && !selectedClassroomId;
 
   const activeClassroomName = useMemo(
     () => classrooms.find((c) => c.id === selectedClassroomId)?.name || undefined,
@@ -888,10 +928,28 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   );
 
   const handleSelectClassroom = (nextRoomId: string) => {
-    if (nextRoomId === selectedClassroomId) return;
+    const nextRoom = classrooms.find((c) => c.id === nextRoomId);
+    const prevResolvedRoomId = resolveClassroomIdForExam(config, classrooms);
+    if (nextRoomId === selectedClassroomId && prevResolvedRoomId === nextRoomId) return;
+
+    const roomChanged = nextRoomId !== selectedClassroomId;
     setSelectedClassroomId(nextRoomId);
-    setAssessments([]);
-    setSelectedAssessmentId(null);
+    if (roomChanged) {
+      setAssessments([]);
+      setSelectedAssessmentId(null);
+    }
+    setConfig((prev) => ({
+      ...prev,
+      classroomId: nextRoomId || null,
+      roomName: nextRoom?.name || '',
+      assessmentId:
+        prev.classroomId && prev.classroomId !== (nextRoomId || null) ? null : prev.assessmentId,
+    }));
+
+    if (nextRoom) {
+      setToastMessage(`กำหนดห้อง ${nextRoom.name} ให้ชุดข้อสอบ "${config.title || 'ชุดข้อสอบ'}" แล้ว`);
+      setTimeout(() => setToastMessage(null), 3000);
+    }
   };
 
   const validSelectedAssessmentId = useMemo(() => {
@@ -1395,7 +1453,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       academicYear: tpl.academicYear || config.academicYear,
       term: tpl.term || config.term,
       isUniversalRoom: tpl.isUniversalRoom !== false,
-      roomName: tpl.roomName || '',
+      roomName: '',
       classroomId: null,
       totalQuestions: tpl.totalQuestions,
       choicesCount: tpl.choicesCount,
@@ -1427,6 +1485,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         scoreCategory: clonedConfig.scoreCategory,
         scaledMaxScore: clonedConfig.scaledMaxScore,
         classroomId: null,
+        roomName: '',
         schoolName: clonedConfig.schoolName || session?.workspace?.name,
         teacherId: session?.profile?.id,
         teacherName: session?.profile?.displayName,
@@ -1516,8 +1575,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           ? Math.min(500, roundScoreTo2Decimals(customMeta.scaledMaxScore))
           : null;
       const effectiveTotalScore = scaledMaxScore ?? totalQ;
-      const targetRoomId =
-        customMeta?.targetClassroomId || selectedClassroomId || classrooms[0]?.id || '';
+      const effectiveRoomId =
+        subjectSource === 'schedule'
+          ? customMeta?.targetClassroomId || selectedClassroomId || classrooms[0]?.id || ''
+          : customMeta?.targetClassroomId || '';
+      const effectiveRoom = classrooms.find((c) => c.id === effectiveRoomId);
       const todayDate = new Date().toISOString().slice(0, 10);
 
       const defaultKeys: Record<number, string> = {};
@@ -1529,16 +1591,13 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       const newId = `omr-exam-${Date.now()}`;
 
       let linkedAssessmentId: string | null = null;
-      if (subjectSource === 'schedule' && targetRoomId) {
-        if (targetRoomId !== selectedClassroomId) {
-          handleSelectClassroom(targetRoomId);
-        }
+      if (subjectSource === 'schedule' && effectiveRoomId) {
         linkedAssessmentId = await handleCreateAssessmentFromExam({
           title: examTitle,
           subjectName,
           maxScore: effectiveTotalScore,
           category: scoreCategory,
-          classroomId: targetRoomId,
+          classroomId: effectiveRoomId,
           omrExamId: newId,
           assessmentDate: todayDate,
           skipSelectUpdate: true,
@@ -1556,7 +1615,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         scoreCategory: subjectSource === 'schedule' ? scoreCategory : undefined,
         scaledMaxScore,
         examDate: todayDate,
-        roomName: '',
+        roomName: effectiveRoom?.name || '',
         isUniversalRoom: true,
         instructions: 'ใช้ดินสอดำ 2B ฝนในวงกลมตัวเลือกที่ถูกต้องที่สุดเพียงข้อเดียว',
         postSubmitMessage: '',
@@ -1571,7 +1630,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         pointsPerQuestion: defaultPoints,
         bonusQuestions: {},
         multiAnswerKeys: {},
-        classroomId: subjectSource === 'schedule' ? targetRoomId || null : null,
+        classroomId: effectiveRoomId || null,
         assessmentId: linkedAssessmentId,
         questions: [],
         totalScore: effectiveTotalScore,
@@ -1589,6 +1648,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           scaledMaxScore,
           assessmentId: linkedAssessmentId,
           classroomId: newConfig.classroomId,
+          roomName: newConfig.roomName,
           schoolName: newConfig.schoolName || session?.workspace?.name,
           teacherId: session?.profile?.id,
           teacherName: session?.profile?.displayName,
@@ -1601,6 +1661,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       setBankTemplates(updatedBank);
 
       setSessionResults([]);
+      setSelectedClassroomId(effectiveRoomId);
       setSelectedAssessmentId(linkedAssessmentId);
       setConfig(newConfig);
 
@@ -1717,6 +1778,64 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     }
   };
 
+  const renderClassroomRequiredGate = (stage: 'studio' | 'run') => {
+    const isStudioStage = stage === 'studio';
+    return (
+      <section className="exam-bento-card border-2 border-amber-300/90 bg-gradient-to-b from-[#fffdf7] to-white p-6 text-center shadow-sm sm:p-8">
+        <div className="mx-auto max-w-2xl space-y-4">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-extrabold text-amber-800">
+            <AlertCircle size={14} className="shrink-0 text-amber-600" aria-hidden="true" />
+            <span>ขั้นตอนบังคับ · กรุณาเลือกชั้นเรียนก่อน</span>
+          </div>
+
+          <h2 className="font-display text-lg font-extrabold tracking-tight text-[#1f2924] sm:text-xl">
+            {isStudioStage
+              ? 'เลือกชั้น / ห้องเรียนเพื่อออกแบบและสร้างข้อสอบ'
+              : 'เลือกชั้น / ห้องเรียนเพื่อจัดสอบและตรวจคำตอบ'}
+          </h2>
+
+          <div className="inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#e5e8e1] bg-white px-3.5 py-1.5 text-xs font-bold text-[#4c5751]">
+            <FolderOpen size={13} className="text-[#c7741a]" aria-hidden="true" />
+            <span>{config.title || 'ชุดข้อสอบของคุณครู'}</span>
+            <span className="text-[#9aa59e]">·</span>
+            <span>วิชา{config.subjectName || 'ทั่วไป'}</span>
+            <span className="text-[#9aa59e]">·</span>
+            <span>{config.totalQuestions} ข้อ</span>
+          </div>
+
+          <p className="mx-auto max-w-xl text-xs font-semibold leading-relaxed text-[#5c6861]">
+            {isStudioStage
+              ? 'ชุดข้อสอบนี้ยังไม่ได้ผูกกับห้องเรียน กรุณาเลือกชั้นเรียนด้านล่างก่อนเริ่มสร้างหรือปรับข้อสอบ เพื่อให้รายวิชา รหัสวิชา และแบบฟอร์มตรงกับห้องที่สอนจริง'
+              : 'ชุดข้อสอบนี้ยังไม่ได้ผูกกับห้องเรียน กรุณาเลือกชั้นเรียนด้านล่างก่อนพิมพ์กระดาษคำตอบ สแกนตรวจ หรือส่งผลคะแนนลงสมุด ปพ.5 รายห้อง'}
+          </p>
+
+          <div className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3 lg:grid-cols-4">
+            {classrooms.map((room) => {
+              const studentCount = studentCountByClassroom[room.id] || 0;
+              return (
+                <button
+                  key={room.id}
+                  type="button"
+                  onClick={() => handleSelectClassroom(room.id)}
+                  className="group flex flex-col items-center justify-center gap-1 rounded-2xl border-2 border-[#f2dc9b] bg-white px-3 py-3.5 text-center shadow-2xs transition hover:-translate-y-0.5 hover:border-[#2f7d5b] hover:bg-[#eaf5ef]"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#fff5e6] text-[#c7741a] transition group-hover:bg-[#2f7d5b] group-hover:text-white">
+                    <GraduationCap size={18} aria-hidden="true" />
+                  </span>
+                  <span className="text-sm font-extrabold text-[#1f2924]">ห้อง {room.name}</span>
+                  <span className="text-[11px] font-semibold text-[#75827a]">
+                    {room.grade_level && !room.name.includes(room.grade_level) ? `${room.grade_level} · ` : ''}
+                    นักเรียน {studentCount} คน
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    );
+  };
+
   return (
     <main className="app-page exam-workspace-root mx-auto max-w-[1140px] space-y-3.5 pb-24">
       {/* Toast Alert */}
@@ -1794,17 +1913,37 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           </button>
 
           {classrooms.length > 0 ? (
-            <label className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#f2dc9b] bg-[#fffaf0] px-3 text-xs font-extrabold text-[#7d5207] shadow-2xs">
-              <span aria-hidden="true">★</span>
+            <label
+              title={
+                needsClassroomSelection
+                  ? 'ยังไม่ได้เลือกชั้นเรียนสำหรับชุดข้อสอบนี้ กรุณาเลือกชั้นก่อนสร้างข้อสอบและตรวจคำตอบ'
+                  : 'ชั้นเรียนของชุดข้อสอบนี้ (คลิกเพื่อเปลี่ยนได้)'
+              }
+              className={
+                needsClassroomSelection
+                  ? 'inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border-2 border-amber-400 bg-amber-50 px-4 text-[13px] font-extrabold text-amber-900 shadow-sm ring-2 ring-amber-200/70 transition hover:bg-amber-100'
+                  : 'inline-flex h-9 items-center gap-1.5 rounded-full border border-[#f2dc9b] bg-[#fffaf0] px-3 text-xs font-extrabold text-[#7d5207] shadow-2xs transition hover:border-[#e6c465]'
+              }
+            >
+              {needsClassroomSelection ? (
+                <AlertCircle size={15} className="shrink-0 text-amber-600" aria-hidden="true" />
+              ) : (
+                <span aria-hidden="true">★</span>
+              )}
               <select
-                aria-label="เลือกห้องเรียน"
+                aria-label="เลือกห้องเรียนของชุดข้อสอบ"
                 value={selectedClassroomId}
                 onChange={(e) => handleSelectClassroom(e.target.value)}
-                className="bg-transparent font-extrabold text-[#1f2924] outline-none"
+                className={`cursor-pointer bg-transparent font-extrabold outline-none ${
+                  needsClassroomSelection ? 'text-amber-950' : 'text-[#1f2924]'
+                }`}
               >
+                {needsClassroomSelection ? (
+                  <option value="">เลือกชั้นเรียนของชุดนี้...</option>
+                ) : null}
                 {classrooms.map((room) => (
                   <option key={room.id} value={room.id}>
-                    {room.name}
+                    {needsClassroomSelection ? `ห้อง ${room.name}` : room.name}
                   </option>
                 ))}
               </select>
@@ -1828,6 +1967,40 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       {/* ===================================================================== */}
       {currentTab === 'hub' ? (
         <div className="space-y-3.5">
+          {needsClassroomSelection ? (
+            <div className="exam-bento-card flex flex-col gap-3 border-2 border-amber-300/90 bg-gradient-to-r from-[#fffaf0] via-[#fffdf7] to-white p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-100 text-amber-700">
+                  <AlertCircle size={18} aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-sm font-extrabold text-[#1f2924]">
+                    กรุณาเลือกชั้นเรียนสำหรับ &ldquo;{config.title || 'ชุดข้อสอบนี้'}&rdquo;
+                  </p>
+                  <p className="mt-0.5 text-xs font-semibold text-[#5c6861]">
+                    เลือกห้องด้านขวาเพื่อปลดล็อกการออกแบบข้อสอบ พิมพ์กระดาษคำตอบ และตรวจคะแนนรายห้อง
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {classrooms.map((room) => (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => handleSelectClassroom(room.id)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3.5 text-xs font-extrabold text-[#1f2924] shadow-2xs transition hover:border-[#2f7d5b] hover:bg-[#eaf5ef] hover:text-[#1c573d]"
+                  >
+                    <GraduationCap size={13} className="text-amber-600" aria-hidden="true" />
+                    <span>ห้อง {room.name}</span>
+                    <span className="text-[10px] font-bold text-[#75827a]">
+                      ({studentCountByClassroom[room.id] || 0})
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           {/* ROW 1: Dual Bento Hero (Active Exam Spotlight 7 cols + My Exam Bank 5 cols) */}
           <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
             {/* Left Hero Card: Current Exam Spotlight */}
@@ -1836,13 +2009,27 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
               <h1 className="font-display text-xl font-extrabold tracking-tight text-[#1f2924] sm:text-[22px]">
                 {config.title || 'ชุดข้อสอบของคุณครู'}
               </h1>
-              <p className="mt-1 text-xs font-semibold text-[#75827a]">
-                วิชา{config.subjectName || 'ทั่วไป'}
-                {config.subjectCode ? ` (${config.subjectCode})` : ''} · ห้อง {activeClassroomName || 'ทุกห้อง'} ·{' '}
-                {config.totalQuestions} ข้อ ·{' '}
-                {config.scaledMaxScore && config.scaledMaxScore > 0
-                  ? `ลดทอนเต็ม ${readiness.points} คะแนน (จาก ${readiness.rawPoints})`
-                  : `${readiness.points} คะแนน`}
+              <p className="mt-1 flex flex-wrap items-center justify-center gap-1 text-xs font-semibold text-[#75827a]">
+                <span>
+                  วิชา{config.subjectName || 'ทั่วไป'}
+                  {config.subjectCode ? ` (${config.subjectCode})` : ''} ·{' '}
+                </span>
+                {activeClassroomName ? (
+                  <span>ห้อง {activeClassroomName} ·</span>
+                ) : classrooms.length > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                    <AlertCircle size={11} aria-hidden="true" />
+                    ยังไม่ได้เลือกชั้นเรียน
+                  </span>
+                ) : (
+                  <span>ทุกห้อง ·</span>
+                )}{' '}
+                <span>
+                  {config.totalQuestions} ข้อ ·{' '}
+                  {config.scaledMaxScore && config.scaledMaxScore > 0
+                    ? `ลดทอนเต็ม ${readiness.points} คะแนน (จาก ${readiness.rawPoints})`
+                    : `${readiness.points} คะแนน`}
+                </span>
               </p>
 
               <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
@@ -1977,6 +2164,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 ) : (
                   filteredBankTemplates.slice(0, 6).map((tpl) => {
                     const isCurrent = tpl.id === config.id;
+                    const tplRoomId = resolveClassroomIdForExam(tpl, classrooms);
+                    const tplRoomName =
+                      classrooms.find((c) => c.id === tplRoomId)?.name || tpl.roomName || '';
                     return (
                       <div
                         key={tpl.id}
@@ -1998,8 +2188,17 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                           className="min-w-0 flex-1 cursor-pointer text-left"
                         >
                           <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
-                          <p className="mt-0.5 truncate text-[11px] font-medium text-[#75827a]">
-                            {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                          <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-[#75827a]">
+                            {tplRoomName ? (
+                              <span className="shrink-0 font-bold text-[#4c5751]">ห้อง {tplRoomName} ·</span>
+                            ) : classrooms.length > 0 ? (
+                              <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0 text-[10px] font-extrabold text-amber-800">
+                                ยังไม่เลือกชั้น
+                              </span>
+                            ) : null}
+                            <span className="truncate">
+                              {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                            </span>
                           </p>
                         </button>
                         <div className="flex shrink-0 items-center gap-1">
@@ -2209,30 +2408,33 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       {/* ===================================================================== */}
       {/* STEP 1: PREPARE EXAM & ANSWER KEY (Quick OMR Key + Full Question Editor) */}
       {/* ===================================================================== */}
-      {currentTab === 'studio' && (
-        <ExamAuthoringStudio
-          config={config}
-          onChangeConfig={(nextCfg) => setConfig(nextCfg)}
-          onPrintOmr={() => {
-            setDesignerSubTab('preview');
-            setOmrTab('designer');
-          }}
-          onLaunchMobileExam={() => {
-            setLivePreferredMode('mobile_exam');
-            setOmrTab('live');
-          }}
-          onLaunchLiveQuiz={() => {
-            setLivePreferredMode('live_quiz');
-            setOmrTab('live');
-          }}
-          onProceedToRun={() => setOmrTab('scanner')}
-          onOpenSettings={() => setIsSettingsDrawerOpen(true)}
-          initialMode={studioInitialMode}
-          session={session}
-          availableSubjects={activeRoomSubjects.all}
-          activeClassroomName={activeClassroomName}
-        />
-      )}
+      {currentTab === 'studio' &&
+        (needsClassroomSelection ? (
+          renderClassroomRequiredGate('studio')
+        ) : (
+          <ExamAuthoringStudio
+            config={config}
+            onChangeConfig={(nextCfg) => setConfig(nextCfg)}
+            onPrintOmr={() => {
+              setDesignerSubTab('preview');
+              setOmrTab('designer');
+            }}
+            onLaunchMobileExam={() => {
+              setLivePreferredMode('mobile_exam');
+              setOmrTab('live');
+            }}
+            onLaunchLiveQuiz={() => {
+              setLivePreferredMode('live_quiz');
+              setOmrTab('live');
+            }}
+            onProceedToRun={() => setOmrTab('scanner')}
+            onOpenSettings={() => setIsSettingsDrawerOpen(true)}
+            initialMode={studioInitialMode}
+            session={session}
+            availableSubjects={activeRoomSubjects.all}
+            activeClassroomName={activeClassroomName}
+          />
+        ))}
 
       {/* ===================================================================== */}
       {/* STEP 2: RUN & GRADE — Unified 3-Mode Bar (Print OMR | Scan | Mobile/Live) */}
@@ -2303,79 +2505,85 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             </div>
           </div>
 
-          {currentTab === 'live' && (
-            <LiveQuizHostPanel
-              embeddedInUnifiedShell
-              config={config}
-              session={session}
-              classrooms={classrooms}
-              activeClassroomId={selectedClassroomId}
-              onSelectClassroom={handleSelectClassroom}
-              studentsInActiveRoom={activeStudents}
-              assessments={assessments}
-              selectedAssessmentId={validSelectedAssessmentId}
-              onSelectAssessment={handleSelectAssessment}
-              onCreateAssessment={handleCreateAssessmentFromExam}
-              onBatchSaveScores={handleBatchSaveDirectScores}
-              preferredMode={livePreferredMode}
-              onGoToStudio={() => {
-                setStudioInitialMode('write');
-                setOmrTab('studio');
-              }}
-            />
-          )}
+          {needsClassroomSelection ? (
+            renderClassroomRequiredGate('run')
+          ) : (
+            <>
+              {currentTab === 'live' && (
+                <LiveQuizHostPanel
+                  embeddedInUnifiedShell
+                  config={config}
+                  session={session}
+                  classrooms={classrooms}
+                  activeClassroomId={selectedClassroomId}
+                  onSelectClassroom={handleSelectClassroom}
+                  studentsInActiveRoom={activeStudents}
+                  assessments={assessments}
+                  selectedAssessmentId={validSelectedAssessmentId}
+                  onSelectAssessment={handleSelectAssessment}
+                  onCreateAssessment={handleCreateAssessmentFromExam}
+                  onBatchSaveScores={handleBatchSaveDirectScores}
+                  preferredMode={livePreferredMode}
+                  onGoToStudio={() => {
+                    setStudioInitialMode('write');
+                    setOmrTab('studio');
+                  }}
+                />
+              )}
 
-          {currentTab === 'scanner' && (
-            <OmrScanner
-              embeddedInUnifiedShell
-              settingsRequest={0}
-              config={config}
-              session={session}
-              classrooms={classrooms}
-              activeClassroomId={selectedClassroomId}
-              onSelectClassroom={handleSelectClassroom}
-              studentsInActiveRoom={activeStudents}
-              onCommitScoreEntry={handleCommitScoreEntry}
-              onEditConfig={() => {
-                setStudioInitialMode('quick_key');
-                setOmrTab('studio');
-              }}
-              workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
-              savedTemplates={bankTemplates}
-              onSelectExamTemplate={handleSelectTemplate}
-              isCloudSynced={isCloudSynced}
-              isSyncingCloud={isSyncingCloud}
-              onRefreshCloud={refreshCloudExams}
-              onOpenMobileHandoffQr={handleOpenMobileHandoff}
-              sessionResults={sessionResults}
-              onResultsChange={setSessionResults}
-              assessments={assessments}
-              selectedAssessmentId={validSelectedAssessmentId}
-              onSelectAssessment={handleSelectAssessment}
-              onCreateAssessment={handleCreateAssessmentFromExam}
-              onBatchSyncToGradebook={handleBatchSyncToGradebook}
-              isBatchSyncing={isBatchSyncing}
-            />
-          )}
+              {currentTab === 'scanner' && (
+                <OmrScanner
+                  embeddedInUnifiedShell
+                  settingsRequest={0}
+                  config={config}
+                  session={session}
+                  classrooms={classrooms}
+                  activeClassroomId={selectedClassroomId}
+                  onSelectClassroom={handleSelectClassroom}
+                  studentsInActiveRoom={activeStudents}
+                  onCommitScoreEntry={handleCommitScoreEntry}
+                  onEditConfig={() => {
+                    setStudioInitialMode('quick_key');
+                    setOmrTab('studio');
+                  }}
+                  workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
+                  savedTemplates={bankTemplates}
+                  onSelectExamTemplate={handleSelectTemplate}
+                  isCloudSynced={isCloudSynced}
+                  isSyncingCloud={isSyncingCloud}
+                  onRefreshCloud={refreshCloudExams}
+                  onOpenMobileHandoffQr={handleOpenMobileHandoff}
+                  sessionResults={sessionResults}
+                  onResultsChange={setSessionResults}
+                  assessments={assessments}
+                  selectedAssessmentId={validSelectedAssessmentId}
+                  onSelectAssessment={handleSelectAssessment}
+                  onCreateAssessment={handleCreateAssessmentFromExam}
+                  onBatchSyncToGradebook={handleBatchSyncToGradebook}
+                  isBatchSyncing={isBatchSyncing}
+                />
+              )}
 
-          {currentTab === 'designer' && (
-            <AnswerSheetDesigner
-              embeddedInUnifiedShell
-              session={session}
-              onTemplatesChanged={() => void refreshCloudExams()}
-              config={config}
-              onChangeConfig={(newCfg) => setConfig(newCfg)}
-              onStartScanning={() => setOmrTab('scanner')}
-              workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
-              teacherId={session?.profile?.id}
-              teacherName={session?.profile?.displayName}
-              workspaceId={session?.workspace?.id}
-              initialSubTab={designerSubTab}
-              studentsInActiveRoom={activeStudents}
-              activeClassroomName={activeClassroomName}
-              scannedResultsCount={sessionResults.length}
-              onRegradeScanned={handleRegradeAll}
-            />
+              {currentTab === 'designer' && (
+                <AnswerSheetDesigner
+                  embeddedInUnifiedShell
+                  session={session}
+                  onTemplatesChanged={() => void refreshCloudExams()}
+                  config={config}
+                  onChangeConfig={(newCfg) => setConfig(newCfg)}
+                  onStartScanning={() => setOmrTab('scanner')}
+                  workspaceName={config.schoolName || (session?.workspace?.name && session.workspace.name !== 'ป.5' ? session.workspace.name : 'โรงเรียน ClassCare 360')}
+                  teacherId={session?.profile?.id}
+                  teacherName={session?.profile?.displayName}
+                  workspaceId={session?.workspace?.id}
+                  initialSubTab={designerSubTab}
+                  studentsInActiveRoom={activeStudents}
+                  activeClassroomName={activeClassroomName}
+                  scannedResultsCount={sessionResults.length}
+                  onRegradeScanned={handleRegradeAll}
+                />
+              )}
+            </>
           )}
         </div>
       ) : null}
@@ -3076,6 +3284,30 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                       </label>
                     </div>
 
+                    {classrooms.length > 0 ? (
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-[#5c6861]">
+                          ชั้น / ห้องเรียนเป้าหมาย (ไม่เชื่อม ปพ.5)
+                        </span>
+                        <select
+                          aria-label="ชั้นหรือห้องเรียนเป้าหมายสำหรับข้อสอบอิสระ"
+                          value={newCustomClassroomId}
+                          onChange={(e) => setNewCustomClassroomId(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                        >
+                          <option value="">ยังไม่ระบุชั้น (ไปเลือกก่อนสร้างข้อสอบและตรวจคำตอบ)</option>
+                          {classrooms.map((room) => (
+                            <option key={room.id} value={room.id}>
+                              ห้อง {room.name}
+                              {room.grade_level && !room.name.includes(room.grade_level)
+                                ? ` (${room.grade_level})`
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+
                     <p className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600">
                       วิชาที่สร้างเองเป็นข้อสอบอิสระ — จะไม่สร้างช่องคะแนนลงในตาราง ปพ.5
                     </p>
@@ -3216,7 +3448,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                           newSubjectSource === 'schedule' ? chosenSub?.name || newExamSubject : newExamSubject,
                         subjectCode: newSubjectSource === 'schedule' ? chosenSub?.code : undefined,
                         scoreCategory: newScoreCategory,
-                        targetClassroomId: quickCreateTargetClassroomId,
+                        targetClassroomId:
+                          newSubjectSource === 'schedule'
+                            ? quickCreateTargetClassroomId
+                            : newCustomClassroomId,
                         scaledMaxScore: newScaledMaxScore,
                         totalQuestions: newExamQuestionsCount,
                         choicesCount: newExamChoicesCount,
@@ -3243,7 +3478,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                           newSubjectSource === 'schedule' ? chosenSub?.name || newExamSubject : newExamSubject,
                         subjectCode: newSubjectSource === 'schedule' ? chosenSub?.code : undefined,
                         scoreCategory: newScoreCategory,
-                        targetClassroomId: quickCreateTargetClassroomId,
+                        targetClassroomId:
+                          newSubjectSource === 'schedule'
+                            ? quickCreateTargetClassroomId
+                            : newCustomClassroomId,
                         scaledMaxScore: newScaledMaxScore,
                         totalQuestions: newExamQuestionsCount,
                         choicesCount: newExamChoicesCount,
@@ -3314,6 +3552,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   ) : (
                     filteredBankTemplates.map((tpl) => {
                       const isCurrent = tpl.id === config.id;
+                      const tplRoomId = resolveClassroomIdForExam(tpl, classrooms);
+                      const tplRoomName =
+                        classrooms.find((c) => c.id === tplRoomId)?.name || tpl.roomName || '';
                       return (
                         <div
                           key={tpl.id}
@@ -3335,8 +3576,17 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                             className="min-w-0 flex-1 cursor-pointer text-left"
                           >
                             <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
-                            <p className="mt-0.5 text-[11px] font-medium text-[#75827a]">
-                              {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                            <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] font-medium text-[#75827a]">
+                              {tplRoomName ? (
+                                <span className="font-bold text-[#4c5751]">ห้อง {tplRoomName} ·</span>
+                              ) : classrooms.length > 0 ? (
+                                <span className="rounded-full bg-amber-100 px-1.5 py-0 text-[10px] font-extrabold text-amber-800">
+                                  ยังไม่เลือกชั้น
+                                </span>
+                              ) : null}
+                              <span>
+                                {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                              </span>
                             </p>
                           </button>
                           <div className="flex shrink-0 items-center gap-1">
