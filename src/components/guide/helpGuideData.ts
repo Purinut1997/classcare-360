@@ -221,7 +221,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     ],
     proTip: 'แนะนำให้พิมพ์ชื่อ + QR รายคนทั้งห้องเสมอ เพื่อลดปัญหาเด็กฝนรหัสประจำตัวผิดหรือสลับเลขที่ระหว่างสอบ',
     cta: 'ออกแบบกระดาษ OMR',
-    href: '/app/dashboard?view=omr-scanner&omrTab=sheet',
+    href: '/app/dashboard?view=omr-scanner&omrTab=designer',
     tags: ['พิมพ์กระดาษ', 'กระดาษคำตอบ', 'a4', 'เฉลยครู', 'ชุดข้อสอบ', 'qr', '100 ข้อ'],
     allowedRoles: teacherRoles,
     moduleKey: 'scores',
@@ -1333,7 +1333,7 @@ export function getContextualGuidesForView(
   if (activeView === 'omr-scanner') {
     const omrTab = params.get('omrTab');
     if (omrTab === 'studio') promoteId('exam-studio-3way');
-    else if (omrTab === 'sheet') promoteId('omr-sheet-print');
+    else if (omrTab === 'designer') promoteId('omr-sheet-print');
     else if (omrTab === 'analysis') promoteId('omr-item-analysis');
   } else if (activeView === 'students') {
     const studentView = params.get('studentView');

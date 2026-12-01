@@ -25,6 +25,7 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  Search,
   X,
   Copy,
   Check as CheckIcon,
@@ -68,6 +69,7 @@ import {
   fetchCloudActiveDraft,
   saveCloudActiveDraft,
   saveCloudExamTemplate,
+  syncActiveExamIntoBankLocal,
   deleteCloudExamTemplate,
 } from '../../lib/omrExamBankStorage';
 
@@ -101,6 +103,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [isSettingsDrawerOpen, setIsSettingsDrawerOpen] = useState(false);
   const [isExamPickerOpen, setIsExamPickerOpen] = useState(false);
   const [isSavingToBank, setIsSavingToBank] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [bankSearchQuery, setBankSearchQuery] = useState('');
+  const [newExamTitle, setNewExamTitle] = useState('');
+  const [newExamSubject, setNewExamSubject] = useState('');
+  const [newExamQuestionsCount, setNewExamQuestionsCount] = useState(20);
+  const [newExamChoicesCount, setNewExamChoicesCount] = useState<4 | 5>(4);
 
   // Classroom & Students Data
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string; grade_level?: string }>>([]);
@@ -185,36 +193,79 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     });
   }, [session?.workspace?.schoolName, session?.workspace?.name, session?.profile?.displayName, session?.profile?.id]);
 
-  // Automatically save any answer key or config updates to localStorage & Cloud
+  // Exam Bank & Cloud Sync State
+  const [bankTemplates, setBankTemplates] = useState<ExamBankTemplate[]>(() => getExamBankTemplates());
+  const bankTemplatesRef = useRef<ExamBankTemplate[]>(bankTemplates);
+  bankTemplatesRef.current = bankTemplates;
+  const [isCloudSynced, setIsCloudSynced] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+
+  // Automatically save any answer key or config updates to localStorage, Exam Bank & Cloud
   useEffect(() => {
+    if (!config || config.id === 'omr-exam-empty') {
+      setAutoSaveStatus('saved');
+      return;
+    }
+
     try {
-      if (config) {
-        localStorage.setItem(draftStorageKey, JSON.stringify(config));
-      }
+      localStorage.setItem(draftStorageKey, JSON.stringify(config));
     } catch (e) {
       console.warn('Failed to save omr draft to localStorage:', e);
     }
 
-    if (session?.profile?.id && isSupabaseReady) {
-      const timer = setTimeout(() => {
-        saveCloudActiveDraft(config, session).catch(() => {});
-      }, 1200);
-      return () => clearTimeout(timer);
+    const isInBank = bankTemplatesRef.current.some((t) => t.id === config.id);
+    if (isInBank) {
+      setAutoSaveStatus('saving');
     }
-  }, [config, session, draftStorageKey]);
 
-  // Exam Bank & Cloud Sync State
-  const [bankTemplates, setBankTemplates] = useState<ExamBankTemplate[]>(() => getExamBankTemplates());
-  const [isCloudSynced, setIsCloudSynced] = useState(false);
-  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+    const timer = setTimeout(() => {
+      const latestIsInBank = bankTemplatesRef.current.some((t) => t.id === config.id);
+      if (latestIsInBank) {
+        const updatedBank = syncActiveExamIntoBankLocal(config, session);
+        setBankTemplates(updatedBank);
+        if (session?.profile?.id && isSupabaseReady) {
+          saveCloudExamTemplate(config, { id: config.id }, session)
+            .catch(() => {})
+            .finally(() => setAutoSaveStatus('saved'));
+        } else {
+          setAutoSaveStatus('saved');
+        }
+      } else if (session?.profile?.id && isSupabaseReady) {
+        saveCloudActiveDraft(config, session)
+          .catch(() => {})
+          .finally(() => setAutoSaveStatus('saved'));
+      } else {
+        setAutoSaveStatus('saved');
+      }
+    }, 900);
+
+    return () => clearTimeout(timer);
+  }, [config, session, draftStorageKey]);
 
   // Mobile Handoff QR Modal State
   const [showMobileHandoffModal, setShowMobileHandoffModal] = useState(false);
   const [mobileHandoffQrUrl, setMobileHandoffQrUrl] = useState<string>('');
   const [hasCopiedMobileLink, setHasCopiedMobileLink] = useState(false);
 
+  const openExamPickerModal = () => {
+    setNewExamTitle('');
+    setNewExamSubject(config.subjectName || 'วิชาทั่วไป');
+    setNewExamQuestionsCount(20);
+    setNewExamChoicesCount(4);
+    setBankSearchQuery('');
+    setIsExamPickerOpen(true);
+  };
+
   // Select an exam from cloud bank to use as active exam
-  const handleSelectTemplate = (template: ExamBankTemplate) => {
+  const handleSelectTemplate = (template: ExamBankTemplate, options?: { silent?: boolean }) => {
+    if (config.id && config.id !== template.id && bankTemplatesRef.current.some((t) => t.id === config.id)) {
+      const updated = syncActiveExamIntoBankLocal(config, session);
+      setBankTemplates(updated);
+      if (session?.profile?.id && isSupabaseReady) {
+        saveCloudExamTemplate(config, { id: config.id }, session).catch(() => {});
+      }
+    }
+
     const loadedConfig: AnswerSheetConfig = {
       ...config,
       id: template.id,
@@ -244,9 +295,15 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       shortAnswerStrictness: template.shortAnswerStrictness || 'normal',
       postSubmitMessage: template.postSubmitMessage || '',
     };
+    if (template.id !== config.id) {
+      setSessionResults([]);
+      setSelectedAssessmentId(null);
+    }
     setConfig(loadedConfig);
-    setToastMessage(`สลับไปใช้ชุดข้อสอบ "${template.title}" (${template.totalQuestions} ข้อ) เรียบร้อยแล้ว`);
-    setTimeout(() => setToastMessage(null), 3500);
+    if (!options?.silent) {
+      setToastMessage(`สลับไปใช้ชุดข้อสอบ "${template.title}" (${template.totalQuestions} ข้อ) เรียบร้อยแล้ว`);
+      setTimeout(() => setToastMessage(null), 3500);
+    }
   };
 
   // Sync exams from cloud on load & listen to query param loadExam/examId
@@ -259,7 +316,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         fetchCloudActiveDraft(session),
       ]);
 
-      if (cloudList && cloudList.length > 0) {
+      if (Array.isArray(cloudList)) {
         setBankTemplates(cloudList);
       }
 
@@ -331,6 +388,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     [session?.workspace?.id, config.id]
   );
 
+  const hydratedResultsKeyRef = useRef<string>('');
+
   // Hydrate persisted scan history whenever active exam changes
   useEffect(() => {
     try {
@@ -338,6 +397,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
+          hydratedResultsKeyRef.current = resultsStorageKey;
           setSessionResults(parsed);
           return;
         }
@@ -345,11 +405,13 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     } catch {
       // ignore storage read error
     }
+    hydratedResultsKeyRef.current = resultsStorageKey;
     setSessionResults([]);
   }, [resultsStorageKey]);
 
   // Persist scan history safely (fallback stripping large base64 images if quota hits limit)
   useEffect(() => {
+    if (hydratedResultsKeyRef.current !== resultsStorageKey) return;
     try {
       localStorage.setItem(resultsStorageKey, JSON.stringify(sessionResults));
     } catch {
@@ -842,10 +904,117 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   };
 
   const handleDeleteTemplateFromBank = async (tplId: string, tplTitle: string) => {
-    if (!window.confirm(`ต้องการลบชุดข้อสอบ "${tplTitle}" ออกจากคลังใช่หรือไม่?`)) return;
+    if (!window.confirm(`ต้องการลบชุดข้อสอบ "${tplTitle}" ออกจากคลังถาวรใช่หรือไม่?`)) return;
     const remaining = await deleteCloudExamTemplate(tplId, session);
     setBankTemplates(remaining);
-    setToastMessage(`ลบชุดข้อสอบ "${tplTitle}" ออกจากคลังแล้ว`);
+
+    try {
+      localStorage.removeItem(`classcare_omr_results:${session?.workspace?.id || 'demo'}:${tplId}`);
+    } catch {
+      // ignore storage error
+    }
+
+    if (tplId === config.id) {
+      setSessionResults([]);
+      setSelectedAssessmentId(null);
+      if (remaining.length > 0) {
+        handleSelectTemplate(remaining[0], { silent: true });
+        setToastMessage(`ลบชุด "${tplTitle}" แล้ว · สลับมาใช้ "${remaining[0].title}"`);
+      } else {
+        const defaultQ = 20;
+        const freshKeys: Record<number, string> = {};
+        const freshPoints: Record<number, number> = {};
+        for (let i = 1; i <= defaultQ; i++) {
+          freshKeys[i] = 'A';
+          freshPoints[i] = 1;
+        }
+        try {
+          localStorage.removeItem(draftStorageKey);
+        } catch {
+          // ignore
+        }
+        setConfig((prev) => ({
+          ...prev,
+          id: `omr-draft-${Date.now()}`,
+          title: 'ชุดร่างใหม่ (ยังไม่ได้บันทึกลงคลัง)',
+          subjectName: prev.subjectName || 'วิชาทั่วไป',
+          totalQuestions: defaultQ,
+          choicesCount: 4,
+          layout: 'eco_half',
+          examSet: '01',
+          examSets: { '01': freshKeys },
+          answerKeys: freshKeys,
+          pointsPerQuestion: freshPoints,
+          bonusQuestions: {},
+          multiAnswerKeys: {},
+          assessmentId: null,
+          questions: [],
+          totalScore: defaultQ,
+        }));
+        setToastMessage(`ลบชุดข้อสอบ "${tplTitle}" ออกจากคลังแล้ว`);
+      }
+    } else {
+      setToastMessage(`ลบชุดข้อสอบ "${tplTitle}" ออกจากคลังแล้ว`);
+    }
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const handleDuplicateTemplate = async (tpl: ExamBankTemplate) => {
+    if (config.id && bankTemplatesRef.current.some((t) => t.id === config.id)) {
+      const updated = syncActiveExamIntoBankLocal(config, session);
+      setBankTemplates(updated);
+    }
+
+    const clonedId = `omr-exam-${Date.now()}`;
+    const clonedConfig: AnswerSheetConfig = {
+      ...config,
+      id: clonedId,
+      title: `${tpl.title} (สำเนา)`,
+      subjectName: tpl.subjectName,
+      schoolName: tpl.schoolName || config.schoolName,
+      teacherId: session?.profile?.id || tpl.teacherId || config.teacherId,
+      teacherName: session?.profile?.displayName || tpl.teacherName || config.teacherName,
+      academicYear: tpl.academicYear || config.academicYear,
+      term: tpl.term || config.term,
+      isUniversalRoom: tpl.isUniversalRoom !== false,
+      roomName: tpl.roomName || '',
+      totalQuestions: tpl.totalQuestions,
+      choicesCount: tpl.choicesCount,
+      choiceLabelType: tpl.choiceLabelType,
+      layout: tpl.layout,
+      studentIdFormat: tpl.studentIdFormat,
+      totalScore: tpl.totalScore,
+      themeColor: tpl.themeColor || 'slate',
+      examSet: tpl.examSet || '01',
+      examSets: tpl.examSets ? { ...tpl.examSets } : { [tpl.examSet || '01']: { ...tpl.answerKeys } },
+      answerKeys: { ...tpl.answerKeys },
+      pointsPerQuestion: { ...tpl.pointsPerQuestion },
+      questions: tpl.questions ? [...tpl.questions] : [],
+      bonusQuestions: tpl.bonusQuestions ? { ...tpl.bonusQuestions } : {},
+      multiAnswerKeys: tpl.multiAnswerKeys ? { ...tpl.multiAnswerKeys } : {},
+      shortAnswerStrictness: tpl.shortAnswerStrictness || 'normal',
+      postSubmitMessage: tpl.postSubmitMessage || '',
+      assessmentId: null,
+    };
+
+    const saved = await saveCloudExamTemplate(
+      clonedConfig,
+      {
+        id: clonedId,
+        title: clonedConfig.title,
+        subjectName: clonedConfig.subjectName,
+        schoolName: clonedConfig.schoolName || session?.workspace?.name,
+        teacherId: session?.profile?.id,
+        teacherName: session?.profile?.displayName,
+        workspaceId: session?.workspace?.id,
+      },
+      session,
+    );
+    setBankTemplates(getExamBankTemplates());
+    setSessionResults([]);
+    setSelectedAssessmentId(null);
+    handleSelectTemplate(saved, { silent: true });
+    setToastMessage(`ทำสำเนา "${saved.title}" และสลับมาใช้งานแล้ว`);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
@@ -877,24 +1046,42 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setConfig(synced);
   };
 
-  const handleCreateNewExam = (startMode: StudioEditorMode) => {
-    const totalQ = 20;
+  const handleCreateNewExam = async (
+    startMode: StudioEditorMode,
+    customMeta?: { title?: string; subjectName?: string; totalQuestions?: number; choicesCount?: 4 | 5 },
+  ) => {
+    if (config.id && bankTemplatesRef.current.some((t) => t.id === config.id)) {
+      const updated = syncActiveExamIntoBankLocal(config, session);
+      setBankTemplates(updated);
+      if (session?.profile?.id && isSupabaseReady) {
+        saveCloudExamTemplate(config, { id: config.id }, session).catch(() => {});
+      }
+    }
+
+    const totalQ = Math.min(100, Math.max(1, Math.round(customMeta?.totalQuestions || 20)));
+    const choicesCount: 4 | 5 = customMeta?.choicesCount === 5 ? 5 : 4;
+    const examTitle =
+      customMeta?.title?.trim() ||
+      (startMode === 'quick_key' ? `ชุดเฉลย OMR ใหม่ (${totalQ} ข้อ)` : `แบบทดสอบใหม่ (${totalQ} ข้อ)`);
+    const subjectName = customMeta?.subjectName?.trim() || config.subjectName || 'วิชาทั่วไป';
+
     const defaultKeys: Record<number, string> = {};
     const defaultPoints: Record<number, number> = {};
     for (let i = 1; i <= totalQ; i++) {
       defaultKeys[i] = 'A';
       defaultPoints[i] = 1;
     }
-    setSelectedAssessmentId(null);
-    setConfig({
+    const newId = `omr-exam-${Date.now()}`;
+    const newConfig: AnswerSheetConfig = {
       ...config,
-      id: `omr-exam-${Date.now()}`,
-      title: startMode === 'quick_key' ? 'ชุดเฉลย OMR ใหม่ (20 ข้อ)' : 'แบบทดสอบใหม่',
+      id: newId,
+      title: examTitle,
+      subjectName,
       examDate: new Date().toISOString().slice(0, 10),
       totalQuestions: totalQ,
-      choicesCount: 4,
+      choicesCount,
       choiceLabelType: 'THAI',
-      layout: 'eco_half',
+      layout: totalQ <= 40 ? 'eco_half' : 'single_full',
       examSet: '01',
       examSets: { '01': defaultKeys },
       answerKeys: defaultKeys,
@@ -904,15 +1091,31 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       assessmentId: null,
       questions: [],
       totalScore: totalQ,
-    });
+    };
+
+    setSessionResults([]);
+    setSelectedAssessmentId(null);
+    setConfig(newConfig);
+
+    await saveCloudExamTemplate(
+      newConfig,
+      {
+        id: newId,
+        title: examTitle,
+        subjectName,
+        schoolName: newConfig.schoolName || session?.workspace?.name,
+        teacherId: session?.profile?.id,
+        teacherName: session?.profile?.displayName,
+        workspaceId: session?.workspace?.id,
+      },
+      session,
+    );
+    setBankTemplates(getExamBankTemplates());
+
     setStudioInitialMode(startMode);
     setIsExamPickerOpen(false);
     setOmrTab('studio');
-    setToastMessage(
-      startMode === 'quick_key'
-        ? 'สร้างชุดเฉลย OMR ใหม่พร้อมตั้งเฉลยทันที!'
-        : 'สร้างชุดข้อสอบใหม่เรียบร้อยแล้ว เริ่มพิมพ์โจทย์หรือให้ AI ช่วยสร้างได้เลย',
-    );
+    setToastMessage(`สร้าง "${examTitle}" และบันทึกลงคลังข้อสอบเรียบร้อยแล้ว!`);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
@@ -935,6 +1138,18 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
   const isRunStage = currentTab === 'designer' || currentTab === 'scanner' || currentTab === 'live';
   const strictness: ShortAnswerStrictness = config.shortAnswerStrictness || 'normal';
+  const isCurrentExamInBank = useMemo(
+    () => bankTemplates.some((tpl) => tpl.id === config.id),
+    [bankTemplates, config.id],
+  );
+  const filteredBankTemplates = useMemo(() => {
+    const q = bankSearchQuery.trim().toLowerCase();
+    if (!q) return bankTemplates;
+    return bankTemplates.filter((tpl) =>
+      `${tpl.title} ${tpl.subjectName} ${tpl.totalQuestions}`.toLowerCase().includes(q),
+    );
+  }, [bankTemplates, bankSearchQuery]);
+  const examSetCount = Math.max(1, Object.keys(config.examSets || {}).length);
 
   return (
     <main className="app-page exam-workspace-root mx-auto max-w-[1140px] space-y-3.5 pb-24">
@@ -1003,9 +1218,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setIsExamPickerOpen(true)}
-            title="เปลี่ยนชุดข้อสอบ หรือสร้างชุดใหม่"
-            className="inline-flex h-9 max-w-[220px] items-center gap-1.5 rounded-full border border-[#e5e8e1] bg-white px-3.5 text-xs font-extrabold text-[#1f2924] shadow-2xs transition hover:border-[#bfe0cd] hover:bg-[#f7fbf8]"
+            onClick={openExamPickerModal}
+            title="เปลี่ยนชุดข้อสอบ ทำสำเนา ลบ หรือสร้างชุดใหม่"
+            className="inline-flex h-9 max-w-[240px] items-center gap-1.5 rounded-full border border-[#e5e8e1] bg-white px-3.5 text-xs font-extrabold text-[#1f2924] shadow-2xs transition hover:border-[#bfe0cd] hover:bg-[#f7fbf8]"
           >
             <FolderOpen size={14} className="shrink-0 text-[#c7741a]" aria-hidden="true" />
             <span className="truncate">{config.title || 'เลือกชุดข้อสอบ'}</span>
@@ -1077,6 +1292,15 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     ? `เฉลยครบ ${readiness.keyedCount}/${config.totalQuestions} ข้อ · พร้อมใช้งาน`
                     : `ตั้งเฉลยแล้ว ${readiness.keyedCount}/${config.totalQuestions} ข้อ`}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsDrawerOpen(true)}
+                  title="คลิกเพื่อเปลี่ยนรหัสชุดกันลอก 01–04 หรือตั้งค่า"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#e5e8e1] bg-[#fafbf9] px-3 py-1 text-xs font-bold text-[#4c5751] transition hover:border-[#bfe0cd] hover:bg-[#eaf5ef]"
+                >
+                  <span>ชุด {config.examSet || '01'}</span>
+                  {examSetCount > 1 ? <span className="text-[#1c573d]">({examSetCount} ชุดกันลอก)</span> : null}
+                </button>
                 {selectedAssessmentId ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cfe4fc] bg-[#eaf4ff] px-3 py-1 text-xs font-bold text-[#1d4ed8]">
                     เชื่อมช่องคะแนน ปพ.๕ แล้ว
@@ -1105,15 +1329,22 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <Camera size={14} aria-hidden="true" />
                   <span>เริ่มสแกนตรวจ OMR</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={isSavingToBank}
-                  onClick={() => void handleSaveCurrentExamToBank()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3.5 text-xs font-bold text-[#4c5751] transition hover:bg-[#f5f7f3] disabled:opacity-50"
-                >
-                  <Save size={13} aria-hidden="true" />
-                  <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกลงคลัง'}</span>
-                </button>
+                {isCurrentExamInBank ? (
+                  <span className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#bfe0cd] bg-[#f4faf6] px-3.5 text-xs font-bold text-[#1c573d]">
+                    <CheckCircle2 size={13} aria-hidden="true" />
+                    <span>{autoSaveStatus === 'saving' ? 'กำลังซิงก์คลัง...' : 'บันทึกในคลังอัตโนมัติ'}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isSavingToBank}
+                    onClick={() => void handleSaveCurrentExamToBank()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3.5 text-xs font-bold text-[#4c5751] transition hover:bg-[#f5f7f3] disabled:opacity-50"
+                  >
+                    <Save size={13} aria-hidden="true" />
+                    <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกลงคลัง'}</span>
+                  </button>
+                )}
               </div>
             </section>
 
@@ -1125,47 +1356,108 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     <BookOpen size={14} aria-hidden="true" />
                   </span>
                   <span className="truncate text-[14px] font-extrabold text-[#1f2924]">
-                    คลังข้อสอบของฉัน
+                    คลังข้อสอบของฉัน ({bankTemplates.length})
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsExamPickerOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#eaf5ef] px-2.5 py-1 text-xs font-extrabold text-[#1c573d] transition hover:brightness-95"
+                  onClick={openExamPickerModal}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#2f7d5b] px-3 py-1 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105"
                 >
                   <Plus size={12} aria-hidden="true" />
                   <span>สร้างชุดใหม่</span>
                 </button>
               </div>
 
-              <div className="my-3 divide-y divide-[#f2f4f0]">
-                {bankTemplates.slice(0, 3).map((tpl) => {
-                  const isCurrent = tpl.id === config.id;
-                  return (
+              {bankTemplates.length > 3 ? (
+                <label className="relative mt-2.5 block">
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9aa59e]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={bankSearchQuery}
+                    onChange={(e) => setBankSearchQuery(e.target.value)}
+                    placeholder="ค้นหาชื่อข้อสอบ หรือวิชา..."
+                    className="h-8 w-full rounded-xl border border-[#e5e8e1] bg-[#fafbf9] pl-8 pr-3 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                  />
+                </label>
+              ) : null}
+
+              <div className="my-2.5 max-h-[210px] space-y-1 overflow-y-auto pr-0.5">
+                {filteredBankTemplates.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#dce3d7] bg-[#fafbf9] p-4 text-center">
+                    <p className="text-xs font-bold text-[#5c6861]">
+                      {bankTemplates.length === 0 ? 'ยังไม่มีชุดข้อสอบในคลัง' : 'ไม่พบชุดข้อสอบที่ค้นหา'}
+                    </p>
                     <button
-                      key={tpl.id}
                       type="button"
-                      onClick={() => handleSelectTemplate(tpl)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2.5 text-left transition ${
-                        isCurrent ? 'bg-[#eaf5ef]/70' : 'hover:bg-[#fafbf9]'
-                      }`}
+                      onClick={openExamPickerModal}
+                      className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#eaf5ef] px-3 py-1 text-xs font-extrabold text-[#1c573d] hover:brightness-95"
                     >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
-                        <p className="mt-0.5 truncate text-[11px] font-medium text-[#75827a]">
-                          {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
-                        </p>
-                      </div>
-                      {isCurrent ? (
-                        <span className="shrink-0 rounded-full bg-[#2f7d5b] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          กำลังใช้
-                        </span>
-                      ) : (
-                        <span className="shrink-0 text-xs font-bold text-[#5c6861]">เปิด ›</span>
-                      )}
+                      <Plus size={12} aria-hidden="true" />
+                      <span>สร้างชุดข้อสอบแรก</span>
                     </button>
-                  );
-                })}
+                  </div>
+                ) : (
+                  filteredBankTemplates.slice(0, 6).map((tpl) => {
+                    const isCurrent = tpl.id === config.id;
+                    return (
+                      <div
+                        key={tpl.id}
+                        className={`group flex w-full items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 transition ${
+                          isCurrent ? 'bg-[#eaf5ef]/85 ring-1 ring-[#bfe0cd]' : 'hover:bg-[#fafbf9]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTemplate(tpl)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
+                          <p className="mt-0.5 truncate text-[11px] font-medium text-[#75827a]">
+                            {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                          </p>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {isCurrent ? (
+                            <span className="rounded-full bg-[#2f7d5b] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              กำลังใช้
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectTemplate(tpl)}
+                              className="rounded-full px-2 py-0.5 text-[11px] font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
+                            >
+                              เปิด ›
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDuplicateTemplate(tpl)}
+                            title="ทำสำเนาชุดข้อสอบนี้ (เช่น ใช้กับอีกห้อง)"
+                            aria-label={`ทำสำเนา ${tpl.title}`}
+                            className="grid h-6 w-6 place-items-center rounded-full text-[#8b9690] transition hover:bg-[#eaf5ef] hover:text-[#1c573d]"
+                          >
+                            <Copy size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
+                            title="ลบชุดข้อสอบนี้ถาวร"
+                            aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
+                            className="grid h-6 w-6 place-items-center rounded-full text-[#8b9690] transition hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
 
               <div className="flex items-center justify-between border-t border-[#eff1ec] pt-2.5 text-[11px] font-semibold text-[#75827a]">
@@ -1182,10 +1474,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsExamPickerOpen(true)}
+                  onClick={openExamPickerModal}
                   className="inline-flex items-center gap-1 font-extrabold text-[#1c573d] hover:underline"
                 >
-                  <span>ดูทั้งหมด ({bankTemplates.length}) ›</span>
+                  <span>จัดการทั้งหมด ({bankTemplates.length}) ›</span>
                 </button>
               </div>
             </section>
@@ -1207,7 +1499,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
                     <KeyRound size={14} aria-hidden="true" />
                   </span>
-                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">ตั้งเฉลยด่วน</span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">1. ตั้งเฉลยด่วน</span>
                 </div>
                 <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
               </div>
@@ -1244,7 +1536,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#cfe4fc] bg-[#eaf4ff] text-[#2563eb]">
                     <Printer size={14} aria-hidden="true" />
                   </span>
-                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">พิมพ์กระดาษ OMR</span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">2. พิมพ์กระดาษ OMR</span>
                 </div>
                 <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
               </div>
@@ -1269,7 +1561,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#bfe0cd] bg-[#eaf5ef] text-[#1c573d]">
                     <Camera size={14} aria-hidden="true" />
                   </span>
-                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">สแกนตรวจกล้อง</span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">3. สแกนตรวจกล้อง</span>
                 </div>
                 <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
               </div>
@@ -1298,7 +1590,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#dfd3fb] bg-[#f3eeff] text-[#7c3aed]">
                     <MonitorPlay size={14} aria-hidden="true" />
                   </span>
-                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">สอบมือถือ &amp; ควิซสด</span>
+                  <span className="text-[13.5px] font-extrabold text-[#1f2924]">4. สอบมือถือ &amp; ควิซสด</span>
                 </div>
                 <ChevronRight size={15} className="text-[#9aa59e] transition group-hover:translate-x-0.5 group-hover:text-[#1f2924]" />
               </div>
@@ -1822,35 +2114,113 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             </div>
 
             <div className="space-y-4 overflow-y-auto p-6">
-              {/* 2 Cute New Exam Cards */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => handleCreateNewExam('quick_key')}
-                  className="flex flex-col items-start gap-1.5 rounded-2xl border border-[#f5dfc0] bg-[#fffaf2] p-3.5 text-left transition hover:border-[#e6b97a] hover:bg-[#fff4e4]"
-                >
-                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#fff0d6] text-[#c7741a]">
-                    <Zap size={16} aria-hidden="true" />
-                  </span>
-                  <span className="text-xs font-extrabold text-[#1f2924]">+ ชุดเฉลยด่วน OMR</span>
-                  <span className="text-[11px] font-medium text-[#75827a]">
-                    มีไฟล์ข้อสอบอยู่แล้ว ตั้งเฉลย 30 วิ
-                  </span>
-                </button>
+              {/* Quick Create Form (5-Second New Exam) */}
+              <div className="space-y-3 rounded-2xl border border-[#dce3d7] bg-[#fafbf9] p-4">
+                <p className="text-xs font-extrabold text-[#1f2924]">+ สร้างชุดข้อสอบใหม่</p>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="text-[11px] font-bold text-[#5c6861]">ชื่อชุดข้อสอบ</span>
+                    <input
+                      type="text"
+                      value={newExamTitle}
+                      onChange={(e) => setNewExamTitle(e.target.value)}
+                      placeholder="เช่น สอบย่อยบทที่ 1 / กลางภาค คณิต ป.4"
+                      className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-bold text-[#5c6861]">รายวิชา</span>
+                    <input
+                      type="text"
+                      value={newExamSubject}
+                      onChange={(e) => setNewExamSubject(e.target.value)}
+                      placeholder="เช่น คณิตศาสตร์พื้นฐาน"
+                      className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                    />
+                  </label>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleCreateNewExam('write')}
-                  className="flex flex-col items-start gap-1.5 rounded-2xl border border-[#bfe0cd] bg-[#f4faf6] p-3.5 text-left transition hover:border-[#2f7d5b] hover:bg-[#eaf5ef]"
-                >
-                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#d7ebdd] text-[#1c573d]">
-                    <FileEdit size={16} aria-hidden="true" />
-                  </span>
-                  <span className="text-xs font-extrabold text-[#1f2924]">+ สร้างข้อสอบเต็ม / AI</span>
-                  <span className="text-[11px] font-medium text-[#75827a]">
-                    พิมพ์โจทย์ สอบมือถือ หรือเล่นควิซสด
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-[#5c6861]">จำนวนข้อ:</span>
+                    {[10, 20, 30, 40, 50].map((qCount) => (
+                      <button
+                        key={qCount}
+                        type="button"
+                        onClick={() => setNewExamQuestionsCount(qCount)}
+                        className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                          newExamQuestionsCount === qCount
+                            ? 'bg-[#2f7d5b] text-white'
+                            : 'border border-[#e5e8e1] bg-white text-[#5c6861] hover:bg-[#eaf5ef]'
+                        }`}
+                      >
+                        {qCount}
+                      </button>
+                    ))}
+                    <input
+                      aria-label="จำนวนข้อสอบกำหนดเอง"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={newExamQuestionsCount}
+                      onChange={(e) =>
+                        setNewExamQuestionsCount(Math.min(100, Math.max(1, Number(e.target.value) || 20)))
+                      }
+                      className="h-7 w-14 rounded-xl border border-[#dce3d7] bg-white px-2 text-center text-xs font-extrabold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    {([4, 5] as const).map((choiceCnt) => (
+                      <button
+                        key={choiceCnt}
+                        type="button"
+                        onClick={() => setNewExamChoicesCount(choiceCnt)}
+                        className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                          newExamChoicesCount === choiceCnt
+                            ? 'bg-[#1f2924] text-white'
+                            : 'border border-[#e5e8e1] bg-white text-[#5c6861] hover:bg-slate-100'
+                        }`}
+                      >
+                        {choiceCnt} ตัวเลือก
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCreateNewExam('quick_key', {
+                        title: newExamTitle,
+                        subjectName: newExamSubject,
+                        totalQuestions: newExamQuestionsCount,
+                        choicesCount: newExamChoicesCount,
+                      })
+                    }
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-[#f5dfc0] bg-[#fff5e6] py-2.5 text-xs font-extrabold text-[#946208] transition hover:bg-[#ffecd1]"
+                  >
+                    <Zap size={14} aria-hidden="true" />
+                    <span>สร้าง &amp; ตั้งเฉลยด่วน OMR</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCreateNewExam('write', {
+                        title: newExamTitle,
+                        subjectName: newExamSubject,
+                        totalQuestions: newExamQuestionsCount,
+                        choicesCount: newExamChoicesCount,
+                      })
+                    }
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-[#2f7d5b] py-2.5 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105"
+                  >
+                    <FileEdit size={14} aria-hidden="true" />
+                    <span>สร้าง &amp; พิมพ์โจทย์ / AI</span>
+                  </button>
+                </div>
               </div>
 
               {/* Saved Templates List */}
@@ -1860,15 +2230,17 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     ชุดข้อสอบที่บันทึกไว้ ({bankTemplates.length})
                   </p>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isSavingToBank}
-                      onClick={() => void handleSaveCurrentExamToBank()}
-                      className="inline-flex h-7 items-center gap-1 rounded-full bg-[#eaf5ef] px-2.5 text-[11px] font-extrabold text-[#1c573d] transition hover:brightness-95 disabled:opacity-50"
-                    >
-                      <Save size={11} aria-hidden="true" />
-                      <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกชุดปัจจุบัน'}</span>
-                    </button>
+                    {!isCurrentExamInBank ? (
+                      <button
+                        type="button"
+                        disabled={isSavingToBank}
+                        onClick={() => void handleSaveCurrentExamToBank()}
+                        className="inline-flex h-7 items-center gap-1 rounded-full bg-[#eaf5ef] px-2.5 text-[11px] font-extrabold text-[#1c573d] transition hover:brightness-95 disabled:opacity-50"
+                      >
+                        <Save size={11} aria-hidden="true" />
+                        <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกชุดปัจจุบัน'}</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => void refreshCloudExams()}
@@ -1881,64 +2253,98 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   </div>
                 </div>
 
+                {bankTemplates.length > 0 ? (
+                  <label className="relative block">
+                    <Search
+                      size={13}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9aa59e]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={bankSearchQuery}
+                      onChange={(e) => setBankSearchQuery(e.target.value)}
+                      placeholder="ค้นหาชื่อข้อสอบหรือรายวิชา..."
+                      className="h-9 w-full rounded-xl border border-[#e5e8e1] bg-[#fafbf9] pl-8 pr-3 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                    />
+                  </label>
+                ) : null}
+
                 <div className="space-y-1.5">
-                  {bankTemplates.map((tpl) => {
-                    const isCurrent = tpl.id === config.id;
-                    const isBuiltInDemo = tpl.id.startsWith('bank_standard_');
-                    return (
-                      <div
-                        key={tpl.id}
-                        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
-                          isCurrent
-                            ? 'border-[#bfe0cd] bg-[#eaf5ef]/75'
-                            : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#dce3d7] hover:bg-white'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleSelectTemplate(tpl);
-                            setIsExamPickerOpen(false);
-                          }}
-                          className="min-w-0 flex-1 text-left"
+                  {filteredBankTemplates.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[#dce3d7] bg-[#fafbf9] p-5 text-center text-xs font-bold text-[#75827a]">
+                      {bankTemplates.length === 0
+                        ? 'ยังไม่มีชุดข้อสอบในคลัง กรอกฟอร์มด้านบนเพื่อสร้างชุดแรกได้เลย'
+                        : 'ไม่พบชุดข้อสอบที่ตรงกับคำค้นหา'}
+                    </div>
+                  ) : (
+                    filteredBankTemplates.map((tpl) => {
+                      const isCurrent = tpl.id === config.id;
+                      return (
+                        <div
+                          key={tpl.id}
+                          className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
+                            isCurrent
+                              ? 'border-[#bfe0cd] bg-[#eaf5ef]/75'
+                              : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#dce3d7] hover:bg-white'
+                          }`}
                         >
-                          <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
-                          <p className="mt-0.5 text-[11px] font-medium text-[#75827a]">
-                            {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
-                          </p>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {isCurrent ? (
-                            <span className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
-                              กำลังใช้
-                            </span>
-                          ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSelectTemplate(tpl);
+                              setIsExamPickerOpen(false);
+                            }}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
+                            <p className="mt-0.5 text-[11px] font-medium text-[#75827a]">
+                              {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
+                            </p>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {isCurrent ? (
+                              <span className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                                กำลังใช้
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleSelectTemplate(tpl);
+                                  setIsExamPickerOpen(false);
+                                }}
+                                className="rounded-full px-2 py-1 text-xs font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
+                              >
+                                เลือก ›
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
-                                handleSelectTemplate(tpl);
+                                void handleDuplicateTemplate(tpl);
                                 setIsExamPickerOpen(false);
                               }}
-                              className="rounded-full px-2 py-1 text-xs font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
+                              title="ทำสำเนาชุดข้อสอบนี้"
+                              aria-label={`ทำสำเนา ${tpl.title}`}
+                              className="grid h-7 w-7 place-items-center rounded-full text-[#75827a] transition hover:bg-[#eaf5ef] hover:text-[#1c573d]"
                             >
-                              เลือก ›
+                              <Copy size={13} aria-hidden="true" />
                             </button>
-                          )}
-                          {!isBuiltInDemo ? (
                             <button
                               type="button"
                               onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
-                              title="ลบชุดข้อสอบนี้ออกจากคลัง"
+                              title="ลบชุดข้อสอบนี้ออกจากคลังถาวร"
                               aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
                               className="grid h-7 w-7 place-items-center rounded-full text-[#9aa59e] transition hover:bg-rose-50 hover:text-rose-600"
                             >
                               <Trash2 size={13} aria-hidden="true" />
                             </button>
-                          ) : null}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               </div>
             </div>

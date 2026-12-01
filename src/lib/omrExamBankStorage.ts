@@ -4,6 +4,36 @@ import { isSupabaseReady, supabase } from './supabaseClient';
 
 const STORAGE_KEY = 'classcare_omr_exam_bank';
 const STORAGE_DRAFT_KEY = 'classcare_omr_active_draft';
+const DISMISSED_STORAGE_KEY = 'classcare_omr_dismissed_ids';
+
+export function getDismissedExamIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DISMISSED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDismissedExamIds(ids: string[]): string[] {
+  const unique = Array.from(new Set(ids)).slice(0, 100);
+  try {
+    localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(unique));
+  } catch {
+    // ignore storage quota error
+  }
+  return unique;
+}
+
+function markExamDismissed(id: string): string[] {
+  return saveDismissedExamIds([...getDismissedExamIds(), id]);
+}
+
+function unmarkExamDismissed(id: string): string[] {
+  return saveDismissedExamIds(getDismissedExamIds().filter((entry) => entry !== id));
+}
 
 const DEFAULT_TEMPLATES: ExamBankTemplate[] = [
   {
@@ -96,20 +126,22 @@ const DEFAULT_TEMPLATES: ExamBankTemplate[] = [
  * Synchronously get cached templates from LocalStorage for instant rendering.
  */
 export function getExamBankTemplates(): ExamBankTemplate[] {
+  const dismissed = new Set(getDismissedExamIds());
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_TEMPLATES));
-      return DEFAULT_TEMPLATES;
+    if (raw === null) {
+      const seeded = DEFAULT_TEMPLATES.filter((t) => !dismissed.has(t.id));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+      return seeded;
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+    if (Array.isArray(parsed)) {
+      return parsed.filter((t: ExamBankTemplate) => t && !dismissed.has(t.id));
     }
-    return DEFAULT_TEMPLATES;
+    return DEFAULT_TEMPLATES.filter((t) => !dismissed.has(t.id));
   } catch (e) {
     console.warn('[ExamBank] Failed to read from localStorage:', e);
-    return DEFAULT_TEMPLATES;
+    return DEFAULT_TEMPLATES.filter((t) => !dismissed.has(t.id));
   }
 }
 
@@ -187,6 +219,7 @@ export async function fetchCloudExamTemplates(
   }
 
   const cloudTemplates: ExamBankTemplate[] = [];
+  let dismissedIds = getDismissedExamIds();
 
   // Strategy 1: Dedicated omr_exam_templates table (filtered to teacher's own exams or shared exams)
   if (workspaceId) {
@@ -220,6 +253,10 @@ export async function fetchCloudExamTemplates(
         .maybeSingle();
 
       const meta = (prof?.metadata as Record<string, unknown>) || {};
+      if (Array.isArray(meta.omr_dismissed_ids)) {
+        const cloudDismissed = meta.omr_dismissed_ids.filter((id): id is string => typeof id === 'string');
+        dismissedIds = saveDismissedExamIds([...dismissedIds, ...cloudDismissed]);
+      }
       if (Array.isArray(meta.omr_exam_bank) && meta.omr_exam_bank.length > 0) {
         (meta.omr_exam_bank as ExamBankTemplate[]).forEach((item: ExamBankTemplate) => {
           const existingIdx = cloudTemplates.findIndex((c) => c.id === item.id);
@@ -244,11 +281,22 @@ export async function fetchCloudExamTemplates(
     }
   }
 
+  const dismissedSet = new Set(dismissedIds);
+
   // Merge cloud templates with local templates (cloud takes precedence, preserving rich authored fields)
   const templateMap = new Map<string, ExamBankTemplate>();
-  DEFAULT_TEMPLATES.forEach((t) => templateMap.set(t.id, t));
-  localTemplates.forEach((t) => templateMap.set(t.id, t));
+  DEFAULT_TEMPLATES.forEach((t) => {
+    if (!dismissedSet.has(t.id)) {
+      templateMap.set(t.id, t);
+    }
+  });
+  localTemplates.forEach((t) => {
+    if (!dismissedSet.has(t.id)) {
+      templateMap.set(t.id, t);
+    }
+  });
   cloudTemplates.forEach((t) => {
+    if (dismissedSet.has(t.id)) return;
     const prev = templateMap.get(t.id);
     templateMap.set(t.id, prev ? {
       ...t,
@@ -284,6 +332,7 @@ export async function saveCloudExamTemplate(
 ): Promise<ExamBankTemplate> {
   const currentTemplates = getExamBankTemplates();
   const templateId = overrides?.id || config.id || `bank_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const nextDismissedIds = unmarkExamDismissed(templateId);
 
   const examSets = { ...(config.examSets || {}) };
   const currentSet = config.examSet || '01';
@@ -398,7 +447,8 @@ export async function saveCloudExamTemplate(
           .update({
             metadata: {
               ...currentMeta,
-              omr_exam_bank: metaBank.slice(0, 30),
+              omr_exam_bank: metaBank.slice(0, 50),
+              omr_dismissed_ids: nextDismissedIds,
               omr_active_draft: {
                 ...config,
                 id: templateId,
@@ -487,12 +537,70 @@ export function saveExamBankTemplate(
 }
 
 /**
- * Delete a template from LocalStorage AND Supabase Cloud.
+ * Synchronously update an already-banked active exam in LocalStorage when edited.
+ */
+export function syncActiveExamIntoBankLocal(
+  config: AnswerSheetConfig,
+  session?: AppSessionContext | null
+): ExamBankTemplate[] {
+  const currentTemplates = getExamBankTemplates();
+  const existingIdx = currentTemplates.findIndex((t) => t.id === config.id);
+  if (existingIdx < 0) return currentTemplates;
+
+  const existing = currentTemplates[existingIdx];
+  const examSets = { ...(config.examSets || existing.examSets || {}) };
+  const currentSet = config.examSet || existing.examSet || '01';
+  examSets[currentSet] = { ...config.answerKeys };
+
+  const updatedTemplate: ExamBankTemplate = {
+    ...existing,
+    title: config.title || existing.title,
+    subjectName: config.subjectName || existing.subjectName,
+    schoolName: config.schoolName || existing.schoolName || session?.workspace?.name,
+    teacherId: config.teacherId || existing.teacherId || session?.profile?.id,
+    teacherName: config.teacherName || existing.teacherName || session?.profile?.displayName,
+    workspaceId: existing.workspaceId || session?.workspace?.id,
+    academicYear: config.academicYear || existing.academicYear || '2568',
+    term: config.term || existing.term || '1',
+    roomName: config.roomName ?? existing.roomName,
+    isUniversalRoom: config.isUniversalRoom !== false,
+    totalQuestions: config.totalQuestions,
+    choicesCount: config.choicesCount,
+    choiceLabelType: config.choiceLabelType,
+    layout: config.layout,
+    studentIdFormat: config.studentIdFormat,
+    totalScore: config.totalScore,
+    themeColor: config.themeColor || existing.themeColor || 'slate',
+    examSet: currentSet,
+    examSets,
+    answerKeys: { ...config.answerKeys },
+    pointsPerQuestion: { ...config.pointsPerQuestion },
+    questions: config.questions ? [...config.questions] : undefined,
+    bonusQuestions: config.bonusQuestions ? { ...config.bonusQuestions } : undefined,
+    multiAnswerKeys: config.multiAnswerKeys ? { ...config.multiAnswerKeys } : undefined,
+    shortAnswerStrictness: config.shortAnswerStrictness,
+    postSubmitMessage: config.postSubmitMessage,
+    savedAt: new Date().toISOString(),
+  };
+
+  const nextList = [...currentTemplates];
+  nextList[existingIdx] = updatedTemplate;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+  } catch (e) {
+    console.warn('[ExamBank] Failed to auto-sync exam to localStorage:', e);
+  }
+  return nextList;
+}
+
+/**
+ * Delete a template from LocalStorage AND Supabase Cloud permanently.
  */
 export async function deleteCloudExamTemplate(
   id: string,
   session?: AppSessionContext | null
 ): Promise<ExamBankTemplate[]> {
+  const nextDismissedIds = markExamDismissed(id);
   const current = getExamBankTemplates();
   const filtered = current.filter((t) => t.id !== id);
   try {
@@ -509,7 +617,7 @@ export async function deleteCloudExamTemplate(
       // ignore
     }
 
-    // Delete from profile metadata
+    // Delete from profile metadata and store dismissed IDs
     const profileId = session?.profile?.id;
     if (profileId) {
       try {
@@ -520,18 +628,20 @@ export async function deleteCloudExamTemplate(
           .maybeSingle();
 
         const currentMeta = (prof?.metadata as Record<string, unknown>) || {};
-        if (Array.isArray(currentMeta.omr_exam_bank)) {
-          const nextMetaBank = currentMeta.omr_exam_bank.filter((m: ExamBankTemplate) => m.id !== id);
-          await supabase
-            .from('profiles')
-            .update({
-              metadata: {
-                ...currentMeta,
-                omr_exam_bank: nextMetaBank,
-              },
-            })
-            .eq('id', profileId);
-        }
+        const nextMetaBank = Array.isArray(currentMeta.omr_exam_bank)
+          ? currentMeta.omr_exam_bank.filter((m: ExamBankTemplate) => m.id !== id)
+          : [];
+
+        await supabase
+          .from('profiles')
+          .update({
+            metadata: {
+              ...currentMeta,
+              omr_exam_bank: nextMetaBank,
+              omr_dismissed_ids: nextDismissedIds,
+            },
+          })
+          .eq('id', profileId);
       } catch {
         // ignore
       }
