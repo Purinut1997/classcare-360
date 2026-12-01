@@ -517,6 +517,23 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     }
   };
 
+  const handleOpenTemplateInStudio = (template: ExamBankTemplate, closePickerModal = false) => {
+    const isSameExam = template.id === config.id;
+    if (!isSameExam) {
+      handleSelectTemplate(template, { silent: true });
+    }
+    const hasAuthoredPrompts =
+      Array.isArray(template.questions) &&
+      template.questions.some(
+        (q) => Boolean(q.prompt?.trim()) && !/^ข้อที่\s+\d+\s*\(/.test(q.prompt.trim()),
+      );
+    setStudioInitialMode(hasAuthoredPrompts ? 'write' : 'quick_key');
+    if (closePickerModal) {
+      setIsExamPickerOpen(false);
+    }
+    setOmrTab('studio');
+  };
+
   // Sync exams from cloud on load & listen to query param loadExam/examId
   const refreshCloudExams = async () => {
     if (!session?.workspace?.id && !session?.profile?.id) return;
@@ -1969,7 +1986,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                       >
                         <button
                           type="button"
-                          onClick={() => handleSelectTemplate(tpl)}
+                          onClick={() => handleOpenTemplateInStudio(tpl)}
+                          title="คลิกเพื่อเข้าไปออกแบบ / แก้ไขชุดข้อสอบนี้"
                           className="min-w-0 flex-1 text-left"
                         >
                           <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
@@ -1979,16 +1997,22 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                         </button>
                         <div className="flex shrink-0 items-center gap-1">
                           {isCurrent ? (
-                            <span className="rounded-full bg-[#2f7d5b] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                              กำลังใช้
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenTemplateInStudio(tpl)}
+                              title="เข้าไปออกแบบ / แก้ไขชุดข้อสอบนี้"
+                              className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white transition hover:brightness-110"
+                            >
+                              กำลังใช้ · ออกแบบ ›
+                            </button>
                           ) : (
                             <button
                               type="button"
-                              onClick={() => handleSelectTemplate(tpl)}
+                              onClick={() => handleOpenTemplateInStudio(tpl)}
+                              title="เปิดและออกแบบชุดข้อสอบนี้"
                               className="rounded-full px-2 py-0.5 text-[11px] font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
                             >
-                              เปิด ›
+                              ออกแบบ ›
                             </button>
                           )}
                           <button
@@ -3282,10 +3306,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                         >
                           <button
                             type="button"
-                            onClick={() => {
-                              handleSelectTemplate(tpl);
-                              setIsExamPickerOpen(false);
-                            }}
+                            onClick={() => handleOpenTemplateInStudio(tpl, true)}
+                            title="คลิกเพื่อเข้าไปออกแบบ / แก้ไขชุดข้อสอบนี้"
                             className="min-w-0 flex-1 text-left"
                           >
                             <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
@@ -3295,19 +3317,20 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                           </button>
                           <div className="flex shrink-0 items-center gap-1">
                             {isCurrent ? (
-                              <span className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
-                                กำลังใช้
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenTemplateInStudio(tpl, true)}
+                                className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white transition hover:brightness-110"
+                              >
+                                กำลังใช้ · ออกแบบ ›
+                              </button>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  handleSelectTemplate(tpl);
-                                  setIsExamPickerOpen(false);
-                                }}
+                                onClick={() => handleOpenTemplateInStudio(tpl, true)}
                                 className="rounded-full px-2 py-1 text-xs font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
                               >
-                                เลือก ›
+                                ออกแบบ ›
                               </button>
                             )}
                             <button
