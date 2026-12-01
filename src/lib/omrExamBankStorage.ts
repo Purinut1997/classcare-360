@@ -6,6 +6,24 @@ const STORAGE_KEY = 'classcare_omr_exam_bank';
 const STORAGE_DRAFT_KEY = 'classcare_omr_active_draft';
 const DISMISSED_STORAGE_KEY = 'classcare_omr_dismissed_ids';
 
+let omrExtendedColumnsSupported: boolean | null = null;
+
+async function supportsOmrExtendedColumns(): Promise<boolean> {
+  if (omrExtendedColumnsSupported !== null) return omrExtendedColumnsSupported;
+  if (!isSupabaseReady || !supabase) return false;
+  try {
+    const { error } = await supabase
+      .from('omr_exam_templates')
+      .select('assessment_id, scaled_max_score')
+      .limit(1);
+    omrExtendedColumnsSupported = !error;
+    return omrExtendedColumnsSupported;
+  } catch {
+    omrExtendedColumnsSupported = false;
+    return false;
+  }
+}
+
 export function getOmrActiveDraftStorageKey(workspaceId?: string): string {
   return workspaceId ? `${STORAGE_DRAFT_KEY}:${workspaceId}` : STORAGE_DRAFT_KEY;
 }
@@ -295,6 +313,8 @@ export async function fetchCloudExamTemplates(
       const { data, error } = await query.order('updated_at', { ascending: false });
 
       if (!error && Array.isArray(data) && data.length > 0) {
+        omrExtendedColumnsSupported =
+          'assessment_id' in data[0] && 'scaled_max_score' in data[0];
         data.forEach((r) => cloudTemplates.push(mapDbRowToTemplate(r)));
       }
     } catch {
@@ -518,9 +538,13 @@ export async function saveCloudExamTemplate(
           post_submit_message: newTemplate.postSubmitMessage || null,
         };
 
-        const upsertRes = await supabase.from('omr_exam_templates').upsert(fullPayload);
-        if (upsertRes.error) {
-          // Graceful Expand-and-Contract fallback if migration 0102 isn't applied yet
+        const canWriteExtended = await supportsOmrExtendedColumns();
+        const upsertRes = await supabase
+          .from('omr_exam_templates')
+          .upsert(canWriteExtended ? fullPayload : legacyPayload);
+        if (upsertRes.error && canWriteExtended) {
+          // Graceful Expand-and-Contract fallback if schema cache isn't updated yet
+          omrExtendedColumnsSupported = false;
           await supabase.from('omr_exam_templates').upsert(legacyPayload);
         }
       } catch {
