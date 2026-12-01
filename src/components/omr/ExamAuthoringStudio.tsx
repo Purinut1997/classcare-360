@@ -671,6 +671,16 @@ export function ExamAuthoringStudio({
             <span>AI สร้างโจทย์</span>
           </button>
 
+          <button
+            type="button"
+            onClick={onPrintOmr}
+            title="ออกแบบและพิมพ์กระดาษคำตอบ OMR (แบบแม่แบบว่างหรือรายคนทั้งห้อง/เฉพาะบางคน)"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#bfe0cd] bg-[#eaf5ef] px-3.5 text-xs font-extrabold text-[#1c573d] transition hover:bg-[#dceee4]"
+          >
+            <Printer size={14} aria-hidden="true" />
+            <span>พิมพ์กระดาษคำตอบ OMR</span>
+          </button>
+
           {editorMode === 'write' ? (
             <>
               <button
