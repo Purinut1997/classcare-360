@@ -39,7 +39,7 @@ import {
   type OnlineExamSubmissionRecord,
 } from '../../lib/hybridExamService';
 import type { AppSessionContext } from '../../types/core';
-import type { AnswerSheetConfig } from '../../types/omr';
+import type { AnswerSheetConfig, ExamScoreBand } from '../../types/omr';
 import type { OmrAssessmentOption } from './OmrScanner';
 
 interface LiveQuizHostPanelProps {
@@ -52,7 +52,12 @@ interface LiveQuizHostPanelProps {
   assessments: OmrAssessmentOption[];
   selectedAssessmentId: string | null;
   onSelectAssessment: (id: string | null) => void;
-  onCreateAssessment: (params: { title: string; subjectName: string; maxScore: number }) => Promise<string | null>;
+  onCreateAssessment: (params: {
+    title: string;
+    subjectName: string;
+    maxScore: number;
+    category?: ExamScoreBand;
+  }) => Promise<string | null>;
   onBatchSaveScores: (
     entries: Array<{ studentId: string; score: number; note: string }>,
     assessmentId: string,
@@ -249,12 +254,16 @@ export function LiveQuizHostPanel({
   const handleQuickCreateAssessment = async () => {
     setIsCreatingAssess(true);
     try {
-      const rawTotalPts = authoredQuestions.reduce((s, q) => s + (q.points || 1), 0);
+      const rawTotalPts = authoredQuestions.reduce(
+        (s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1),
+        0,
+      );
       const effectiveMax = computeEffectiveExamScore(rawTotalPts, rawTotalPts, config.scaledMaxScore).maxScore;
       await onCreateAssessment({
         title: config.title || 'แบบทดสอบออนไลน์',
         subjectName: config.subjectName || 'วิชาทั่วไป',
         maxScore: Math.max(0.05, effectiveMax),
+        category: config.scoreCategory,
       });
     } finally {
       setIsCreatingAssess(false);
@@ -265,12 +274,16 @@ export function LiveQuizHostPanel({
     if (!activeSession) return;
     let targetAssessmentId = selectedAssessmentId;
     if (!targetAssessmentId) {
-      const rawTotalPts = authoredQuestions.reduce((s, q) => s + (q.points || 1), 0);
+      const rawTotalPts = authoredQuestions.reduce(
+        (s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1),
+        0,
+      );
       const effectiveMax = computeEffectiveExamScore(rawTotalPts, rawTotalPts, config.scaledMaxScore).maxScore;
       const created = await onCreateAssessment({
         title: config.title || 'แบบทดสอบออนไลน์',
         subjectName: config.subjectName || 'วิชาทั่วไป',
         maxScore: Math.max(0.05, effectiveMax),
+        category: config.scoreCategory,
       });
       if (!created) return;
       targetAssessmentId = created;

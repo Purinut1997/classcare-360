@@ -3,7 +3,7 @@ import type { AnswerSheetConfig, ScannedExamResult, ExamQuestionItem } from '../
 /** Rounds a finite non-negative score to at most 2 decimal places using standard half-up rounding. */
 export function roundScoreTo2Decimals(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return Math.round(value * 100 + 1e-9) / 100;
 }
 
 /** Scales raw earned/max points proportionally when scaledMaxScore (> 0) is configured. */
@@ -78,14 +78,14 @@ export function getExamReadiness(config: AnswerSheetConfig) {
     }
   }
 
-  const roundedRawPoints = Math.round(rawPoints * 100) / 100;
+  const roundedRawPoints = roundScoreTo2Decimals(rawPoints);
   const hasScaledTarget =
     config.scaledMaxScore !== null &&
     config.scaledMaxScore !== undefined &&
     Number.isFinite(config.scaledMaxScore) &&
     config.scaledMaxScore > 0;
   const effectivePoints = hasScaledTarget
-    ? Math.round(Number(config.scaledMaxScore) * 100) / 100
+    ? roundScoreTo2Decimals(Number(config.scaledMaxScore))
     : roundedRawPoints;
 
   const issues = [

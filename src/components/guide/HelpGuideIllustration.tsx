@@ -108,7 +108,7 @@ export function HelpGuideIllustration({
               <div className={zoneClass(activeStep, 0, 'flex items-center justify-between gap-2')}>
                 <div className="flex items-center gap-2">
                   <StepPin active={activeStep === 0} step={0} />
-                  <span className="text-[11px] font-black text-slate-800">ชุดข้อสอบ ป.5 กลางภาค (1ก 2ข 3ฟรี)</span>
+                  <span className="text-[11px] font-black text-slate-800">ชุดข้อสอบ ป.5 · ลดทอนเต็ม 5 คะแนน (40 ข้อ)</span>
                 </div>
                 <span className="rounded-md bg-cyan-100 px-1.5 py-0.5 text-[10px] font-bold text-cyan-800">
                   40 ข้อ

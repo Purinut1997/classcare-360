@@ -1,4 +1,4 @@
-import { parseAiExamQuestions } from '../../lib/examReadiness';
+import { computeEffectiveExamScore, parseAiExamQuestions, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -131,6 +131,8 @@ export function ExamAuthoringStudio({
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const [isQuickPasteOpen, setIsQuickPasteOpen] = useState(false);
   const [quickPasteText, setQuickPasteText] = useState('');
+  const [pointDrafts, setPointDrafts] = useState<Record<string, string>>({});
+  const [scaledDraft, setScaledDraft] = useState<string | null>(null);
 
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -144,8 +146,24 @@ export function ExamAuthoringStudio({
   );
 
   const commitQuestions = (nextItems: ExamQuestionItem[], configPatch?: Partial<AnswerSheetConfig>) => {
+    const bonusIdSet = new Set(
+      questions.filter((q) => config.bonusQuestions?.[q.number]).map((q) => q.id),
+    );
     const normalized = renumberQuestions(nextItems);
-    const synced = syncQuestionsToOmrConfig({ ...config, ...configPatch }, normalized);
+    const remappedBonus: Record<number, boolean> = {};
+    normalized.forEach((q) => {
+      if (bonusIdSet.has(q.id)) {
+        remappedBonus[q.number] = true;
+      }
+    });
+    const synced = syncQuestionsToOmrConfig(
+      {
+        ...config,
+        ...configPatch,
+        bonusQuestions: configPatch?.bonusQuestions ?? remappedBonus,
+      },
+      normalized,
+    );
     onChangeConfig(synced);
   };
 
@@ -236,7 +254,7 @@ export function ExamAuthoringStudio({
   const handleSetScaledMaxScore = (target: number | null) => {
     const normalizedTarget =
       target !== null && Number.isFinite(target) && target > 0
-        ? Math.max(0.5, Math.round(target * 100) / 100)
+        ? Math.max(0.05, Math.min(500, roundScoreTo2Decimals(target)))
         : null;
     commitQuestions(questions, { scaledMaxScore: normalizedTarget });
   };
@@ -297,7 +315,11 @@ export function ExamAuthoringStudio({
   };
 
   const handleApplyQuickPaste = () => {
-    const parsed = parseQuickPasteAnswerKeys(quickPasteText, questions.length);
+    const parsed = parseQuickPasteAnswerKeys(
+      quickPasteText,
+      questions.length,
+      config.choicesCount || 4,
+    );
     const matchedCount = Object.keys(parsed).length;
     if (matchedCount === 0) {
       setAiMessage('ไม่พบรูปแบบเฉลยที่รองรับ ลองพิมพ์เช่น "1.ก 2.ข 3.ค" หรือ "กขคง"');
@@ -343,7 +365,18 @@ export function ExamAuthoringStudio({
     const instructions = escapePrintHtml(
       config.instructions || 'จงเลือกคำตอบที่ถูกต้องที่สุดเพียงข้อเดียว',
     );
-    const totalPts = questions.reduce((s, q) => s + (Number.isFinite(q.points) ? q.points : 1), 0);
+    const rawTotalPts = roundScoreTo2Decimals(
+      questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1), 0),
+    );
+    const effectiveMaxPts = computeEffectiveExamScore(
+      rawTotalPts,
+      rawTotalPts,
+      config.scaledMaxScore,
+    ).maxScore;
+    const scoreSummaryText =
+      config.scaledMaxScore && config.scaledMaxScore > 0
+        ? `${effectiveMaxPts} คะแนน (ลดทอนจาก ${rawTotalPts})`
+        : `${effectiveMaxPts} คะแนน`;
 
     const questionsHtml = questions
       .map((q) => {
@@ -455,7 +488,7 @@ export function ExamAuthoringStudio({
   <div class="header">
     <div class="school">${schoolName}</div>
     <div class="title">${title}${includeAnswerKey ? ' (ฉบับเฉลยสำหรับครู)' : ''}</div>
-    <div class="meta">รายวิชา ${subjectName} · จำนวน ${questions.length} ข้อ · คะแนนเต็ม ${totalPts} คะแนน</div>
+    <div class="meta">รายวิชา ${subjectName} · จำนวน ${questions.length} ข้อ · คะแนนเต็ม ${scoreSummaryText}</div>
   </div>
   ${
     !includeAnswerKey
@@ -857,22 +890,25 @@ export function ExamAuthoringStudio({
                 <input
                   aria-label="กำหนดคะแนนเต็มหลังลดทอน"
                   type="number"
-                  min={0.5}
+                  min={0.05}
                   max={500}
-                  step={0.5}
+                  step="any"
                   placeholder="กำหนดเอง"
-                  value={hasScaledScore ? Number(config.scaledMaxScore) : ''}
+                  value={scaledDraft ?? (hasScaledScore ? String(Number(config.scaledMaxScore)) : '')}
                   onChange={(e) => {
-                    const val = e.target.value.trim();
-                    if (!val) {
+                    const raw = e.target.value;
+                    setScaledDraft(raw);
+                    const trimmed = raw.trim();
+                    if (!trimmed) {
                       handleSetScaledMaxScore(null);
                       return;
                     }
-                    const num = Number(val);
-                    if (Number.isFinite(num) && num > 0) {
+                    const num = Number(trimmed);
+                    if (Number.isFinite(num) && num >= 0.05) {
                       handleSetScaledMaxScore(num);
                     }
                   }}
+                  onBlur={() => setScaledDraft(null)}
                   className="h-6 w-16 rounded-full border border-[#cfe4fc] bg-white px-2 text-center text-[11px] font-extrabold text-[#1e3a8a] outline-none focus:border-[#2563eb]"
                 />
               </div>
@@ -959,13 +995,29 @@ export function ExamAuthoringStudio({
                     <label className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#75827a] ring-1 ring-[#e5e8e1]">
                       <input
                         type="number"
-                        min="0.05"
-                        step="0.05"
-                        value={q.points}
-                        onChange={(e) =>
-                          handleUpdateQuestion(q.id, { points: Math.max(0.05, Number(e.target.value) || 0.05) })
+                        min="0"
+                        max="500"
+                        step="any"
+                        value={pointDrafts[q.id] ?? String(q.points)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPointDrafts((prev) => ({ ...prev, [q.id]: raw }));
+                          if (raw.trim() === '') return;
+                          const n = Number(raw);
+                          if (Number.isFinite(n) && n >= 0) {
+                            handleUpdateQuestion(q.id, {
+                              points: Math.min(500, roundScoreTo2Decimals(n)),
+                            });
+                          }
+                        }}
+                        onBlur={() =>
+                          setPointDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[q.id];
+                            return next;
+                          })
                         }
-                        className="w-10 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
+                        className="w-11 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
                       />
                       <span>ค.</span>
                     </label>
@@ -1103,22 +1155,25 @@ export function ExamAuthoringStudio({
                 <input
                   aria-label="กำหนดคะแนนเต็มหลังลดทอนในโหมดพิมพ์โจทย์"
                   type="number"
-                  min={0.5}
+                  min={0.05}
                   max={500}
-                  step={0.5}
+                  step="any"
                   placeholder="เอง"
-                  value={hasScaledScore ? Number(config.scaledMaxScore) : ''}
+                  value={scaledDraft ?? (hasScaledScore ? String(Number(config.scaledMaxScore)) : '')}
                   onChange={(e) => {
-                    const val = e.target.value.trim();
-                    if (!val) {
+                    const raw = e.target.value;
+                    setScaledDraft(raw);
+                    const trimmed = raw.trim();
+                    if (!trimmed) {
                       handleSetScaledMaxScore(null);
                       return;
                     }
-                    const num = Number(val);
-                    if (Number.isFinite(num) && num > 0) {
+                    const num = Number(trimmed);
+                    if (Number.isFinite(num) && num >= 0.05) {
                       handleSetScaledMaxScore(num);
                     }
                   }}
+                  onBlur={() => setScaledDraft(null)}
                   className="h-6 w-12 rounded-full border border-[#cfe4fc] bg-white px-1.5 text-center text-[10px] font-extrabold text-[#1e3a8a] outline-none focus:border-[#2563eb]"
                 />
               </div>
@@ -1181,11 +1236,27 @@ export function ExamAuthoringStudio({
                         <span>คะแนน</span>
                         <input
                           type="number"
-                          min="0.05"
-                          step="0.05"
-                          value={q.points}
-                          onChange={(e) =>
-                            handleUpdateQuestion(q.id, { points: Math.max(0.05, Number(e.target.value) || 0.05) })
+                          min="0"
+                          max="500"
+                          step="any"
+                          value={pointDrafts[q.id] ?? String(q.points)}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setPointDrafts((prev) => ({ ...prev, [q.id]: raw }));
+                            if (raw.trim() === '') return;
+                            const n = Number(raw);
+                            if (Number.isFinite(n) && n >= 0) {
+                              handleUpdateQuestion(q.id, {
+                                points: Math.min(500, roundScoreTo2Decimals(n)),
+                              });
+                            }
+                          }}
+                          onBlur={() =>
+                            setPointDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[q.id];
+                              return next;
+                            })
                           }
                           className="w-12 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
                         />
@@ -1277,12 +1348,19 @@ export function ExamAuthoringStudio({
                                   (q.choices?.length || 0) < 5
                                 ) {
                                   e.preventDefault();
-                                  handleUpdateQuestion(q.id, {
-                                    choices: [
-                                      ...(q.choices || []),
-                                      `ตัวเลือก ${getChoiceDisplayLabel(config.choiceLabelType, q.choices?.length || 0)}`,
-                                    ],
-                                  });
+                                  const nextChoices = [
+                                    ...(q.choices || []),
+                                    `ตัวเลือก ${getChoiceDisplayLabel(config.choiceLabelType, q.choices?.length || 0)}`,
+                                  ];
+                                  const nextQuestions = questions.map((item) =>
+                                    item.id === q.id ? { ...item, choices: nextChoices } : item,
+                                  );
+                                  commitQuestions(
+                                    nextQuestions,
+                                    nextChoices.length > (config.choicesCount || 4) && nextChoices.length <= 5
+                                      ? { choicesCount: nextChoices.length as 3 | 4 | 5 }
+                                      : undefined,
+                                  );
                                 }
                               }}
                               placeholder={`ตัวเลือก ${choiceLabel}`}

@@ -76,6 +76,7 @@ export interface ExamBankTemplate {
   teacherId?: string;
   teacherName?: string;
   workspaceId?: string;
+  classroomId?: string | null;
   isSharedToSchool?: boolean; // True if shared with other teachers in the school/workspace
   academicYear?: string;
   term?: string;

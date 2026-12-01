@@ -202,7 +202,8 @@ export function ModernGradebookSheet<T extends GradebookAssessmentLike>({
   const visibleBandGroups = useMemo(() => {
     return BAND_CONFIGS.map((config) => {
       const items = assessments.filter((assessment) => getScoreBand(assessment) === config.key);
-      const groupWeight = items.reduce((sum, item) => sum + item.weight, 0);
+      const groupWeight =
+        Math.round(items.reduce((sum, item) => sum + item.weight, 0) * 100 + 1e-9) / 100;
       return {
         ...config,
         groupWeight,
@@ -218,7 +219,8 @@ export function ModernGradebookSheet<T extends GradebookAssessmentLike>({
 
   // Pre-compute live metrics for all rows and footer columns from one source of truth
   const sheetMetrics = useMemo(() => {
-    const plannedTotal = orderedAssessments.reduce((sum, item) => sum + item.weight, 0);
+    const plannedTotal =
+      Math.round(orderedAssessments.reduce((sum, item) => sum + item.weight, 0) * 100 + 1e-9) / 100;
 
     const rowComputations = students.map((student) => {
       let earnedTotal = 0;
@@ -365,7 +367,7 @@ export function ModernGradebookSheet<T extends GradebookAssessmentLike>({
                   <span className={`h-1.5 w-1.5 rounded-full ${visual.dotClass}`} aria-hidden="true" />
                   <span className="hidden md:inline text-slate-500">{band.label}</span>
                   <span className="font-mono font-black text-slate-800">
-                    {band.plannedWeight}/{band.recommendedWeight}
+                    {Math.round(band.plannedWeight * 100 + 1e-9) / 100}/{band.recommendedWeight}
                   </span>
                 </span>
               );
@@ -373,10 +375,10 @@ export function ModernGradebookSheet<T extends GradebookAssessmentLike>({
             <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
             <span
               className={`font-black ${
-                plannedTotalWeight === 100 ? 'text-emerald-700' : 'text-amber-700'
+                Math.abs(plannedTotalWeight - 100) < 0.01 ? 'text-emerald-700' : 'text-amber-700'
               }`}
             >
-              รวม {plannedTotalWeight}/100
+              รวม {Math.round(plannedTotalWeight * 100 + 1e-9) / 100}/100
             </span>
           </button>
 

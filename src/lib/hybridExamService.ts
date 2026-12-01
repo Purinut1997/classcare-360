@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { computeEffectiveExamScore } from './examReadiness';
+import { computeEffectiveExamScore, roundScoreTo2Decimals } from './examReadiness';
 import type {
   AnswerSheetConfig,
   ChoiceLabelType,
@@ -155,10 +155,15 @@ export function normalizeChoiceKey(index: number): string {
 }
 
 /** Shared parser for Quick Paste answer keys (supports "1.ก 2.ข", "1:A 2:B", or sequential "กขคง"). */
-export function parseQuickPasteAnswerKeys(input: string, totalQuestions: number): Record<number, string> {
+export function parseQuickPasteAnswerKeys(
+  input: string,
+  totalQuestions: number,
+  choicesCount: 3 | 4 | 5 = 5,
+): Record<number, string> {
   const result: Record<number, string> = {};
   if (!input || !input.trim()) return result;
 
+  const allowedKeys = new Set(['A', 'B', 'C', 'D', 'E'].slice(0, Math.max(3, Math.min(5, choicesCount))));
   const thaiMap: Record<string, string> = { ก: 'A', ข: 'B', ค: 'C', ง: 'D', จ: 'E' };
   const engMap: Record<string, string> = { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E' };
   const numMap: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E' };
@@ -171,7 +176,7 @@ export function parseQuickPasteAnswerKeys(input: string, totalQuestions: number)
       const qNum = parseInt(match[1], 10);
       const rawChoice = match[2];
       const mapped = thaiMap[rawChoice] || engMap[rawChoice.toUpperCase()] || numMap[rawChoice];
-      if (qNum >= 1 && qNum <= totalQuestions && mapped) {
+      if (qNum >= 1 && qNum <= totalQuestions && mapped && allowedKeys.has(mapped)) {
         result[qNum] = mapped;
       }
     }
@@ -182,7 +187,7 @@ export function parseQuickPasteAnswerKeys(input: string, totalQuestions: number)
   for (const ch of input) {
     if (q > totalQuestions) break;
     const mapped = thaiMap[ch] || engMap[ch.toUpperCase()];
-    if (mapped) {
+    if (mapped && allowedKeys.has(mapped)) {
       result[q] = mapped;
       q += 1;
     }
@@ -216,7 +221,7 @@ export function gradeExamAnswers(
   let correctCount = 0;
 
   for (const q of questions) {
-    const pts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
+    const pts = Number.isFinite(q.points) && q.points >= 0 ? q.points : 1;
     rawMaxScore += pts;
     const isBonus = Boolean(q.isBonus || bonusQuestions?.[q.number]);
     if (isBonus) {
@@ -278,8 +283,22 @@ export function buildDefaultQuestionsFromOmrConfig(config: AnswerSheetConfig): E
   const choicesLen = config.choicesCount || 4;
   return Array.from({ length: count }, (_, idx) => {
     const num = idx + 1;
-    const key = (config.answerKeys?.[num] || normalizeChoiceKey(idx % choicesLen)).toUpperCase();
-    const pts = Number(config.pointsPerQuestion?.[num] || 1);
+    const multi = (config.multiAnswerKeys?.[num] || []).map((k) => k.trim().toUpperCase()).filter(Boolean);
+    const key = (multi[0] || config.answerKeys?.[num] || normalizeChoiceKey(idx % choicesLen)).toUpperCase();
+    const rawPt = config.pointsPerQuestion?.[num];
+    const pts = rawPt !== undefined && Number.isFinite(Number(rawPt)) && Number(rawPt) >= 0 ? Number(rawPt) : 1;
+    if (multi.length > 1) {
+      return {
+        id: `q-${num}`,
+        number: num,
+        sectionIndex: 1,
+        type: 'multiple_choice',
+        prompt: `ข้อที่ ${num} (${config.subjectName || 'วิชาทั่วไป'})`,
+        choices: Array.from({ length: choicesLen }, (__, cIdx) => `ตัวเลือก ${getChoiceDisplayLabel(config.choiceLabelType, cIdx)}`),
+        correctChoices: multi,
+        points: pts,
+      };
+    }
     return {
       id: `q-${num}`,
       number: num,
@@ -288,7 +307,7 @@ export function buildDefaultQuestionsFromOmrConfig(config: AnswerSheetConfig): E
       prompt: `ข้อที่ ${num} (${config.subjectName || 'วิชาทั่วไป'})`,
       choices: Array.from({ length: choicesLen }, (__, cIdx) => `ตัวเลือก ${getChoiceDisplayLabel(config.choiceLabelType, cIdx)}`),
       correctChoice: key,
-      points: Number.isFinite(pts) && pts > 0 ? pts : 1,
+      points: pts,
     };
   });
 }
@@ -308,7 +327,7 @@ export function syncQuestionsToOmrConfig(
 
   let totalScore = 0;
   questions.forEach((q) => {
-    const pts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
+    const pts = Number.isFinite(q.points) && q.points >= 0 ? q.points : 1;
     totalScore += pts;
     nextPoints[q.number] = pts;
     if (config.bonusQuestions?.[q.number]) {
@@ -344,8 +363,8 @@ export function syncQuestionsToOmrConfig(
     Number.isFinite(config.scaledMaxScore) &&
     config.scaledMaxScore > 0;
   const effectiveTotalScore = hasScaledTarget
-    ? Math.round(Number(config.scaledMaxScore) * 100) / 100
-    : Math.max(0.05, Math.round(totalScore * 100) / 100);
+    ? roundScoreTo2Decimals(Number(config.scaledMaxScore))
+    : Math.max(0.05, roundScoreTo2Decimals(totalScore));
 
   return {
     ...config,
@@ -362,7 +381,7 @@ export function syncQuestionsToOmrConfig(
 }
 
 function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQuestionItem[]) {
-  const rawTotal = questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points > 0 ? q.points : 1), 0);
+  const rawTotal = questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1), 0);
   const hasScaledTarget =
     config.scaledMaxScore !== null &&
     config.scaledMaxScore !== undefined &&
@@ -372,7 +391,7 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
   const scaleFactor = hasScaledTarget ? Number(config.scaledMaxScore) / rawTotal : 1;
 
   const publicQuestions: PublicExamQuestion[] = questions.map((q) => {
-    const rawPts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
+    const rawPts = Number.isFinite(q.points) && q.points >= 0 ? q.points : 1;
     return {
       id: q.id,
       number: q.number,
@@ -380,7 +399,7 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
       type: q.type,
       prompt: q.prompt,
       choices: q.choices,
-      points: hasScaledTarget ? Math.round(rawPts * scaleFactor * 1000) / 1000 : rawPts,
+      points: hasScaledTarget ? roundScoreTo2Decimals(rawPts * scaleFactor) : roundScoreTo2Decimals(rawPts),
     };
   });
 
@@ -391,22 +410,26 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
     postSubmitMessage: config.postSubmitMessage || 'ส่งคำตอบเรียบร้อยแล้ว ขอบคุณที่ตั้งใจทำแบบทดสอบ!',
     choiceLabelType: config.choiceLabelType || 'THAI',
     choicesCount: config.choicesCount || 4,
-    totalScore: hasScaledTarget ? Math.round(Number(config.scaledMaxScore) * 100) / 100 : Math.round(rawTotal * 100) / 100,
+    totalScore: hasScaledTarget ? roundScoreTo2Decimals(Number(config.scaledMaxScore)) : roundScoreTo2Decimals(rawTotal),
     questions: publicQuestions,
   };
 
   const answerKeyPayload = {
     strictness: config.shortAnswerStrictness || 'normal',
-    scaledMaxScore: hasScaledTarget ? Math.round(Number(config.scaledMaxScore) * 100) / 100 : null,
-    questions: questions.map((q, idx) => ({
-      number: q.number,
-      type: q.type,
-      points: publicQuestions[idx]?.points || 1,
-      correctChoice: q.correctChoice || '',
-      correctChoices: q.correctChoices || [],
-      acceptedTextAnswers: q.acceptedTextAnswers || [],
-      isBonus: Boolean(config.bonusQuestions?.[q.number]),
-    })),
+    scaledMaxScore: hasScaledTarget ? roundScoreTo2Decimals(Number(config.scaledMaxScore)) : null,
+    questions: questions.map((q) => {
+      const rawPts = Number.isFinite(q.points) && q.points >= 0 ? q.points : 1;
+      return {
+        number: q.number,
+        type: q.type,
+        rawPoints: rawPts,
+        points: hasScaledTarget ? Math.round(rawPts * scaleFactor * 10000) / 10000 : rawPts,
+        correctChoice: q.correctChoice || '',
+        correctChoices: q.correctChoices || [],
+        acceptedTextAnswers: q.acceptedTextAnswers || [],
+        isBonus: Boolean(config.bonusQuestions?.[q.number]),
+      };
+    }),
   };
 
   return { examPayload, answerKeyPayload };
@@ -440,6 +463,7 @@ interface LocalStoredSession extends OnlineExamSessionRecord {
     questions: Array<{
       number: number;
       type: ExamQuestionItem['type'];
+      rawPoints?: number;
       points: number;
       correctChoice?: string;
       correctChoices?: string[];
@@ -803,7 +827,10 @@ export async function submitOnlineExamAttempt(params: {
       sectionIndex: 1,
       type: kq.type,
       prompt: '',
-      points: kq.points,
+      points:
+        typeof kq.rawPoints === 'number' && Number.isFinite(kq.rawPoints) && kq.rawPoints >= 0
+          ? kq.rawPoints
+          : kq.points,
       correctChoice: kq.correctChoice,
       correctChoices: kq.correctChoices,
       acceptedTextAnswers: kq.acceptedTextAnswers,

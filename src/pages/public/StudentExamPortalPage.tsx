@@ -14,6 +14,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
   generateCuteThaiNickname,
@@ -714,7 +715,7 @@ export function StudentExamPortalPage() {
           <div className="rounded-3xl border border-[#e5e8e1] bg-white p-5 shadow-2xs space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="rounded-full bg-[#e6f4ec] px-3 py-1 text-xs font-extrabold text-[#1c573d]">
-                ข้อ {activeQ.number} ({activeQ.points} คะแนน)
+                ข้อ {activeQ.number} ({roundScoreTo2Decimals(activeQ.points)} คะแนน)
               </span>
               <button
                 type="button"

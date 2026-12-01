@@ -268,7 +268,7 @@ export function regradeScannedResults(
     }
 
     const effective = computeEffectiveExamScore(totalScore, maxScore, config.scaledMaxScore);
-    const percentage = effective.maxScore > 0 ? Math.round((effective.totalScore / effective.maxScore) * 1000) / 10 : 0;
+    const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 1000) / 10 : 0;
     const flags: string[] = [];
     if (res.detectedExamSet && res.detectedExamSet !== config.examSet) {
       flags.push(`ตรวจพบชุดข้อสอบอัตโนมัติ: ชุด ${res.detectedExamSet}`);
@@ -285,6 +285,9 @@ export function regradeScannedResults(
     const effectiveChoiceKeys = choiceKeys;
     void effectiveChoiceKeys;
 
+    const scoreChanged =
+      effective.totalScore !== res.totalScore || effective.maxScore !== res.maxScore;
+
     return {
       ...res,
       answersDetail: updatedDetails,
@@ -296,6 +299,7 @@ export function regradeScannedResults(
       blankCount,
       multipleCount,
       flags,
+      isSavedToGradebook: scoreChanged ? false : res.isSavedToGradebook,
     };
   });
 }
@@ -560,7 +564,7 @@ export async function analyzeAnswerSheetImage(
   }
 
   const effective = computeEffectiveExamScore(totalScore, maxScore, config.scaledMaxScore);
-  const percentage = effective.maxScore > 0 ? Math.round((effective.totalScore / effective.maxScore) * 1000) / 10 : 0;
+  const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 1000) / 10 : 0;
   const avgConfidence =
     geometry.answerRows.length > 0
       ? Math.round((marginConfidenceSum / geometry.answerRows.length) * (perspectiveCorrected ? 1 : 0.85) * 100) / 100

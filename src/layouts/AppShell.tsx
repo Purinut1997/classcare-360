@@ -110,7 +110,8 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
     activeContextualGuideIndex >= 0 ? contextualGuides[activeContextualGuideIndex] : null;
   const isCurrentPageGuide = (() => {
     if (!activeContextualGuide) return false;
-    const [targetPath, targetQuery] = activeContextualGuide.href.split('?');
+    const cleanHref = activeContextualGuide.href.split('#')[0];
+    const [targetPath, targetQuery] = cleanHref.split('?');
     if (location.pathname !== targetPath) return false;
     if (!targetQuery) return true;
     const currentParams = new URLSearchParams(location.search);

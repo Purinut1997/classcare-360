@@ -362,6 +362,7 @@ function getScoreBand(
 
   if (category === 'midterm' || metadata?.exam_type === 'midterm') return 'midterm';
   if (category === 'final' || metadata?.exam_type === 'final') return 'final';
+  if (metadata?.source === 'omr_scanner' && category === 'quiz') return 'coursework';
 
   const t = title.toLowerCase();
   if (t.includes('กลางภาค') || t.includes('midterm')) return 'midterm';
@@ -381,7 +382,9 @@ function getAssessmentCategoryLabel(assessment: {
 }
 
 function formatScore(value: number) {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.round(value * 100 + 1e-9) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
 }
 
 function buildQuickScorePresets(maxScore: number): number[] {
@@ -5536,7 +5539,8 @@ export function ScoresPage({ session }: ScoresPageProps) {
                     <span className="text-xs font-black text-slate-600">คะแนนเต็ม</span>
                     <input
                       className="nexus-field mt-1.5 h-10 px-3 text-xs font-bold"
-                      min="1"
+                      min="0.05"
+                      step="any"
                       onChange={(event) => setForm((current) => ({ ...current, maxScore: event.target.value }))}
                       type="number"
                       value={form.maxScore}
@@ -5547,7 +5551,8 @@ export function ScoresPage({ session }: ScoresPageProps) {
                     <span className="text-xs font-black text-slate-600">น้ำหนักคะแนน (%)</span>
                     <input
                       className="nexus-field mt-1.5 h-10 px-3 text-xs font-bold"
-                      min="1"
+                      min="0.05"
+                      step="any"
                       onChange={(event) => setForm((current) => ({ ...current, weight: event.target.value }))}
                       type="number"
                       value={form.weight}
@@ -5858,7 +5863,8 @@ export function ScoresPage({ session }: ScoresPageProps) {
                   <span className="text-xs font-black text-slate-600">คะแนนเต็ม</span>
                   <input
                     type="number"
-                    min="1"
+                    min="0.05"
+                    step="any"
                     className="nexus-field mt-1.5 h-10 px-3 text-xs font-bold w-full"
                     value={editForm.maxScore}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, maxScore: e.target.value }))}
@@ -5870,7 +5876,8 @@ export function ScoresPage({ session }: ScoresPageProps) {
                   <span className="text-xs font-black text-slate-600">น้ำหนักคะแนน (%)</span>
                   <input
                     type="number"
-                    min="1"
+                    min="0.05"
+                    step="any"
                     className="nexus-field mt-1.5 h-10 px-3 text-xs font-bold w-full"
                     value={editForm.weight}
                     onChange={(e) => setEditForm((prev) => ({ ...prev, weight: e.target.value }))}

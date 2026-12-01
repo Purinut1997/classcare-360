@@ -40,6 +40,7 @@ import type { AppSessionContext } from '../../types/core';
 import type {
   AnswerSheetConfig,
   ExamBankTemplate,
+  ExamScoreBand,
   OmrRecordingMode,
   OmrScanOrientation,
   OmrStudentMode,
@@ -103,7 +104,12 @@ interface OmrScannerProps {
   assessments?: OmrAssessmentOption[];
   selectedAssessmentId?: string | null;
   onSelectAssessment?: (assessmentId: string | null) => void;
-  onCreateAssessment?: (params: { title: string; subjectName: string; maxScore: number }) => Promise<string | null>;
+  onCreateAssessment?: (params: {
+    title: string;
+    subjectName: string;
+    maxScore: number;
+    category?: ExamScoreBand;
+  }) => Promise<string | null>;
   onBatchSyncToGradebook?: () => Promise<void>;
   isBatchSyncing?: boolean;
   settingsRequest?: number;
@@ -245,7 +251,8 @@ export function OmrScanner({
     };
   }, [scanMethod, isCameraStarted, startCamera, stopCamera]);
 
-  const activeAssessmentId = selectedAssessmentId ?? config.assessmentId ?? null;
+  const activeAssessmentId =
+    selectedAssessmentId !== undefined ? selectedAssessmentId : config.assessmentId ?? null;
 
   const upsertScanResult = useCallback(
     (incoming: ScannedExamResult) => {
@@ -947,7 +954,8 @@ export function OmrScanner({
                     await onCreateAssessment({
                       title: config.title || `สอบ OMR ${config.subjectName || ''}`.trim(),
                       subjectName: config.subjectName || 'วิชาทั่วไป',
-                      maxScore: config.totalScore || config.totalQuestions || 20,
+                      maxScore: examReadiness.points > 0 ? examReadiness.points : config.totalScore || config.totalQuestions || 20,
+                      category: config.scoreCategory,
                     });
                   } finally {
                     setIsCreatingAssessment(false);

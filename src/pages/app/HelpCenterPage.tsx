@@ -54,7 +54,7 @@ const startSteps: Array<HelpLinkAccess & { title: string; body: string; href: st
   {
     title: '1. ตั้งค่าโรงเรียน & ผู้ลงนาม 4 ฝ่าย',
     body: 'กรอกชื่อโรงเรียน สังกัด ปีการศึกษา โลโก้ และผู้ลงนาม 4 ฝ่าย (ผอ., วิชาการ, ทะเบียน, ครูประจำชั้น) เพื่อให้ ปพ.5/ปพ.6 ประทับหัวเอกสารอัตโนมัติ',
-    href: '/app/dashboard?view=workspace-settings#workspace-profile',
+    href: '/app/dashboard?view=workspace-settings&tab=school#workspace-profile',
     allowedRoles: ownerRoles,
     moduleKey: 'support',
   },
@@ -174,7 +174,7 @@ const quickLinks: Array<HelpLinkAccess & { label: string; href: string; icon: ty
     href: '/app/dashboard?view=school-calendar',
     icon: Calendar,
     tone: 'bg-amber-600 text-white',
-    allowedRoles: reportRoles,
+    allowedRoles: teacherRoles,
     moduleKey: 'attendance',
   },
   {

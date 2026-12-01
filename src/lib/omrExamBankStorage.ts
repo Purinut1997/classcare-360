@@ -6,9 +6,25 @@ const STORAGE_KEY = 'classcare_omr_exam_bank';
 const STORAGE_DRAFT_KEY = 'classcare_omr_active_draft';
 const DISMISSED_STORAGE_KEY = 'classcare_omr_dismissed_ids';
 
-export function getDismissedExamIds(): string[] {
+export function getOmrActiveDraftStorageKey(workspaceId?: string): string {
+  return workspaceId ? `${STORAGE_DRAFT_KEY}:${workspaceId}` : STORAGE_DRAFT_KEY;
+}
+
+function getScopedBankKey(workspaceId?: string): string {
+  return workspaceId ? `${STORAGE_KEY}:${workspaceId}` : STORAGE_KEY;
+}
+
+function getScopedDismissedKey(workspaceId?: string): string {
+  return workspaceId ? `${DISMISSED_STORAGE_KEY}:${workspaceId}` : DISMISSED_STORAGE_KEY;
+}
+
+export function getDismissedExamIds(workspaceId?: string): string[] {
   try {
-    const raw = localStorage.getItem(DISMISSED_STORAGE_KEY);
+    const scopedKey = getScopedDismissedKey(workspaceId);
+    let raw = localStorage.getItem(scopedKey);
+    if (raw === null && workspaceId) {
+      raw = localStorage.getItem(DISMISSED_STORAGE_KEY);
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
@@ -17,22 +33,25 @@ export function getDismissedExamIds(): string[] {
   }
 }
 
-function saveDismissedExamIds(ids: string[]): string[] {
+function saveDismissedExamIds(ids: string[], workspaceId?: string): string[] {
   const unique = Array.from(new Set(ids)).slice(0, 100);
   try {
-    localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(unique));
+    localStorage.setItem(getScopedDismissedKey(workspaceId), JSON.stringify(unique));
   } catch {
     // ignore storage quota error
   }
   return unique;
 }
 
-function markExamDismissed(id: string): string[] {
-  return saveDismissedExamIds([...getDismissedExamIds(), id]);
+function markExamDismissed(id: string, workspaceId?: string): string[] {
+  return saveDismissedExamIds([...getDismissedExamIds(workspaceId), id], workspaceId);
 }
 
-function unmarkExamDismissed(id: string): string[] {
-  return saveDismissedExamIds(getDismissedExamIds().filter((entry) => entry !== id));
+function unmarkExamDismissed(id: string, workspaceId?: string): string[] {
+  return saveDismissedExamIds(
+    getDismissedExamIds(workspaceId).filter((entry) => entry !== id),
+    workspaceId,
+  );
 }
 
 const DEFAULT_TEMPLATES: ExamBankTemplate[] = [
@@ -125,13 +144,28 @@ const DEFAULT_TEMPLATES: ExamBankTemplate[] = [
 /**
  * Synchronously get cached templates from LocalStorage for instant rendering.
  */
-export function getExamBankTemplates(): ExamBankTemplate[] {
-  const dismissed = new Set(getDismissedExamIds());
+export function getExamBankTemplates(workspaceId?: string): ExamBankTemplate[] {
+  const dismissed = new Set(getDismissedExamIds(workspaceId));
+  const scopedKey = getScopedBankKey(workspaceId);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(scopedKey);
+    if (raw === null && workspaceId) {
+      const legacyRaw = localStorage.getItem(STORAGE_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyParsed)) {
+          const scopedSeed = legacyParsed.filter(
+            (t: ExamBankTemplate) =>
+              t && !dismissed.has(t.id) && (!t.workspaceId || t.workspaceId === workspaceId),
+          );
+          localStorage.setItem(scopedKey, JSON.stringify(scopedSeed));
+          return scopedSeed;
+        }
+      }
+    }
     if (raw === null) {
       const seeded = DEFAULT_TEMPLATES.filter((t) => !dismissed.has(t.id));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+      localStorage.setItem(scopedKey, JSON.stringify(seeded));
       return seeded;
     }
     const parsed = JSON.parse(raw);
@@ -149,6 +183,12 @@ interface DbExamTemplateRow {
   id: string;
   title: string;
   subject_name?: string | null;
+  subject_code?: string | null;
+  subject_source?: ExamBankTemplate['subjectSource'] | null;
+  score_category?: ExamBankTemplate['scoreCategory'] | null;
+  scaled_max_score?: number | null;
+  assessment_id?: string | null;
+  classroom_id?: string | null;
   school_name?: string | null;
   teacher_id?: string | null;
   teacher_name?: string | null;
@@ -169,6 +209,11 @@ interface DbExamTemplateRow {
   exam_sets?: Record<string, Record<number, string>> | null;
   answer_keys?: Record<number, string> | null;
   points_per_question?: Record<number, number> | null;
+  bonus_questions?: Record<number, boolean> | null;
+  multi_answer_keys?: Record<number, string[]> | null;
+  questions?: ExamBankTemplate['questions'] | null;
+  short_answer_strictness?: ExamBankTemplate['shortAnswerStrictness'] | null;
+  post_submit_message?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
 }
@@ -181,6 +226,15 @@ function mapDbRowToTemplate(row: DbExamTemplateRow): ExamBankTemplate {
     id: row.id,
     title: row.title,
     subjectName: row.subject_name || 'วิชาทั่วไป',
+    subjectCode: row.subject_code || undefined,
+    subjectSource: row.subject_source || undefined,
+    scoreCategory: row.score_category || undefined,
+    scaledMaxScore:
+      row.scaled_max_score !== null && row.scaled_max_score !== undefined
+        ? Number(row.scaled_max_score)
+        : undefined,
+    assessmentId: row.assessment_id !== undefined ? row.assessment_id : undefined,
+    classroomId: row.classroom_id !== undefined ? row.classroom_id : undefined,
     schoolName: row.school_name || undefined,
     teacherId: row.teacher_id || undefined,
     teacherName: row.teacher_name || undefined,
@@ -201,6 +255,11 @@ function mapDbRowToTemplate(row: DbExamTemplateRow): ExamBankTemplate {
     examSets: row.exam_sets || {},
     answerKeys: row.answer_keys || {},
     pointsPerQuestion: row.points_per_question || {},
+    bonusQuestions: row.bonus_questions || undefined,
+    multiAnswerKeys: row.multi_answer_keys || undefined,
+    questions: Array.isArray(row.questions) && row.questions.length > 0 ? row.questions : undefined,
+    shortAnswerStrictness: row.short_answer_strictness || undefined,
+    postSubmitMessage: row.post_submit_message || undefined,
     savedAt: row.updated_at || row.created_at || new Date().toISOString(),
   };
 }
@@ -213,13 +272,13 @@ export async function fetchCloudExamTemplates(
   workspaceId?: string,
   profileId?: string
 ): Promise<ExamBankTemplate[]> {
-  const localTemplates = getExamBankTemplates();
+  const localTemplates = getExamBankTemplates(workspaceId);
   if (!isSupabaseReady || !supabase) {
     return localTemplates;
   }
 
   const cloudTemplates: ExamBankTemplate[] = [];
-  let dismissedIds = getDismissedExamIds();
+  let dismissedIds = getDismissedExamIds(workspaceId);
 
   // Strategy 1: Dedicated omr_exam_templates table (filtered to teacher's own exams or shared exams)
   if (workspaceId) {
@@ -255,7 +314,7 @@ export async function fetchCloudExamTemplates(
       const meta = (prof?.metadata as Record<string, unknown>) || {};
       if (Array.isArray(meta.omr_dismissed_ids)) {
         const cloudDismissed = meta.omr_dismissed_ids.filter((id): id is string => typeof id === 'string');
-        dismissedIds = saveDismissedExamIds([...dismissedIds, ...cloudDismissed]);
+        dismissedIds = saveDismissedExamIds([...dismissedIds, ...cloudDismissed], workspaceId);
       }
       if (Array.isArray(meta.omr_exam_bank) && meta.omr_exam_bank.length > 0) {
         (meta.omr_exam_bank as ExamBankTemplate[]).forEach((item: ExamBankTemplate) => {
@@ -277,6 +336,7 @@ export async function fetchCloudExamTemplates(
               scoreCategory: dbItem.scoreCategory || item.scoreCategory,
               scaledMaxScore: dbItem.scaledMaxScore !== undefined ? dbItem.scaledMaxScore : item.scaledMaxScore,
               assessmentId: dbItem.assessmentId !== undefined ? dbItem.assessmentId : item.assessmentId,
+              classroomId: dbItem.classroomId !== undefined ? dbItem.classroomId : item.classroomId,
             };
           }
         });
@@ -315,6 +375,7 @@ export async function fetchCloudExamTemplates(
       scoreCategory: t.scoreCategory || prev.scoreCategory,
       scaledMaxScore: t.scaledMaxScore !== undefined ? t.scaledMaxScore : prev.scaledMaxScore,
       assessmentId: t.assessmentId !== undefined ? t.assessmentId : prev.assessmentId,
+      classroomId: t.classroomId !== undefined ? t.classroomId : prev.classroomId,
     } : t);
   });
 
@@ -324,7 +385,7 @@ export async function fetchCloudExamTemplates(
 
   // Update local cache
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    localStorage.setItem(getScopedBankKey(workspaceId), JSON.stringify(merged));
   } catch {
     // ignore quota error
   }
@@ -340,15 +401,15 @@ export async function saveCloudExamTemplate(
   overrides?: Partial<ExamBankTemplate>,
   session?: AppSessionContext | null
 ): Promise<ExamBankTemplate> {
-  const currentTemplates = getExamBankTemplates();
+  const effectiveWorkspaceId = overrides?.workspaceId || session?.workspace?.id || undefined;
+  const currentTemplates = getExamBankTemplates(effectiveWorkspaceId);
   const templateId = overrides?.id || config.id || `bank_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const nextDismissedIds = unmarkExamDismissed(templateId);
+  const nextDismissedIds = unmarkExamDismissed(templateId, effectiveWorkspaceId);
 
   const examSets = { ...(config.examSets || {}) };
   const currentSet = config.examSet || '01';
   examSets[currentSet] = { ...config.answerKeys };
 
-  const effectiveWorkspaceId = overrides?.workspaceId || session?.workspace?.id || undefined;
   const effectiveTeacherId = overrides?.teacherId || session?.profile?.id || config.teacherId || undefined;
   const effectiveTeacherName = overrides?.teacherName || session?.profile?.displayName || config.teacherName || 'ครูผู้สอน';
 
@@ -361,6 +422,7 @@ export async function saveCloudExamTemplate(
     scoreCategory: overrides?.scoreCategory ?? config.scoreCategory,
     scaledMaxScore: overrides?.scaledMaxScore !== undefined ? overrides.scaledMaxScore : config.scaledMaxScore,
     assessmentId: overrides?.assessmentId !== undefined ? overrides.assessmentId : config.assessmentId,
+    classroomId: overrides?.classroomId !== undefined ? overrides.classroomId : config.classroomId,
     schoolName: overrides?.schoolName || config.schoolName || session?.workspace?.name,
     teacherId: effectiveTeacherId,
     teacherName: effectiveTeacherName,
@@ -399,7 +461,7 @@ export async function saveCloudExamTemplate(
     updatedList = [newTemplate, ...currentTemplates];
   }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList));
+    localStorage.setItem(getScopedBankKey(effectiveWorkspaceId), JSON.stringify(updatedList));
   } catch (e) {
     console.warn('[ExamBank] Failed to persist template to localStorage:', e);
   }
@@ -409,10 +471,11 @@ export async function saveCloudExamTemplate(
     // 2.1 Insert/Upsert into omr_exam_templates table
     if (effectiveWorkspaceId) {
       try {
-        await supabase.from('omr_exam_templates').upsert({
+        const legacyPayload = {
           id: templateId,
           workspace_id: effectiveWorkspaceId,
           teacher_id: effectiveTeacherId || null,
+          classroom_id: newTemplate.classroomId || null,
           title: newTemplate.title,
           subject_name: newTemplate.subjectName,
           academic_year: newTemplate.academicYear,
@@ -433,7 +496,33 @@ export async function saveCloudExamTemplate(
           points_per_question: newTemplate.pointsPerQuestion,
           is_shared_to_school: newTemplate.isSharedToSchool,
           updated_at: new Date().toISOString(),
-        });
+        };
+
+        const fullPayload = {
+          ...legacyPayload,
+          subject_code: newTemplate.subjectCode || null,
+          subject_source: newTemplate.subjectSource || null,
+          score_category: newTemplate.scoreCategory || null,
+          scaled_max_score:
+            newTemplate.scaledMaxScore !== undefined && newTemplate.scaledMaxScore !== null
+              ? newTemplate.scaledMaxScore
+              : null,
+          assessment_id:
+            newTemplate.assessmentId && /^[0-9a-f]{8}-/i.test(newTemplate.assessmentId)
+              ? newTemplate.assessmentId
+              : null,
+          bonus_questions: newTemplate.bonusQuestions || {},
+          multi_answer_keys: newTemplate.multiAnswerKeys || {},
+          questions: newTemplate.questions || [],
+          short_answer_strictness: newTemplate.shortAnswerStrictness || 'normal',
+          post_submit_message: newTemplate.postSubmitMessage || null,
+        };
+
+        const upsertRes = await supabase.from('omr_exam_templates').upsert(fullPayload);
+        if (upsertRes.error) {
+          // Graceful Expand-and-Contract fallback if migration 0102 isn't applied yet
+          await supabase.from('omr_exam_templates').upsert(legacyPayload);
+        }
       } catch {
         // Table might not be pushed yet
       }
@@ -468,6 +557,13 @@ export async function saveCloudExamTemplate(
                 ...config,
                 id: templateId,
                 title: newTemplate.title,
+                subjectName: newTemplate.subjectName,
+                subjectCode: newTemplate.subjectCode,
+                subjectSource: newTemplate.subjectSource,
+                scoreCategory: newTemplate.scoreCategory,
+                scaledMaxScore: newTemplate.scaledMaxScore,
+                assessmentId: newTemplate.assessmentId,
+                classroomId: newTemplate.classroomId,
                 answerKeys: newTemplate.answerKeys,
                 examSets: newTemplate.examSets,
               },
@@ -497,7 +593,8 @@ export function saveExamBankTemplate(
   );
 
   // Return synchronous result immediately for UI responsiveness
-  const currentTemplates = getExamBankTemplates();
+  const effectiveWorkspaceId = overrides?.workspaceId || session?.workspace?.id || undefined;
+  const currentTemplates = getExamBankTemplates(effectiveWorkspaceId);
   const templateId = overrides?.id || `bank_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const examSets = { ...(config.examSets || {}) };
   const currentSet = config.examSet || '01';
@@ -512,10 +609,11 @@ export function saveExamBankTemplate(
     scoreCategory: overrides?.scoreCategory ?? config.scoreCategory,
     scaledMaxScore: overrides?.scaledMaxScore !== undefined ? overrides.scaledMaxScore : config.scaledMaxScore,
     assessmentId: overrides?.assessmentId !== undefined ? overrides.assessmentId : config.assessmentId,
+    classroomId: overrides?.classroomId !== undefined ? overrides.classroomId : config.classroomId,
     schoolName: overrides?.schoolName || config.schoolName,
     teacherId: overrides?.teacherId || config.teacherId,
     teacherName: overrides?.teacherName || config.teacherName || 'ครูผู้สอน',
-    workspaceId: overrides?.workspaceId,
+    workspaceId: effectiveWorkspaceId,
     isSharedToSchool: overrides?.isSharedToSchool ?? true,
     academicYear: overrides?.academicYear || config.academicYear || '2568',
     term: overrides?.term || config.term || '1',
@@ -549,7 +647,7 @@ export function saveExamBankTemplate(
     updatedList = [newTemplate, ...currentTemplates];
   }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList));
+    localStorage.setItem(getScopedBankKey(effectiveWorkspaceId), JSON.stringify(updatedList));
   } catch (e) {
     console.error('[ExamBank] Failed to persist template:', e);
   }
@@ -563,7 +661,8 @@ export function syncActiveExamIntoBankLocal(
   config: AnswerSheetConfig,
   session?: AppSessionContext | null
 ): ExamBankTemplate[] {
-  const currentTemplates = getExamBankTemplates();
+  const effectiveWorkspaceId = session?.workspace?.id || undefined;
+  const currentTemplates = getExamBankTemplates(effectiveWorkspaceId);
   const existingIdx = currentTemplates.findIndex((t) => t.id === config.id);
   if (existingIdx < 0) return currentTemplates;
 
@@ -581,10 +680,11 @@ export function syncActiveExamIntoBankLocal(
     scoreCategory: config.scoreCategory !== undefined ? config.scoreCategory : existing.scoreCategory,
     scaledMaxScore: config.scaledMaxScore !== undefined ? config.scaledMaxScore : existing.scaledMaxScore,
     assessmentId: config.assessmentId !== undefined ? config.assessmentId : existing.assessmentId,
+    classroomId: config.classroomId !== undefined ? config.classroomId : existing.classroomId,
     schoolName: config.schoolName || existing.schoolName || session?.workspace?.name,
     teacherId: config.teacherId || existing.teacherId || session?.profile?.id,
     teacherName: config.teacherName || existing.teacherName || session?.profile?.displayName,
-    workspaceId: existing.workspaceId || session?.workspace?.id,
+    workspaceId: existing.workspaceId || effectiveWorkspaceId,
     academicYear: config.academicYear || existing.academicYear || '2568',
     term: config.term || existing.term || '1',
     roomName: config.roomName ?? existing.roomName,
@@ -611,7 +711,7 @@ export function syncActiveExamIntoBankLocal(
   const nextList = [...currentTemplates];
   nextList[existingIdx] = updatedTemplate;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    localStorage.setItem(getScopedBankKey(effectiveWorkspaceId), JSON.stringify(nextList));
   } catch (e) {
     console.warn('[ExamBank] Failed to auto-sync exam to localStorage:', e);
   }
@@ -625,19 +725,24 @@ export async function deleteCloudExamTemplate(
   id: string,
   session?: AppSessionContext | null
 ): Promise<ExamBankTemplate[]> {
-  const nextDismissedIds = markExamDismissed(id);
-  const current = getExamBankTemplates();
+  const effectiveWorkspaceId = session?.workspace?.id || undefined;
+  const nextDismissedIds = markExamDismissed(id, effectiveWorkspaceId);
+  const current = getExamBankTemplates(effectiveWorkspaceId);
   const filtered = current.filter((t) => t.id !== id);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+    localStorage.setItem(getScopedBankKey(effectiveWorkspaceId), JSON.stringify(filtered));
   } catch (e) {
     console.error('[ExamBank] Failed to save after delete:', e);
   }
 
   if (isSupabaseReady && supabase) {
-    // Delete from table
+    // Delete from table (with workspace scope guard)
     try {
-      await supabase.from('omr_exam_templates').delete().eq('id', id);
+      let query = supabase.from('omr_exam_templates').delete().eq('id', id);
+      if (effectiveWorkspaceId) {
+        query = query.eq('workspace_id', effectiveWorkspaceId);
+      }
+      await query;
     } catch {
       // ignore
     }
@@ -680,19 +785,20 @@ export function deleteExamBankTemplate(
   id: string,
   session?: AppSessionContext | null
 ): ExamBankTemplate[] {
+  const effectiveWorkspaceId = session?.workspace?.id || undefined;
   deleteCloudExamTemplate(id, session).catch(() => {});
-  const current = getExamBankTemplates();
+  const current = getExamBankTemplates(effectiveWorkspaceId);
   const filtered = current.filter((t) => t.id !== id);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+    localStorage.setItem(getScopedBankKey(effectiveWorkspaceId), JSON.stringify(filtered));
   } catch (e) {
     console.error('[ExamBank] Failed to save after delete:', e);
   }
   return filtered;
 }
 
-export function toggleShareExamBankTemplate(id: string): ExamBankTemplate[] {
-  const current = getExamBankTemplates();
+export function toggleShareExamBankTemplate(id: string, workspaceId?: string): ExamBankTemplate[] {
+  const current = getExamBankTemplates(workspaceId);
   const updated = current.map((item) => {
     if (item.id === id) {
       return { ...item, isSharedToSchool: !item.isSharedToSchool };
@@ -700,7 +806,7 @@ export function toggleShareExamBankTemplate(id: string): ExamBankTemplate[] {
     return item;
   });
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(getScopedBankKey(workspaceId), JSON.stringify(updated));
   } catch (e) {
     console.error('[ExamBank] Failed to update share status:', e);
   }
@@ -715,9 +821,10 @@ export async function saveCloudActiveDraft(
   config: AnswerSheetConfig,
   session?: AppSessionContext | null
 ): Promise<void> {
+  const effectiveWorkspaceId = session?.workspace?.id || undefined;
   // 1. Local storage
   try {
-    localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(config));
+    localStorage.setItem(getOmrActiveDraftStorageKey(effectiveWorkspaceId), JSON.stringify(config));
   } catch {
     // ignore
   }
@@ -791,7 +898,8 @@ export function exportExamBankToJson(templatesToExport?: ExamBankTemplate[]): vo
 export function importExamBankFromJson(
   jsonString: string,
   teacherId?: string,
-  teacherName?: string
+  teacherName?: string,
+  workspaceId?: string
 ): { success: boolean; count: number; error?: string } {
   try {
     const parsed = JSON.parse(jsonString);
@@ -799,7 +907,7 @@ export function importExamBankFromJson(
       return { success: false, count: 0, error: 'รูปแบบไฟล์ไม่ถูกต้อง (ต้องเป็นรายการชุดข้อสอบ JSON Array)' };
     }
 
-    const current = getExamBankTemplates();
+    const current = getExamBankTemplates(workspaceId);
     const existingIds = new Set(current.map((t) => t.id));
     let addedCount = 0;
 
@@ -810,6 +918,7 @@ export function importExamBankFromJson(
           item.id = `bank_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         }
         item.savedAt = item.savedAt || new Date().toISOString();
+        if (workspaceId && !item.workspaceId) item.workspaceId = workspaceId;
         if (teacherId && !item.teacherId) {
           item.teacherId = teacherId;
           item.teacherName = teacherName || item.teacherName;
@@ -820,7 +929,7 @@ export function importExamBankFromJson(
       }
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    localStorage.setItem(getScopedBankKey(workspaceId), JSON.stringify(merged));
     return { success: true, count: addedCount };
   } catch (e: unknown) {
     return {

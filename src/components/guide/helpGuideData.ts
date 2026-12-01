@@ -113,7 +113,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
   {
     id: 'omr-vision-3',
     title: 'ตรวจข้อสอบกระดาษ OMR Vision 3.0',
-    shortDesc: 'สแกนกล้องหรืออัปโหลดภาพ รองรับกระดาษยับ เอียง ~45° และนิ้วบังมุมที่ 4',
+    shortDesc: 'สแกนกล้องหรืออัปโหลดภาพ รองรับลดทอนคะแนน ทศนิยม 2 ตำแหน่ง กระดาษยับ และนิ้วบังมุม',
     category: 'exam_omr',
     categoryLabel: 'ข้อสอบ & OMR',
     icon: ScanLine,
@@ -121,8 +121,8 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     illustration: 'omr-scanner',
     steps: [
       {
-        title: 'เลือกชุดข้อสอบหรือตั้งเฉลยด่วน',
-        detail: 'เข้าเมนู "ตรวจข้อสอบ (OMR)" เลือกรายวิชา/ชุดข้อสอบจากคลัง หรือวางเฉลยแบบ Quick Paste เช่น "1ก 2ข 3ฟรี" ได้ทันที',
+        title: 'เลือกชุดข้อสอบจากคลังหรือตั้งเฉลยด่วน',
+        detail: 'เข้าเมนู "ตรวจข้อสอบ (OMR)" สลับชุดข้อสอบในคลัง หรือวางเฉลยแบบ Quick Paste เช่น "1.ก 2.ข 3.ค" (กดปุ่ม "ฟรี" ที่ข้อนั้นหากเป็นข้อแจกฟรี)',
         highlightLabel: 'แถบเลือกชุดข้อสอบ & เฉลย',
       },
       {
@@ -131,28 +131,28 @@ export const HELP_GUIDES: HelpGuideItem[] = [
         highlightLabel: 'กรอบเล็ง 4 มุม & ช่องนำเข้าภาพ',
       },
       {
-        title: 'ระบบแก้เอียง กู้คืนมุมบัง และแก้กระดาษยับ',
-        detail: 'Vision 3.0 จับเป้าวงกลมซ้อน 4 มุม แก้เอียงสูงสุด ~45°, กู้คืนมุมที่ 4 เมื่อนิ้ว/เงาบัง และปรับแนวกระดาษยับเป็นคลื่นรายแถวอัตโนมัติ',
+        title: 'ระบบแก้เอียง กู้คืนมุมบัง และคำนวณคะแนนลดทอน',
+        detail: 'Vision 3.0 จับเป้า 4 มุม แก้เอียง ~45° ปรับแนวกระดาษยับ และคำนวณคะแนนลดทอนอัตโนมัติ (ปัดทศนิยมครึ่งขึ้นไม่เกิน 2 ตำแหน่ง เช่น 25/30 ข้อ → 4.17/5 คะแนน)',
         highlightLabel: 'OMR Vision 3.0 Engine',
       },
       {
-        title: 'ทวนข้อสงสัย & ส่งลงสมุดคะแนน ปพ.5',
-        detail: 'ตรวจเฉพาะข้อที่ระบบไฮไลต์สีเหลือง (หรือกดให้ Gemini AI ช่วยตรวจซ้ำ) แล้วกดบันทึกคะแนนเข้า ปพ.5 จริงในคลิกเดียว',
+        title: 'ทวนข้อสงสัย & กดบันทึกลงสมุดคะแนน ปพ.5 อัตโนมัติ',
+        detail: 'ตรวจเฉพาะข้อที่ระบบไฮไลต์สีเหลือง (หรือกดให้ Gemini AI ช่วยตรวจซ้ำ) แล้วกดยืนยัน คะแนนจะซิงก์เข้าช่อง ปพ.5 ที่เชื่อมไว้ทันที',
         highlightLabel: 'แผงทวนผล & ส่งคะแนนเข้า ปพ.5',
       },
     ],
     proTip: 'หากกระดาษคำตอบยับมากหรือแสงเงาจัด ให้วางบนพื้นเรียบและให้เห็นเป้ามุมอย่างน้อย 3 จาก 4 มุม ระบบจะกู้คืนมุมที่ 4 ให้อัตโนมัติ',
     cta: 'เปิดตรวจข้อสอบ OMR',
-    href: '/app/dashboard?view=omr-scanner',
-    tags: ['omr', 'vision', 'ตรวจข้อสอบ', 'สแกน', 'กระดาษยับ', 'นิ้วบังมุม', 'ข้อฟรี', 'qr handoff', 'กล้องมือถือ'],
+    href: '/app/dashboard?view=omr-scanner&omrTab=scanner',
+    tags: ['omr', 'vision', 'ตรวจข้อสอบ', 'สแกน', 'กระดาษยับ', 'นิ้วบังมุม', 'ข้อฟรี', 'ลดทอนคะแนน', 'ทศนิยม', 'qr handoff'],
     allowedRoles: teacherRoles,
     moduleKey: 'scores',
     isNew: true,
   },
   {
     id: 'exam-studio-3way',
-    title: 'สตูดิโอข้อสอบ 3 ทาง: OMR · สอบมือถือ · ควิซสด',
-    shortDesc: 'สร้างข้อสอบครั้งเดียว ใช้งานได้ทั้งกระดาษ สอบออนไลน์มือถือ และควิซสด PIN 6 หลัก',
+    title: 'คลังหลายชุด + สตูดิโอ 3 ทาง & ลดทอนคะแนนเข้า ปพ.5',
+    shortDesc: 'สร้าง/ทำสำเนา/ลบได้หลายชุด เลือกวิชาจากตารางสอน เชื่อม ปพ.5 และกำหนดคะแนนลดทอนรายข้อ',
     category: 'exam_omr',
     categoryLabel: 'ข้อสอบ & OMR',
     icon: Sparkles,
@@ -160,19 +160,19 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     illustration: 'exam-studio',
     steps: [
       {
-        title: 'เลือกโหมดตั้งเฉลยด่วน หรือพิมพ์โจทย์เต็ม',
-        detail: 'มีไฟล์ข้อสอบเดิมเลือก "ตั้งเฉลยด่วน OMR" (วาง 1ก 2ข) หรือเลือก "พิมพ์โจทย์เต็ม" เพื่อออกข้อสอบครบชุดพร้อมตัวเลือก',
-        highlightLabel: 'แถบสลับโหมดสตูดิโอ',
+        title: 'สร้างหลายชุด ทำสำเนา หรือลบถาวรจากคลัง',
+        detail: 'กด "+ สร้างชุดใหม่" เลือกรายวิชาจากตารางสอน (เชื่อมช่องคะแนน ปพ.5 อัตโนมัติตามช่วง ระหว่างเรียน/กลางภาค/ปลายภาค) หรือเลือกสร้างวิชาเองเป็นข้อสอบอิสระ',
+        highlightLabel: 'คลังข้อสอบหลายชุด & เลือกวิชา',
       },
       {
-        title: 'ใส่โจทย์ กำหนดข้อฟรี หรือให้ AI ช่วยร่าง',
-        detail: 'รองรับปรนัย 4–5 ตัวเลือก, คำตอบสั้น 3 ระดับ, เฉลยได้หลายข้อ และกำหนด "ข้อแจกฟรี" ที่ทุกคำตอบได้คะแนน',
-        highlightLabel: 'ตัวแก้ไขโจทย์ & เงื่อนไขคะแนน',
+        title: 'กำหนดคะแนนรายข้อ (0.25/0.5) & ลดทอนคะแนนเต็ม',
+        detail: 'ตั้งคะแนนทศนิยมรายข้อ หรือกำหนดเป้าหมายคะแนนเต็มหลังลดทอน (เช่น ข้อสอบ 30 ข้อ ลดเหลือ 5 คะแนน) รองรับปรนัย 3–5 ตัวเลือก คำตอบสั้น และข้อแจกฟรี',
+        highlightLabel: 'กำหนดคะแนนรายข้อ & ลดทอนคะแนน',
       },
       {
-        title: 'ตรวจความพร้อม & บันทึกลงคลังข้อสอบ',
-        detail: 'ระบบตรวจสอบจำนวนข้อ ตัวเลือก และเฉลยให้ครบถ้วน พร้อมปุ่มบันทึกลง Exam Bank เพื่อเปิดใช้ซ้ำได้ทุกภาคเรียน',
-        highlightLabel: 'ปุ่มตรวจความพร้อม & คลังข้อสอบ',
+        title: 'บันทึกอัตโนมัติ (Auto-Save) พร้อมใช้ข้ามอุปกรณ์',
+        detail: 'ทุกการแก้เฉลย คะแนนรายข้อ และค่าลดทอนจะบันทึกอัตโนมัติลงคลังข้อสอบและซิงก์เข้าคลาวด์ทันที',
+        highlightLabel: 'สถานะ Auto-Save & คลาวด์',
       },
       {
         title: 'เลือกปล่อย 3 ทางในคลิกเดียว',
@@ -183,7 +183,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     proTip: 'เปิดควิซสดหรือสอบมือถือให้นักเรียนเข้าผ่าน /exam โดยไม่ต้องสมัครสมาชิก เพียงกรอก PIN 6 หลักและเลือกชื่อ/เลขที่ตนเอง',
     cta: 'เปิดสตูดิโอข้อสอบ',
     href: '/app/dashboard?view=omr-scanner&omrTab=studio',
-    tags: ['studio', 'hybrid exam', 'live quiz', 'ควิซสด', 'สอบออนไลน์', 'pin', 'exam', 'พิมพ์โจทย์'],
+    tags: ['studio', 'hybrid exam', 'live quiz', 'ควิซสด', 'สอบออนไลน์', 'pin', 'exam bank', 'ลดทอนคะแนน', 'ตารางสอน'],
     allowedRoles: teacherRoles,
     moduleKey: 'scores',
     isNew: true,
@@ -200,7 +200,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     steps: [
       {
         title: 'กำหนดจำนวนข้อ ตัวเลือก และชุดข้อสอบ',
-        detail: 'ไปที่แท็บ "พิมพ์กระดาษ" เลือกจำนวนข้อ 1–100 ข้อ, 4 หรือ 5 ตัวเลือก และรหัสชุดข้อสอบ 01–04 กันลอก',
+        detail: 'ไปที่แท็บ "พิมพ์กระดาษ" เลือกจำนวนข้อ 1–100 ข้อ, 3–5 ตัวเลือก และรหัสชุดข้อสอบ 01–04 กันลอก',
         highlightLabel: 'แผงตั้งค่าโครงสร้าง OMR',
       },
       {
@@ -254,7 +254,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
       },
       {
         title: 'ส่งออก CSV หรือซิงก์เข้าสมุดคะแนน ปพ.5',
-        detail: 'กดดาวน์โหลดไฟล์ CSV (ปลอดภัยจากการแทรกสูตร) หรือเลือกวิชา/ช่องคะแนนเพื่อโอนคะแนนเข้าสมุดเกรดจริงทันที',
+        detail: 'กดดาวน์โหลดไฟล์ CSV (ปลอดภัยจากการแทรกสูตร) หรือเลือกช่องคะแนนในแท็บ "2. จัดสอบ & ตรวจ" เพื่อโอนคะแนนเข้าสมุดเกรดจริงได้ทันที',
         highlightLabel: 'ปุ่ม Export CSV & ส่งเข้า ปพ.5',
       },
     ],
@@ -416,7 +416,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     ],
     proTip: 'ทุกคำตอบของน้องแคร์ AI ยึดตามสิทธิ์ห้องเรียนของผู้ใช้ (RLS) ครูประจำวิชาจะเห็นเฉพาะห้องและวิชาที่ตนเองรับผิดชอบ',
     cta: 'ตั้งค่า Gemini API Key',
-    href: '/app/dashboard?view=workspace-settings',
+    href: '/app/dashboard?view=workspace-settings&tab=ai',
     tags: ['น้องแคร์', 'chatbot', 'gemini', 'api key', 'proxy', 'ai', 'ผู้ช่วยครู'],
     allowedRoles: teacherRoles,
     moduleKey: 'support',
@@ -572,7 +572,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     cta: 'เปิดปฏิทินโรงเรียน',
     href: '/app/dashboard?view=school-calendar',
     tags: ['calendar', 'school-calendar', 'ปฏิทินโรงเรียน', 'ตารางสอน', 'วันหยุด', 'วันสอบ'],
-    allowedRoles: reportRoles,
+    allowedRoles: teacherRoles,
     moduleKey: 'attendance',
   },
   {
@@ -1115,7 +1115,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     ],
     proTip: 'หากท่านดูแลมากกว่า 1 โรงเรียน หรือมีโรงเรียนทดลอง สามารถสลับได้ตลอดเวลาที่เมนู "เปลี่ยนโรงเรียน" (/app/select-workspace)',
     cta: 'เปิดตั้งค่าโรงเรียน & สมาชิก',
-    href: '/app/dashboard?view=workspace-settings#workspace-members',
+    href: '/app/dashboard?view=workspace-settings&tab=members#workspace-members',
     tags: ['workspace', 'members', 'roles', 'เชิญครู', 'ผู้ลงนาม', 'โลโก้', 'rls', 'สิทธิ์'],
     allowedRoles: ownerRoles,
     moduleKey: 'support',
@@ -1153,7 +1153,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     ],
     proTip: 'การใช้ BYOS (Bring Your Own Storage) ช่วยให้โรงเรียนควบคุมความเป็นส่วนตัวและโควตาพื้นที่เก็บภาพถ่ายระยะยาวได้เอง 100%',
     cta: 'ตั้งค่าคลังหลักฐาน Drive',
-    href: '/app/dashboard?view=workspace-settings',
+    href: '/app/dashboard?view=workspace-settings&tab=storage',
     tags: ['google drive', 'byos', 'หลักฐาน', 'webp', 'รูปเยี่ยมบ้าน', 'storage'],
     allowedRoles: ownerRoles,
     moduleKey: 'support',
@@ -1271,7 +1271,7 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     cta: 'เปิดศูนย์ Data Quality',
     href: '/app/dashboard?view=students&studentView=quality',
     tags: ['faq', 'ปัญหา', 'นักเรียนไม่ขึ้น', 'omr ไม่ชัด', 'แก้ไม่ได้', 'ลบไม่ได้', 'troubleshooting'],
-    allowedRoles: teacherRoles,
+    allowedRoles: reportRoles,
     moduleKey: 'students',
   },
 ];
@@ -1297,14 +1297,14 @@ export const VIEW_GUIDE_IDS: Record<string, string[]> = {
   'daily-brief': ['today-overview-brief', 'official-reports-porpor', 'attendance-homeroom-subject'],
   'school-calendar': ['schedule-calendar', 'attendance-homeroom-subject'],
   'import-export': ['dmc-import-quality', 'data-safety-audit-package', 'troubleshooting-common'],
-  'data-safety': ['data-safety-audit-package', 'dmc-import-quality', 'period-locks-academic-year'],
+  'data-safety': ['data-safety-audit-package', 'dmc-import-quality', 'period-locks-academic-year', 'troubleshooting-common'],
   notifications: ['automation-telegram-alerts', 'parent-qr-portal-leave'],
-  'workspace-settings': ['school-profile-members', 'google-drive-byos', 'ai-nong-care-gemini', 'parent-qr-portal-leave'],
-  'period-locks': ['period-locks-academic-year', 'academic-hub-promotion', 'data-safety-audit-package'],
+  'workspace-settings': ['school-profile-members', 'google-drive-byos', 'ai-nong-care-gemini', 'parent-qr-portal-leave', 'troubleshooting-common'],
+  'period-locks': ['period-locks-academic-year', 'academic-hub-promotion', 'data-safety-audit-package', 'troubleshooting-common'],
   'academic-year': ['period-locks-academic-year', 'academic-hub-promotion', 'school-profile-members'],
   setup: ['school-profile-members', 'data-safety-audit-package', 'troubleshooting-common'],
   audit: ['data-safety-audit-package', 'period-locks-academic-year', 'school-profile-members'],
-  package: ['data-safety-audit-package', 'school-profile-members'],
+  package: ['data-safety-audit-package', 'school-profile-members', 'troubleshooting-common'],
   'superadmin-dashboard': ['data-safety-audit-package', 'school-profile-members', 'troubleshooting-common'],
 };
 
@@ -1332,7 +1332,7 @@ export function getContextualGuidesForView(
 
   if (activeView === 'omr-scanner') {
     const omrTab = params.get('omrTab');
-    if (omrTab === 'studio') promoteId('exam-studio-3way');
+    if (omrTab === 'studio' || omrTab === 'live') promoteId('exam-studio-3way');
     else if (omrTab === 'designer') promoteId('omr-sheet-print');
     else if (omrTab === 'analysis') promoteId('omr-item-analysis');
   } else if (activeView === 'students') {

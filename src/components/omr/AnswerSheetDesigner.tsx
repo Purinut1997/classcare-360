@@ -37,7 +37,9 @@ import {
   ClipboardList,
   Zap,
 } from 'lucide-react';
+import type { AppSessionContext } from '../../types/core';
 import type { AnswerSheetConfig, AnswerSheetLayout, ChoiceLabelType, StudentIdFormat, ExamBankTemplate } from '../../types/omr';
+import { computeEffectiveExamScore, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import { CHOICE_KEYS_ABCD, generateSyntheticFilledSheet, getChoiceLabel } from '../../lib/omrEngine';
 import {
   buildDefaultQuestionsFromOmrConfig,
@@ -76,6 +78,7 @@ interface AnswerSheetDesignerProps {
   scannedResultsCount?: number;
   onRegradeScanned?: () => void;
   embeddedInUnifiedShell?: boolean;
+  session?: AppSessionContext | null;
   onTemplatesChanged?: () => void;
 }
 
@@ -93,6 +96,7 @@ export function AnswerSheetDesigner({
   scannedResultsCount = 0,
   onRegradeScanned,
   embeddedInUnifiedShell = false,
+  session,
   onTemplatesChanged,
 }: AnswerSheetDesignerProps) {
   const [activeSubTab, setActiveSubTab] = useState<'settings' | 'answer_key' | 'preview'>(initialSubTab);
@@ -105,7 +109,9 @@ export function AnswerSheetDesigner({
 
   // Exam Bank & Modal State
   const [showExamBankModal, setShowExamBankModal] = useState(false);
-  const [bankTemplates, setBankTemplates] = useState<ExamBankTemplate[]>(() => getExamBankTemplates());
+  const [bankTemplates, setBankTemplates] = useState<ExamBankTemplate[]>(() =>
+    getExamBankTemplates(workspaceId),
+  );
 
   const effectiveTeacherId = teacherId || config.teacherId || 'teacher_demo_01';
   const effectiveTeacherName = teacherName || config.teacherName || 'ครูผู้สอน';
@@ -144,8 +150,8 @@ export function AnswerSheetDesigner({
 
   // Load templates on mount & open
   useEffect(() => {
-    setBankTemplates(getExamBankTemplates());
-  }, []);
+    setBankTemplates(getExamBankTemplates(workspaceId));
+  }, [workspaceId]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -164,12 +170,16 @@ export function AnswerSheetDesigner({
     }
     updated.examSets = currentExamSets;
 
-    // Recalculate total score
-    let totalScore = 0;
+    // Recalculate effective total score while respecting scaledMaxScore & 2-decimal precision
+    let rawTotalScore = 0;
     for (let q = 1; q <= updated.totalQuestions; q++) {
-      totalScore += updated.pointsPerQuestion[q] ?? 1;
+      rawTotalScore += updated.pointsPerQuestion[q] ?? 1;
     }
-    updated.totalScore = totalScore;
+    updated.totalScore = computeEffectiveExamScore(
+      rawTotalScore,
+      rawTotalScore,
+      updated.scaledMaxScore,
+    ).maxScore;
 
     // Keep authored questions synchronized whenever keys, points, question count, or choices count change
     if (
@@ -444,7 +454,7 @@ export function AnswerSheetDesigner({
     updateConfig({
       pointsPerQuestion: {
         ...config.pointsPerQuestion,
-        [questionNumber]: Math.max(0.5, point),
+        [questionNumber]: Math.max(0.05, roundScoreTo2Decimals(point)),
       },
     });
   };
@@ -476,15 +486,19 @@ export function AnswerSheetDesigner({
 
   // Exam Bank Modal Handlers
   const handleSaveCurrentToBank = async () => {
-    const saved = await saveCloudExamTemplate(config, {
-      title: saveTitle.trim() || config.title,
-      academicYear: saveYear,
-      term: saveTerm,
-      teacherId: effectiveTeacherId,
-      teacherName: config.teacherName || effectiveTeacherName,
-      workspaceId: workspaceId,
-      isSharedToSchool: saveSharedToSchool,
-    });
+    const saved = await saveCloudExamTemplate(
+      config,
+      {
+        title: saveTitle.trim() || config.title,
+        academicYear: saveYear,
+        term: saveTerm,
+        teacherId: effectiveTeacherId,
+        teacherName: config.teacherName || effectiveTeacherName,
+        workspaceId: workspaceId,
+        isSharedToSchool: saveSharedToSchool,
+      },
+      session,
+    );
     const updated = await fetchCloudExamTemplates(workspaceId, effectiveTeacherId);
     setBankTemplates(updated);
     onTemplatesChanged?.();
@@ -492,7 +506,7 @@ export function AnswerSheetDesigner({
   };
 
   const handleToggleShare = (templateId: string) => {
-    const updated = toggleShareExamBankTemplate(templateId);
+    const updated = toggleShareExamBankTemplate(templateId, workspaceId);
     setBankTemplates(updated);
     onTemplatesChanged?.();
     showToast('ปรับสถานะการแชร์ข้อสอบเข้าคลังส่วนกลางแล้ว');
@@ -501,8 +515,15 @@ export function AnswerSheetDesigner({
   const handleLoadFromBank = (template: ExamBankTemplate) => {
     const loadedConfig: AnswerSheetConfig = {
       ...config,
+      id: template.id,
       title: template.title,
       subjectName: template.subjectName,
+      subjectCode: template.subjectCode,
+      subjectSource: template.subjectSource,
+      scoreCategory: template.scoreCategory,
+      scaledMaxScore: template.scaledMaxScore ?? null,
+      assessmentId: template.assessmentId ?? null,
+      classroomId: template.classroomId ?? null,
       schoolName: template.schoolName || config.schoolName,
       teacherId: template.teacherId || effectiveTeacherId,
       teacherName: template.teacherName || effectiveTeacherName,
@@ -521,6 +542,11 @@ export function AnswerSheetDesigner({
       examSets: template.examSets || { [template.examSet || '01']: template.answerKeys },
       answerKeys: template.answerKeys,
       pointsPerQuestion: template.pointsPerQuestion,
+      questions: template.questions || [],
+      bonusQuestions: template.bonusQuestions || {},
+      multiAnswerKeys: template.multiAnswerKeys || {},
+      shortAnswerStrictness: template.shortAnswerStrictness || config.shortAnswerStrictness,
+      postSubmitMessage: template.postSubmitMessage || config.postSubmitMessage,
     };
 
     updateConfig(loadedConfig);
@@ -530,7 +556,7 @@ export function AnswerSheetDesigner({
 
   const handleDeleteFromBank = async (templateId: string, title: string) => {
     if (!confirm(`คุณต้องการลบชุดข้อสอบ "${title}" ออกจากคลังใช่หรือไม่?`)) return;
-    const remaining = await deleteCloudExamTemplate(templateId);
+    const remaining = await deleteCloudExamTemplate(templateId, session ?? (workspaceId ? ({ workspace: { id: workspaceId } } as AppSessionContext) : undefined));
     setBankTemplates(remaining);
     onTemplatesChanged?.();
     showToast(`ลบชุดข้อสอบออกจากคลังแล้ว`);
@@ -609,7 +635,7 @@ export function AnswerSheetDesigner({
     const newPoints: Record<number, number> = {};
     for (let q = 1; q <= preset.totalQuestions; q++) {
       newKeys[q] = config.answerKeys[q] || choices[(q - 1) % choices.length];
-      newPoints[q] = config.pointsPerQuestion[q] || 1;
+      newPoints[q] = config.pointsPerQuestion[q] ?? 1;
     }
 
     const currentSet = config.examSet || '01';
@@ -1518,9 +1544,18 @@ export function AnswerSheetDesigner({
                 <button
                   type="button"
                   onClick={async () => {
-                    await saveCloudExamTemplate(config, undefined);
+                    await saveCloudExamTemplate(
+                      config,
+                      {
+                        workspaceId,
+                        teacherId: effectiveTeacherId,
+                        teacherName: effectiveTeacherName,
+                      },
+                      session,
+                    );
                     const updated = await fetchCloudExamTemplates(workspaceId, effectiveTeacherId);
                     setBankTemplates(updated);
+                    onTemplatesChanged?.();
                     showToast(`บันทึกชุดข้อสอบและเฉลย "${config.title}" ลงคลังข้อสอบและคลาวด์เรียบร้อยแล้ว`);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#1C342B] px-3.5 py-1.5 text-xs font-black text-white shadow-2xs hover:bg-[#152821] transition active:scale-95"
@@ -1707,12 +1742,17 @@ export function AnswerSheetDesigner({
                       <div className="flex items-center gap-1">
                         <input
                           type="number"
-                          min="0.5"
-                          max="10"
-                          step="0.5"
+                          min="0.05"
+                          max="100"
+                          step="0.05"
                           value={point}
-                          onChange={(e) => handlePointWeightChange(qNum, parseFloat(e.target.value) || 1)}
-                          className="w-11 rounded-lg border border-slate-200 bg-white px-1 py-1 text-center text-xs font-bold text-slate-800 outline-none focus:border-cyan-500"
+                          onChange={(e) => {
+                            const n = parseFloat(e.target.value);
+                            if (Number.isFinite(n) && n >= 0.05) {
+                              handlePointWeightChange(qNum, n);
+                            }
+                          }}
+                          className="w-12 rounded-lg border border-slate-200 bg-white px-1 py-1 text-center text-xs font-bold text-slate-800 outline-none focus:border-cyan-500"
                           title="คะแนนเต็มของข้อนี้"
                         />
                         <span className="text-[10px] text-slate-500">ค.</span>
