@@ -506,7 +506,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       teacherName: template.teacherName || session?.profile?.displayName,
       academicYear: template.academicYear,
       term: template.term,
-      isUniversalRoom: template.isUniversalRoom !== false,
+      isUniversalRoom: resolvedRoom ? false : template.isUniversalRoom !== false,
       roomName: resolvedRoom?.name || template.roomName || '',
       totalQuestions: template.totalQuestions,
       choicesCount: template.choicesCount,
@@ -942,6 +942,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       ...prev,
       classroomId: nextRoomId || null,
       roomName: nextRoom?.name || '',
+      isUniversalRoom: !nextRoom,
       assessmentId:
         prev.classroomId && prev.classroomId !== (nextRoomId || null) ? null : prev.assessmentId,
     }));
@@ -1531,6 +1532,60 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setConfig(synced);
   };
 
+  const handleSettingsTotalQuestionsChange = (nextCount: number) => {
+    const safeCount = Math.max(1, Math.min(100, Math.round(nextCount)));
+    const existingQuestions = buildDefaultQuestionsFromOmrConfig(config);
+    if (safeCount === config.totalQuestions && existingQuestions.length === safeCount) return;
+
+    if (safeCount < existingQuestions.length) {
+      const removedAuthored = existingQuestions
+        .slice(safeCount)
+        .filter((q) => Boolean(q.prompt?.trim()) && !/^ข้อที่\s+\d+\s*\(/.test(q.prompt.trim()));
+      if (
+        removedAuthored.length > 0 &&
+        !window.confirm(
+          `การลดจำนวนข้อจาก ${existingQuestions.length} เหลือ ${safeCount} ข้อ จะลบโจทย์ที่พิมพ์ไว้แล้ว ${removedAuthored.length} ข้อท้ายชุด ยืนยันหรือไม่?`,
+        )
+      ) {
+        return;
+      }
+    }
+
+    const resized =
+      existingQuestions.length > safeCount
+        ? existingQuestions.slice(0, safeCount)
+        : [
+            ...existingQuestions,
+            ...Array.from({ length: safeCount - existingQuestions.length }, (_, idx) => {
+              const num = existingQuestions.length + idx + 1;
+              const choicesLen = config.choicesCount || 4;
+              return {
+                id: `q-${num}`,
+                number: num,
+                sectionIndex: 1 as const,
+                type: 'single_choice' as const,
+                prompt: `ข้อที่ ${num} (${config.subjectName || 'วิชาทั่วไป'})`,
+                choices: Array.from(
+                  { length: choicesLen },
+                  (__, cIdx) => `ตัวเลือก ${getChoiceDisplayLabel(config.choiceLabelType, cIdx)}`,
+                ),
+                correctChoice: (config.answerKeys?.[num] || 'A').toUpperCase(),
+                points: config.pointsPerQuestion?.[num] ?? 1,
+              };
+            }),
+          ];
+
+    const synced = syncQuestionsToOmrConfig(
+      {
+        ...config,
+        totalQuestions: safeCount,
+        layout: safeCount <= 60 ? config.layout : 'single_full',
+      },
+      resized,
+    );
+    setConfig(synced);
+  };
+
   const handleCreateNewExam = async (
     startMode: StudioEditorMode,
     customMeta?: {
@@ -1616,7 +1671,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         scaledMaxScore,
         examDate: todayDate,
         roomName: effectiveRoom?.name || '',
-        isUniversalRoom: true,
+        isUniversalRoom: !effectiveRoom,
         instructions: 'ใช้ดินสอดำ 2B ฝนในวงกลมตัวเลือกที่ถูกต้องที่สุดเพียงข้อเดียว',
         postSubmitMessage: '',
         themeColor: 'slate',
@@ -2956,6 +3011,31 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     className="mt-1 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
                   />
                 </label>
+              </div>
+
+              <div className="border-t border-[#eff1ec] pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-[#1f2924]">จำนวนข้อสอบทั้งชุด</p>
+                  <span className="rounded-full bg-[#eaf5ef] px-2.5 py-0.5 text-[11px] font-extrabold text-[#1c573d]">
+                    {config.totalQuestions} ข้อ
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-4 gap-1.5">
+                  {[10, 15, 20, 30, 40, 50, 60, 100].map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => handleSettingsTotalQuestionsChange(cnt)}
+                      className={`h-8 rounded-full border text-xs font-extrabold transition ${
+                        config.totalQuestions === cnt
+                          ? 'border-[#2f7d5b] bg-[#2f7d5b] text-white'
+                          : 'border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861] hover:bg-[#eff3ec]'
+                      }`}
+                    >
+                      {cnt} ข้อ
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="border-t border-[#eff1ec] pt-4">

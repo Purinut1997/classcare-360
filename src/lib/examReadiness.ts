@@ -134,13 +134,40 @@ export function canAutoSaveOmrResult(result: ScannedExamResult, hasAssessment: b
 }
 
 /** Reject incomplete AI output instead of silently inventing questions or answers. */
-export function parseAiExamQuestions(value: unknown, requestedCount: number, seed = Date.now()): ExamQuestionItem[] {
-  if (!Array.isArray(value) || value.length !== requestedCount) throw new Error('AI ส่งจำนวนข้อไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่');
+export function parseAiExamQuestions(
+  value: unknown,
+  requestedCount: number,
+  seed = Date.now(),
+  choicesCount: 3 | 4 | 5 = 4,
+): ExamQuestionItem[] {
+  if (!Array.isArray(value) || value.length !== requestedCount) {
+    throw new Error('AI ส่งจำนวนข้อไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่');
+  }
   return value.map((raw, index) => {
     const row = raw as Record<string, unknown> | null;
-    if (!row || typeof row.prompt !== 'string' || !row.prompt.trim() || !Array.isArray(row.choices) || row.choices.length !== 4 || row.choices.some((choice) => typeof choice !== 'string' || !choice.trim()) || !Number.isInteger(row.correctIndex) || Number(row.correctIndex) < 0 || Number(row.correctIndex) > 3 || (row.points !== undefined && (typeof row.points !== 'number' || !Number.isFinite(row.points) || row.points <= 0))) {
+    if (
+      !row ||
+      typeof row.prompt !== 'string' ||
+      !row.prompt.trim() ||
+      !Array.isArray(row.choices) ||
+      row.choices.length !== choicesCount ||
+      row.choices.some((choice) => typeof choice !== 'string' || !choice.trim()) ||
+      !Number.isInteger(row.correctIndex) ||
+      Number(row.correctIndex) < 0 ||
+      Number(row.correctIndex) >= choicesCount ||
+      (row.points !== undefined && (typeof row.points !== 'number' || !Number.isFinite(row.points) || row.points <= 0))
+    ) {
       throw new Error(`ข้อ ${index + 1} จาก AI มีโจทย์ ตัวเลือก เฉลย หรือคะแนนไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่`);
     }
-    return { id: `ai-${seed}-${index}`, number: index + 1, sectionIndex: 1, type: 'single_choice', prompt: row.prompt.trim(), choices: (row.choices as string[]).map((choice) => choice.trim()), correctChoice: 'ABCD'[Number(row.correctIndex)], points: row.points === undefined ? 1 : Number(row.points) };
+    return {
+      id: `ai-${seed}-${index}`,
+      number: index + 1,
+      sectionIndex: 1,
+      type: 'single_choice',
+      prompt: row.prompt.trim(),
+      choices: (row.choices as string[]).map((choice) => choice.trim()),
+      correctChoice: 'ABCDE'[Number(row.correctIndex)] || 'A',
+      points: row.points === undefined ? 1 : Number(row.points),
+    };
   });
 }

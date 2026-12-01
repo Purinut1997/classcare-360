@@ -133,7 +133,7 @@ export function ExamAuthoringStudio({
   const [activeQuestionId, setActiveQuestionId] = useState<string>('');
   const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
   const [aiTopic, setAiTopic] = useState('');
-  const [aiCount, setAiCount] = useState(10);
+  const [aiCount, setAiCount] = useState(() => Math.max(1, Math.min(60, config.totalQuestions || 20)));
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
   const [shortAnswerDraft, setShortAnswerDraft] = useState<Record<string, string>>({});
@@ -148,6 +148,10 @@ export function ExamAuthoringStudio({
   useEffect(() => {
     setEditorMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    setAiCount(Math.max(1, Math.min(60, config.totalQuestions || 20)));
+  }, [config.id, config.totalQuestions]);
 
   const questions = useMemo<ExamQuestionItem[]>(
     () => buildDefaultQuestionsFromOmrConfig(config),
@@ -206,6 +210,17 @@ export function ExamAuthoringStudio({
     if (safeCount === questions.length) return;
 
     if (safeCount < questions.length) {
+      const removedAuthored = questions
+        .slice(safeCount)
+        .filter((q) => Boolean(q.prompt?.trim()) && !/^ข้อที่\s+\d+\s*\(/.test(q.prompt.trim()));
+      if (
+        removedAuthored.length > 0 &&
+        !window.confirm(
+          `การลดจำนวนข้อจาก ${questions.length} เหลือ ${safeCount} ข้อ จะลบโจทย์ที่พิมพ์ไว้แล้ว ${removedAuthored.length} ข้อท้ายชุด ยืนยันหรือไม่?`,
+        )
+      ) {
+        return;
+      }
       commitQuestions(questions.slice(0, safeCount));
       return;
     }
@@ -521,42 +536,67 @@ export function ExamAuthoringStudio({
 
   const handleGenerateWithAi = async () => {
     const topicText = aiTopic.trim() || config.subjectName || 'ความรู้ทั่วไป';
-    const count = Math.max(1, Math.min(20, Math.trunc(aiCount) || 5));
+    const count = Math.max(1, Math.min(60, Math.trunc(aiCount) || config.totalQuestions || 10));
+    const targetChoiceCount = (config.choicesCount === 3 || config.choicesCount === 5 ? config.choicesCount : 4) as 3 | 4 | 5;
+    const choiceLabelArray = ['ก', 'ข', 'ค', 'ง', 'จ'].slice(0, targetChoiceCount);
     setIsGeneratingAi(true);
     setAiMessage(null);
 
     try {
       const aiCfg = await getEffectiveAiConfig(session);
       if (aiCfg.apiKey) {
-        const raw = await callGeminiPrompt({
-          apiKey: aiCfg.apiKey,
-          model: aiCfg.model,
-          responseJson: true,
-          prompt: `สร้างข้อสอบปรนัย 4 ตัวเลือก จำนวน ${count} ข้อ สำหรับวิชา "${config.subjectName}" หัวข้อ "${topicText}" ระดับประถม-มัธยม
+        const allGenerated: ExamQuestionItem[] = [];
+        const batchSize = 20;
+        const batchCountTotal = Math.ceil(count / batchSize);
+
+        for (let batchIdx = 0; batchIdx < batchCountTotal; batchIdx += 1) {
+          const remaining = count - allGenerated.length;
+          const batchTarget = Math.min(batchSize, remaining);
+          const avoidContext =
+            allGenerated.length > 0
+              ? `\nห้ามซ้ำกับโจทย์ที่ผ่านมา: ${allGenerated
+                  .slice(-10)
+                  .map((q) => q.prompt)
+                  .join(' | ')}`
+              : '';
+          const raw = await callGeminiPrompt({
+            apiKey: aiCfg.apiKey,
+            model: aiCfg.model,
+            responseJson: true,
+            prompt: `สร้างข้อสอบปรนัย ${targetChoiceCount} ตัวเลือก จำนวน ${batchTarget} ข้อ สำหรับวิชา "${config.subjectName}" หัวข้อ "${topicText}" ระดับประถม-มัธยม${avoidContext}
 ตอบเป็น JSON array เท่านั้น รูปแบบ:
-[{"prompt":"คำถาม","choices":["ก","ข","ค","ง"],"correctIndex":0,"points":1}]
-โดย choices ไม่ต้องใส่ ก. ข. นำหน้า และ correctIndex เป็นเลข 0-3`,
-        });
-
-        const jsonMatch = raw.match(/\[[\s\S]*\]/);
-        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw) as Array<{
-          prompt?: string;
-          choices?: string[];
-          correctIndex?: number;
-          points?: number;
-        }>;
-
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const generated = parseAiExamQuestions(parsed, count);
-          commitQuestions(generated, {
-            title: config.title || `แบบทดสอบเรื่อง ${topicText}`,
+[{"prompt":"คำถาม","choices":${JSON.stringify(choiceLabelArray)},"correctIndex":0,"points":1}]
+โดย choices ต้องมีครบ ${targetChoiceCount} ตัวเลือก และไม่ต้องใส่ ก. ข. นำหน้า ส่วน correctIndex เป็นเลข 0-${targetChoiceCount - 1}`,
           });
-          setAiMessage(`สร้างข้อสอบเรื่อง "${topicText}" จำนวน ${generated.length} ข้อสำเร็จ!`);
-          setIsAiDrawerOpen(false);
-          setEditorMode('write');
-          return;
+
+          const jsonMatch = raw.match(/\[[\s\S]*\]/);
+          const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw) as Array<{
+            prompt?: string;
+            choices?: string[];
+            correctIndex?: number;
+            points?: number;
+          }>;
+
+          const parsedBatch = parseAiExamQuestions(
+            parsed,
+            batchTarget,
+            Date.now() + batchIdx * 100,
+            targetChoiceCount,
+          );
+          allGenerated.push(...parsedBatch);
         }
-        throw new Error('AI ส่งรูปแบบข้อสอบไม่ครบ กรุณาลองใหม่ งานเดิมยังอยู่');
+
+        const renumbered = allGenerated.map((item, idx) => ({
+          ...item,
+          number: idx + 1,
+        }));
+        commitQuestions(renumbered, {
+          title: config.title || `แบบทดสอบเรื่อง ${topicText}`,
+        });
+        setAiMessage(`สร้างข้อสอบเรื่อง "${topicText}" จำนวน ${renumbered.length} ข้อสำเร็จ!`);
+        setIsAiDrawerOpen(false);
+        setEditorMode('write');
+        return;
       }
 
       const fallbackItems: ExamQuestionItem[] = Array.from({ length: count }, (_, idx) => ({
@@ -565,13 +605,13 @@ export function ExamAuthoringStudio({
         sectionIndex: 1,
         type: 'single_choice',
         prompt: `ข้อที่ ${idx + 1}: จงเลือกคำตอบที่ถูกต้องเกี่ยวกับ "${topicText}"`,
-        choices: ['คำตอบที่ 1', 'คำตอบที่ 2', 'คำตอบที่ 3', 'คำตอบที่ 4'],
+        choices: Array.from({ length: targetChoiceCount }, (_, cIdx) => `คำตอบที่ ${cIdx + 1}`),
         correctChoice: 'A',
         points: 1,
       }));
       commitQuestions(fallbackItems);
       setAiMessage(
-        'สร้างโครงสร้างข้อสอบเบื้องต้นให้เรียบร้อย (ตั้งค่า Gemini API Key ในหน้าตั้งค่าเพื่อให้ AI คิดโจทย์อัตโนมัติ)',
+        `สร้างโครงสร้างข้อสอบเบื้องต้น ${count} ข้อให้เรียบร้อย (ตั้งค่า Gemini API Key ในหน้าตั้งค่าเพื่อให้ AI คิดโจทย์อัตโนมัติ)`,
       );
       setIsAiDrawerOpen(false);
       setEditorMode('write');
@@ -835,18 +875,34 @@ export function ExamAuthoringStudio({
                 className="mt-1.5 h-10 w-full rounded-full border border-[#dfd3fb] bg-white px-4 text-xs font-semibold text-[#1f2924] outline-none focus:border-[#7c3aed]"
               />
             </div>
-            <div className="w-28">
-              <label className="block text-[11px] font-bold text-[#6d28d9]">จำนวนข้อ</label>
+            <div className="w-40">
+              <label className="block text-[11px] font-bold text-[#6d28d9]">
+                จำนวนข้อ (ชุดนี้ {config.totalQuestions} ข้อ)
+              </label>
               <select
                 value={aiCount}
                 onChange={(e) => setAiCount(Number(e.target.value))}
                 className="mt-1.5 h-10 w-full rounded-full border border-[#dfd3fb] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none"
               >
-                {[5, 10, 15, 20].map((n) => (
-                  <option key={n} value={n}>
-                    {n} ข้อ
-                  </option>
-                ))}
+                {Array.from(
+                  new Set([
+                    5,
+                    10,
+                    15,
+                    20,
+                    25,
+                    30,
+                    40,
+                    50,
+                    Math.max(1, Math.min(60, config.totalQuestions || 20)),
+                  ]),
+                )
+                  .sort((a, b) => a - b)
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {n} ข้อ{n === config.totalQuestions ? ' (ตามชุดสอบ)' : ''}
+                    </option>
+                  ))}
               </select>
             </div>
             <button
@@ -1182,9 +1238,24 @@ export function ExamAuthoringStudio({
                   คลิกเลขข้อเพื่อกระโดดไปแก้ไข
                 </p>
               </div>
-              <span className="rounded-full bg-[#eaf5ef] px-2 py-0.5 text-[11px] font-extrabold text-[#1c573d]">
-                {questions.length} ข้อ
-              </span>
+              <select
+                aria-label="เปลี่ยนจำนวนข้อสอบ"
+                value={[10, 15, 20, 25, 30, 40, 50, 60].includes(questions.length) ? questions.length : 'custom'}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0) handleSetQuestionCount(v);
+                }}
+                className="h-7 cursor-pointer rounded-full bg-[#eaf5ef] px-2.5 text-[11px] font-extrabold text-[#1c573d] outline-none"
+              >
+                {[10, 15, 20, 25, 30, 40, 50, 60].map((n) => (
+                  <option key={n} value={n}>
+                    {n} ข้อ
+                  </option>
+                ))}
+                {![10, 15, 20, 25, 30, 40, 50, 60].includes(questions.length) ? (
+                  <option value="custom">{questions.length} ข้อ</option>
+                ) : null}
+              </select>
             </div>
 
             <div className="mt-3.5 space-y-3.5">

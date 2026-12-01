@@ -237,6 +237,47 @@ interface DbExamTemplateRow {
 }
 
 /**
+ * Merge two versions of the same ExamBankTemplate safely without letting an older
+ * metadata `questions` array overwrite a newer record with a different `totalQuestions`.
+ */
+function mergeTemplateRecords(primary: ExamBankTemplate, secondary: ExamBankTemplate): ExamBankTemplate {
+  const primaryTime = Date.parse(primary.savedAt || '') || 0;
+  const secondaryTime = Date.parse(secondary.savedAt || '') || 0;
+  const newer = secondaryTime > primaryTime ? secondary : primary;
+  const older = newer === primary ? secondary : primary;
+
+  const olderChoiceCount = Array.isArray(older.questions)
+    ? older.questions.filter((q) => q.type === 'single_choice' || q.type === 'multiple_choice').length
+    : 0;
+  const olderQuestionsMatchCount =
+    Array.isArray(older.questions) &&
+    older.questions.length > 0 &&
+    (older.totalQuestions === newer.totalQuestions ||
+      olderChoiceCount === newer.totalQuestions ||
+      older.questions.length === newer.totalQuestions);
+
+  return {
+    ...newer,
+    questions: newer.questions?.length
+      ? newer.questions
+      : olderQuestionsMatchCount
+        ? older.questions
+        : undefined,
+    bonusQuestions: newer.bonusQuestions || older.bonusQuestions,
+    multiAnswerKeys: newer.multiAnswerKeys || older.multiAnswerKeys,
+    shortAnswerStrictness: newer.shortAnswerStrictness || older.shortAnswerStrictness,
+    postSubmitMessage: newer.postSubmitMessage || older.postSubmitMessage,
+    subjectCode: newer.subjectCode || older.subjectCode,
+    subjectSource: newer.subjectSource || older.subjectSource,
+    scoreCategory: newer.scoreCategory || older.scoreCategory,
+    scaledMaxScore: newer.scaledMaxScore !== undefined ? newer.scaledMaxScore : older.scaledMaxScore,
+    assessmentId: newer.assessmentId !== undefined ? newer.assessmentId : older.assessmentId,
+    classroomId: newer.classroomId !== undefined ? newer.classroomId : older.classroomId,
+    roomName: newer.roomName !== undefined ? newer.roomName : older.roomName,
+  };
+}
+
+/**
  * Transform DB row from omr_exam_templates into frontend ExamBankTemplate.
  */
 function mapDbRowToTemplate(row: DbExamTemplateRow): ExamBankTemplate {
@@ -342,23 +383,8 @@ export async function fetchCloudExamTemplates(
           if (existingIdx < 0) {
             cloudTemplates.push(item);
           } else {
-            // Preserve rich authored fields stored in profile metadata when DB row doesn't carry them
-            const dbItem = cloudTemplates[existingIdx];
-            cloudTemplates[existingIdx] = {
-              ...dbItem,
-              questions: dbItem.questions?.length ? dbItem.questions : item.questions,
-              bonusQuestions: dbItem.bonusQuestions || item.bonusQuestions,
-              multiAnswerKeys: dbItem.multiAnswerKeys || item.multiAnswerKeys,
-              shortAnswerStrictness: dbItem.shortAnswerStrictness || item.shortAnswerStrictness,
-              postSubmitMessage: dbItem.postSubmitMessage || item.postSubmitMessage,
-              subjectCode: dbItem.subjectCode || item.subjectCode,
-              subjectSource: dbItem.subjectSource || item.subjectSource,
-              scoreCategory: dbItem.scoreCategory || item.scoreCategory,
-              scaledMaxScore: dbItem.scaledMaxScore !== undefined ? dbItem.scaledMaxScore : item.scaledMaxScore,
-              assessmentId: dbItem.assessmentId !== undefined ? dbItem.assessmentId : item.assessmentId,
-              classroomId: dbItem.classroomId !== undefined ? dbItem.classroomId : item.classroomId,
-              roomName: dbItem.roomName !== undefined ? dbItem.roomName : item.roomName,
-            };
+            // Preserve rich authored fields safely without stale count mismatch
+            cloudTemplates[existingIdx] = mergeTemplateRecords(cloudTemplates[existingIdx], item);
           }
         });
       }
@@ -384,21 +410,7 @@ export async function fetchCloudExamTemplates(
   cloudTemplates.forEach((t) => {
     if (dismissedSet.has(t.id)) return;
     const prev = templateMap.get(t.id);
-    templateMap.set(t.id, prev ? {
-      ...t,
-      questions: t.questions?.length ? t.questions : prev.questions,
-      bonusQuestions: t.bonusQuestions || prev.bonusQuestions,
-      multiAnswerKeys: t.multiAnswerKeys || prev.multiAnswerKeys,
-      shortAnswerStrictness: t.shortAnswerStrictness || prev.shortAnswerStrictness,
-      postSubmitMessage: t.postSubmitMessage || prev.postSubmitMessage,
-      subjectCode: t.subjectCode || prev.subjectCode,
-      subjectSource: t.subjectSource || prev.subjectSource,
-      scoreCategory: t.scoreCategory || prev.scoreCategory,
-      scaledMaxScore: t.scaledMaxScore !== undefined ? t.scaledMaxScore : prev.scaledMaxScore,
-      assessmentId: t.assessmentId !== undefined ? t.assessmentId : prev.assessmentId,
-      classroomId: t.classroomId !== undefined ? t.classroomId : prev.classroomId,
-      roomName: t.roomName !== undefined ? t.roomName : prev.roomName,
-    } : t);
+    templateMap.set(t.id, prev ? mergeTemplateRecords(t, prev) : t);
   });
 
   const merged = Array.from(templateMap.values()).sort(

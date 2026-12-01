@@ -275,14 +275,11 @@ export function gradeExamAnswers(
 }
 
 export function buildDefaultQuestionsFromOmrConfig(config: AnswerSheetConfig): ExamQuestionItem[] {
-  if (Array.isArray(config.questions) && config.questions.length > 0) {
-    return config.questions;
-  }
-
   const count = Math.max(1, Math.min(100, Number(config.totalQuestions || 10)));
   const choicesLen = config.choicesCount || 4;
-  return Array.from({ length: count }, (_, idx) => {
-    const num = idx + 1;
+
+  const makeDefaultChoiceQuestion = (num: number): ExamQuestionItem => {
+    const idx = num - 1;
     const multi = (config.multiAnswerKeys?.[num] || []).map((k) => k.trim().toUpperCase()).filter(Boolean);
     const key = (multi[0] || config.answerKeys?.[num] || normalizeChoiceKey(idx % choicesLen)).toUpperCase();
     const rawPt = config.pointsPerQuestion?.[num];
@@ -309,7 +306,36 @@ export function buildDefaultQuestionsFromOmrConfig(config: AnswerSheetConfig): E
       correctChoice: key,
       points: pts,
     };
-  });
+  };
+
+  if (Array.isArray(config.questions) && config.questions.length > 0) {
+    const choiceQs = config.questions.filter(
+      (q) => q.type === 'single_choice' || q.type === 'multiple_choice',
+    );
+    const nonChoiceQs = config.questions.filter(
+      (q) => q.type !== 'single_choice' && q.type !== 'multiple_choice',
+    );
+    if (choiceQs.length === count) {
+      return config.questions;
+    }
+
+    let reconciledChoiceQs: ExamQuestionItem[];
+    if (choiceQs.length > count) {
+      reconciledChoiceQs = choiceQs.slice(0, count);
+    } else {
+      const extra = Array.from({ length: count - choiceQs.length }, (_, idx) =>
+        makeDefaultChoiceQuestion(choiceQs.length + idx + 1),
+      );
+      reconciledChoiceQs = [...choiceQs, ...extra];
+    }
+
+    return [...reconciledChoiceQs, ...nonChoiceQs].map((q, idx) => ({
+      ...q,
+      number: idx + 1,
+    }));
+  }
+
+  return Array.from({ length: count }, (_, idx) => makeDefaultChoiceQuestion(idx + 1));
 }
 
 export function syncQuestionsToOmrConfig(

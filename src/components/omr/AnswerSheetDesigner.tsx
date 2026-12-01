@@ -149,6 +149,7 @@ export function AnswerSheetDesigner({
   const [showStudentPrintPicker, setShowStudentPrintPicker] = useState(false);
   const [studentPrintSearch, setStudentPrintSearch] = useState('');
   const [multiKeyEnabledQuestions, setMultiKeyEnabledQuestions] = useState<Record<number, boolean>>({});
+  const [customCountDraft, setCustomCountDraft] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -363,11 +364,28 @@ export function AnswerSheetDesigner({
   };
 
   const handleTotalQuestionsChange = (count: number) => {
+    const safeCount = Math.max(1, Math.min(100, Math.round(count)));
+    if (safeCount === config.totalQuestions) return;
+
+    if (safeCount < config.totalQuestions && Array.isArray(config.questions)) {
+      const removedAuthored = config.questions
+        .filter((q) => q.number > safeCount)
+        .filter((q) => Boolean(q.prompt?.trim()) && !/^ข้อที่\s+\d+\s*\(/.test(q.prompt.trim()));
+      if (
+        removedAuthored.length > 0 &&
+        !window.confirm(
+          `การลดจำนวนข้อจาก ${config.totalQuestions} เหลือ ${safeCount} ข้อ จะลบโจทย์ที่พิมพ์ไว้แล้ว ${removedAuthored.length} ข้อท้ายชุด ยืนยันหรือไม่?`,
+        )
+      ) {
+        return;
+      }
+    }
+
     const currentKeys = { ...config.answerKeys };
     const currentPoints = { ...config.pointsPerQuestion };
     const choices = CHOICE_KEYS_ABCD.slice(0, config.choicesCount);
 
-    for (let q = 1; q <= count; q++) {
+    for (let q = 1; q <= safeCount; q++) {
       if (!currentKeys[q]) {
         currentKeys[q] = choices[(q - 1) % choices.length];
       }
@@ -377,10 +395,10 @@ export function AnswerSheetDesigner({
     }
 
     updateConfig({
-      totalQuestions: count,
+      totalQuestions: safeCount,
       answerKeys: currentKeys,
       pointsPerQuestion: currentPoints,
-      layout: count <= 60 ? config.layout : 'single_full',
+      layout: safeCount <= 60 ? config.layout : 'single_full',
     });
   };
 
@@ -678,44 +696,70 @@ export function AnswerSheetDesigner({
       {/* Compact Soft Bento Preset & Subtab Bar when embedded in Unified Shell */}
       {embeddedInUnifiedShell ? (
         <div className="print:hidden omr-no-print exam-bento-card p-3.5 space-y-3">
-          {/* Quick 1-Click Paper Presets */}
+          {/* Linked Question Count + Non-Destructive Paper Size Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1f2924] mr-1">
-                <Sparkles size={14} className="text-[#c7741a]" aria-hidden="true" />
-                แม่แบบด่วน:
-              </span>
-              {[
-                { totalQuestions: 20, layout: 'eco_half' as AnswerSheetLayout, label: '20 ข้อ (ครึ่ง A4)' },
-                { totalQuestions: 30, layout: 'single_full' as AnswerSheetLayout, label: '30 ข้อ (กลางภาค)' },
-                { totalQuestions: 60, layout: 'single_full' as AnswerSheetLayout, label: '60 ข้อ (2 คอลัมน์)' },
-                { totalQuestions: 100, layout: 'single_full' as AnswerSheetLayout, label: '100 ข้อ (4 คอลัมน์)' },
-              ].map((preset) => {
-                const isSelected =
-                  config.totalQuestions === preset.totalQuestions && config.layout === preset.layout;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() =>
-                      applyQuickPreset({
-                        totalQuestions: preset.totalQuestions,
-                        layout: preset.layout,
-                        choicesCount: 4,
-                        choiceLabelType: config.choiceLabelType || 'THAI',
-                        label: preset.label,
-                      })
-                    }
-                    className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
-                      isSelected
-                        ? 'border-[#bfe0cd] bg-[#eaf5ef] text-[#1c573d]'
-                        : 'border-[#e5e8e1] bg-[#fafbf9] text-[#5c6861] hover:border-[#bfe0cd] hover:bg-white'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                title="ซิงก์ตรงกับจำนวนข้อในแท็บ 1. เตรียมข้อสอบ"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#bfe0cd] bg-[#eaf5ef] px-3 text-xs font-extrabold text-[#1c573d]"
+              >
+                <span>จำนวนข้อตามชุดสอบ:</span>
+                <select
+                  aria-label="จำนวนข้อสอบของกระดาษคำตอบ"
+                  value={
+                    [10, 15, 20, 25, 30, 40, 50, 60, 100].includes(config.totalQuestions)
+                      ? config.totalQuestions
+                      : 'custom'
+                  }
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) handleTotalQuestionsChange(v);
+                  }}
+                  className="cursor-pointer bg-transparent font-extrabold text-[#1c573d] outline-none"
+                >
+                  {[10, 15, 20, 25, 30, 40, 50, 60, 100].map((n) => (
+                    <option key={n} value={n}>
+                      {n} ข้อ
+                    </option>
+                  ))}
+                  {![10, 15, 20, 25, 30, 40, 50, 60, 100].includes(config.totalQuestions) ? (
+                    <option value="custom">{config.totalQuestions} ข้อ</option>
+                  ) : null}
+                </select>
+              </div>
+
+              <div className="inline-flex items-center gap-1 rounded-full border border-[#e5e8e1] bg-[#fafbf9] p-0.5 text-xs font-bold">
+                <span className="pl-2.5 pr-1 text-[11px] font-bold text-[#5c6861]">ขนาดกระดาษ:</span>
+                <button
+                  type="button"
+                  disabled={config.totalQuestions > 60}
+                  title={
+                    config.totalQuestions > 60
+                      ? 'กระดาษครึ่ง A4 รองรับได้สูงสุด 60 ข้อ'
+                      : 'ประหยัดกระดาษ 2 ชุดต่อ A4 1 แผ่น (จำนวนข้อไม่เปลี่ยน)'
+                  }
+                  onClick={() => updateConfig({ layout: 'eco_half' })}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                    config.layout === 'eco_half'
+                      ? 'bg-[#2f7d5b] text-white'
+                      : 'text-[#5c6861] hover:text-[#1f2924]'
+                  }`}
+                >
+                  ครึ่งแผ่น A4 (2 ใบ/แผ่น)
+                </button>
+                <button
+                  type="button"
+                  title="กระดาษคำตอบเต็มแผ่น A4 (จำนวนข้อไม่เปลี่ยน)"
+                  onClick={() => updateConfig({ layout: 'single_full' })}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold transition ${
+                    config.layout !== 'eco_half'
+                      ? 'bg-[#2f7d5b] text-white'
+                      : 'text-[#5c6861] hover:text-[#1f2924]'
+                  }`}
+                >
+                  เต็มแผ่น A4 (1 ใบ/แผ่น)
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1317,15 +1361,15 @@ export function AnswerSheetDesigner({
               {/* Total Questions Preset Buttons */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">
-                  จำนวนข้อสอบ (Questions)
+                  จำนวนข้อสอบ (ซิงก์กับหน้าเตรียมข้อสอบอัตโนมัติ)
                 </label>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                  {[10, 20, 30, 40, 50, 60].map((count) => (
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                  {[10, 15, 20, 30, 40, 50, 60].map((count) => (
                     <button
                       key={count}
                       type="button"
                       onClick={() => handleTotalQuestionsChange(count)}
-                      className={`flex flex-col items-center justify-center rounded-xl p-2.5 text-xs font-black transition ${
+                      className={`flex flex-col items-center justify-center rounded-xl p-2 text-xs font-black transition ${
                         config.totalQuestions === count
                           ? 'border-2 border-cyan-600 bg-cyan-50 text-cyan-900 shadow-2xs'
                           : 'border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
@@ -1335,6 +1379,26 @@ export function AnswerSheetDesigner({
                       <span className="text-[10px] font-semibold text-slate-500">ข้อ</span>
                     </button>
                   ))}
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50/70 p-1.5">
+                    <input
+                      aria-label="ระบุจำนวนข้อสอบกำหนดเอง"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={customCountDraft ?? String(config.totalQuestions)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCustomCountDraft(raw);
+                        const num = Number(raw);
+                        if (raw.trim() && Number.isFinite(num) && num >= 1) {
+                          handleTotalQuestionsChange(num);
+                        }
+                      }}
+                      onBlur={() => setCustomCountDraft(null)}
+                      className="w-full rounded-lg border border-slate-200 bg-white py-1 text-center text-sm font-black text-slate-900 outline-none focus:border-cyan-600"
+                    />
+                    <span className="mt-0.5 text-[10px] font-semibold text-slate-500">กำหนดเอง</span>
+                  </div>
                 </div>
               </div>
 
