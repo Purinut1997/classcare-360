@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { isDemoSession } from '../../lib/auth';
+import { computeEffectiveExamScore } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
   buildDefaultQuestionsFromOmrConfig,
@@ -248,11 +249,12 @@ export function LiveQuizHostPanel({
   const handleQuickCreateAssessment = async () => {
     setIsCreatingAssess(true);
     try {
-      const totalPts = authoredQuestions.reduce((s, q) => s + (q.points || 1), 0);
+      const rawTotalPts = authoredQuestions.reduce((s, q) => s + (q.points || 1), 0);
+      const effectiveMax = computeEffectiveExamScore(rawTotalPts, rawTotalPts, config.scaledMaxScore).maxScore;
       await onCreateAssessment({
         title: config.title || 'แบบทดสอบออนไลน์',
         subjectName: config.subjectName || 'วิชาทั่วไป',
-        maxScore: Math.max(1, totalPts),
+        maxScore: Math.max(0.05, effectiveMax),
       });
     } finally {
       setIsCreatingAssess(false);
@@ -263,10 +265,12 @@ export function LiveQuizHostPanel({
     if (!activeSession) return;
     let targetAssessmentId = selectedAssessmentId;
     if (!targetAssessmentId) {
+      const rawTotalPts = authoredQuestions.reduce((s, q) => s + (q.points || 1), 0);
+      const effectiveMax = computeEffectiveExamScore(rawTotalPts, rawTotalPts, config.scaledMaxScore).maxScore;
       const created = await onCreateAssessment({
         title: config.title || 'แบบทดสอบออนไลน์',
         subjectName: config.subjectName || 'วิชาทั่วไป',
-        maxScore: Math.max(1, authoredQuestions.reduce((s, q) => s + (q.points || 1), 0)),
+        maxScore: Math.max(0.05, effectiveMax),
       });
       if (!created) return;
       targetAssessmentId = created;
@@ -276,7 +280,11 @@ export function LiveQuizHostPanel({
       .filter((s) => Boolean(s.student_id))
       .map((s) => ({
         studentId: s.student_id!,
-        score: Number(s.score || 0),
+        score: computeEffectiveExamScore(
+          Number(s.score || 0),
+          Number(s.max_score || 0),
+          config.scaledMaxScore,
+        ).totalScore,
         note:
           activeSession.mode === 'live_quiz'
             ? `ควิซสด PIN ${activeSession.pin_code}`

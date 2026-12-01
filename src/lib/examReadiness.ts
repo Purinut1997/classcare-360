@@ -1,5 +1,11 @@
 import type { AnswerSheetConfig, ScannedExamResult, ExamQuestionItem } from '../types/omr';
 
+/** Rounds a finite non-negative score to at most 2 decimal places using standard half-up rounding. */
+export function roundScoreTo2Decimals(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
 /** Scales raw earned/max points proportionally when scaledMaxScore (> 0) is configured. */
 export function computeEffectiveExamScore(
   rawEarned: number,
@@ -15,13 +21,13 @@ export function computeEffectiveExamScore(
     scaledMaxScore > 0 &&
     safeRawMax > 0
   ) {
-    const maxScore = Math.round(scaledMaxScore * 100) / 100;
-    const totalScore = Math.min(maxScore, Math.round(((safeRawEarned / safeRawMax) * scaledMaxScore) * 100) / 100);
+    const maxScore = roundScoreTo2Decimals(scaledMaxScore);
+    const totalScore = Math.min(maxScore, roundScoreTo2Decimals((safeRawEarned / safeRawMax) * scaledMaxScore));
     return { totalScore, maxScore };
   }
   return {
-    totalScore: Math.round(safeRawEarned * 100) / 100,
-    maxScore: Math.round(safeRawMax * 100) / 100,
+    totalScore: roundScoreTo2Decimals(safeRawEarned),
+    maxScore: roundScoreTo2Decimals(safeRawMax),
   };
 }
 

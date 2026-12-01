@@ -1,5 +1,5 @@
 import '../../styles/exam-workspace.css';
-import { getExamReadiness } from '../../lib/examReadiness';
+import { getExamReadiness, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -867,13 +867,14 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     score: number,
     assessmentId?: string
   ): Promise<boolean> => {
+    const roundedScore = roundScoreTo2Decimals(score);
     const student = students.find((s) => s.id === studentId);
     const studentName = student ? `${student.first_name} ${student.last_name}` : studentId;
     const effectiveAssessmentId = assessmentId || selectedAssessmentId || config.assessmentId || null;
 
     if (!session || !session.workspace?.id || isDemoSession(session) || !isSupabaseReady || !supabase) {
       setToastMessage(
-        `บันทึกคะแนน ${studentName} (${score}/${config.totalScore} คะแนน) เรียบร้อยแล้ว`
+        `บันทึกคะแนน ${studentName} (${roundedScore}/${config.totalScore} คะแนน) เรียบร้อยแล้ว`
       );
       setTimeout(() => setToastMessage(null), 3500);
       return true;
@@ -881,7 +882,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
     if (!effectiveAssessmentId) {
       setToastMessage(
-        `ตรวจคะแนน ${studentName} (${score}/${config.totalScore}) แล้ว • กรุณาเลือกหรือสร้างช่องคะแนน ปพ.5 เพื่อส่งขึ้นระบบ`
+        `ตรวจคะแนน ${studentName} (${roundedScore}/${config.totalScore}) แล้ว • กรุณาเลือกหรือสร้างช่องคะแนน ปพ.5 เพื่อส่งขึ้นระบบ`
       );
       setTimeout(() => setToastMessage(null), 4000);
       return false;
@@ -895,7 +896,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             workspace_id: session.workspace.id,
             assessment_id: effectiveAssessmentId,
             student_id: studentId,
-            score,
+            score: roundedScore,
             note: 'ตรวจอัตโนมัติด้วย OMR Scanner',
             graded_by: session.profile?.id || null,
           },
@@ -914,7 +915,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         entityId: effectiveAssessmentId,
         entityTable: 'score_entries',
         metadata: {
-          score,
+          score: roundedScore,
           source: 'omr_scanner',
           student_id: studentId,
         },
@@ -923,7 +924,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       });
 
       setToastMessage(
-        `บันทึกคะแนน ${studentName} (${score}/${config.totalScore} คะแนน) ลงสมุดคะแนนเรียบร้อย`
+        `บันทึกคะแนน ${studentName} (${roundedScore}/${config.totalScore} คะแนน) ลงสมุดคะแนนเรียบร้อย`
       );
       setTimeout(() => setToastMessage(null), 3500);
       return true;
@@ -964,7 +965,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           workspace_id: session.workspace!.id,
           assessment_id: effectiveAssessmentId,
           student_id: r.studentId!,
-          score: r.totalScore,
+          score: roundScoreTo2Decimals(r.totalScore),
           note: 'ตรวจด้วย AI OMR Batch Sync',
           graded_by: session.profile?.id || null,
         }));
@@ -1028,7 +1029,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       workspace_id: session.workspace!.id,
       assessment_id: assessmentId,
       student_id: entry.studentId,
-      score: entry.score,
+      score: roundScoreTo2Decimals(entry.score),
       note: entry.note,
       graded_by: session.profile?.id || null,
     }));

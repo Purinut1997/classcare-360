@@ -1,4 +1,4 @@
-import { canAutoSaveOmrResult, getExamReadiness } from '../../lib/examReadiness';
+import { canAutoSaveOmrResult, computeEffectiveExamScore, getExamReadiness } from '../../lib/examReadiness';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -645,20 +645,24 @@ export function OmrScanner({
       return item;
     });
 
-    const newScore =
-      Math.round(updatedDetails.reduce((sum, d) => sum + d.scoreAwarded, 0) * 100) / 100;
+    const rawEarned = updatedDetails.reduce((sum, d) => sum + d.scoreAwarded, 0);
+    const rawMax = updatedDetails.reduce((sum, d) => sum + d.maxScore, 0);
+    const effective = computeEffectiveExamScore(rawEarned, rawMax, config.scaledMaxScore);
+    const newScore = effective.totalScore;
+    const newMaxScore = effective.maxScore;
     const newCorrect = updatedDetails.filter((d) => d.isCorrect).length;
     const newBlank = updatedDetails.filter((d) => !d.isBonus && !d.detectedChoice).length;
     const newMultiple = updatedDetails.filter((d) => !d.isBonus && d.detectedChoice === 'MULTIPLE').length;
     const newPercent =
-      activeReviewResult.maxScore > 0
-        ? Math.round((newScore / activeReviewResult.maxScore) * 1000) / 10
+      newMaxScore > 0
+        ? Math.round((newScore / newMaxScore) * 1000) / 10
         : 0;
 
     setActiveReviewResult({
       ...activeReviewResult,
       answersDetail: updatedDetails,
       totalScore: newScore,
+      maxScore: newMaxScore,
       correctCount: newCorrect,
       incorrectCount: updatedDetails.length - newCorrect,
       blankCount: newBlank,
@@ -740,14 +744,17 @@ export function OmrScanner({
         );
       });
 
-      const newScore =
-        Math.round(updatedDetails.reduce((sum, d) => sum + d.scoreAwarded, 0) * 100) / 100;
+      const rawEarned = updatedDetails.reduce((sum, d) => sum + d.scoreAwarded, 0);
+      const rawMax = updatedDetails.reduce((sum, d) => sum + d.maxScore, 0);
+      const effective = computeEffectiveExamScore(rawEarned, rawMax, config.scaledMaxScore);
+      const newScore = effective.totalScore;
+      const newMaxScore = effective.maxScore;
       const newCorrect = updatedDetails.filter((d) => d.isCorrect).length;
       const newBlank = updatedDetails.filter((d) => !d.isBonus && !d.detectedChoice).length;
       const newMultiple = updatedDetails.filter((d) => !d.isBonus && d.detectedChoice === 'MULTIPLE').length;
       const newPercent =
-        activeReviewResult.maxScore > 0
-          ? Math.round((newScore / activeReviewResult.maxScore) * 1000) / 10
+        newMaxScore > 0
+          ? Math.round((newScore / newMaxScore) * 1000) / 10
           : 0;
 
       setActiveReviewResult({
@@ -755,6 +762,7 @@ export function OmrScanner({
         answersDetail: updatedDetails,
         detectedAnswers: updatedDetected,
         totalScore: newScore,
+        maxScore: newMaxScore,
         correctCount: newCorrect,
         incorrectCount: updatedDetails.length - newCorrect,
         blankCount: newBlank,
@@ -1713,6 +1721,11 @@ export function OmrScanner({
                       {activeReviewResult.totalScore}
                       <span className="text-sm font-bold text-slate-400">/{activeReviewResult.maxScore}</span>
                     </div>
+                    {config.scaledMaxScore && config.scaledMaxScore > 0 && (
+                      <span className="mt-0.5 block text-[10px] font-bold text-emerald-700">
+                        ลดทอนจากถูก {activeReviewResult.correctCount}/{activeReviewResult.answersDetail.length} ข้อ (ปัดไม่เกิน 2 ตำแหน่ง)
+                      </span>
+                    )}
                   </div>
                   <div className="rounded-xl bg-[#2f7d5b] px-3 py-2 text-center text-white">
                     <span className="block text-lg font-black font-mono leading-none">
@@ -1897,26 +1910,53 @@ export function OmrScanner({
             </div>
 
             {/* Footer Actions */}
-            <div className="flex items-center justify-between border-t border-slate-200 px-6 py-4 bg-slate-50">
-              <button
-                type="button"
-                onClick={() => setActiveReviewResult(null)}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-black text-slate-700 hover:bg-slate-100"
-              >
-                ยกเลิก
-              </button>
+            {(() => {
+              const linkedAssessment = assessments.find((a) => a.id === activeAssessmentId);
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-6 py-4 bg-slate-50">
+                  <button
+                    type="button"
+                    onClick={() => setActiveReviewResult(null)}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-black text-slate-700 hover:bg-slate-100"
+                  >
+                    ยกเลิก
+                  </button>
 
-              <button
-                type="button"
-                onClick={handleConfirmReview}
-                disabled={!activeReviewResult.isSimulation && !examReadiness.ready}
-                title={!examReadiness.ready ? examReadiness.issues.join(" · ") : undefined}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-6 py-2.5 text-xs font-black text-white hover:bg-slate-800 shadow-sm"
-              >
-                <Check size={14} />
-                {activeReviewResult.isSimulation ? 'เก็บผลตัวอย่าง (ไม่ลงสมุดคะแนน)' : 'ยืนยันและบันทึกคะแนนลงระบบ'}
-              </button>
-            </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!activeReviewResult.isSimulation && (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                          activeAssessmentId
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {activeAssessmentId
+                          ? linkedAssessment
+                            ? `จะบันทึกเข้าช่อง "${linkedAssessment.title}" อัตโนมัติ`
+                            : 'เชื่อมช่องคะแนน ปพ.5 แล้ว'
+                          : 'ข้อสอบอิสระ (ยังไม่ผูกช่องคะแนน ปพ.5)'}
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleConfirmReview}
+                      disabled={!activeReviewResult.isSimulation && !examReadiness.ready}
+                      title={!examReadiness.ready ? examReadiness.issues.join(" · ") : undefined}
+                      className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-6 py-2.5 text-xs font-black text-white hover:bg-slate-800 shadow-sm"
+                    >
+                      <Check size={14} />
+                      {activeReviewResult.isSimulation
+                        ? 'เก็บผลตัวอย่าง (ไม่ลงสมุดคะแนน)'
+                        : activeAssessmentId
+                          ? 'ยืนยัน & บันทึกคะแนนลงสมุดคะแนน'
+                          : 'ยืนยันผลตรวจ (เก็บในรายการ)'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
