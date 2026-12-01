@@ -1,4 +1,17 @@
-import { Activity, Bell, Check, ChevronDown, CircleHelp, CloudOff, Crown, RefreshCw, Settings2, X } from 'lucide-react';
+import {
+  Activity,
+  Bell,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  CloudOff,
+  Crown,
+  RefreshCw,
+  Settings2,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
@@ -9,6 +22,8 @@ import { supabase } from '../../lib/supabaseClient';
 import { roleLabels } from '../../lib/roles';
 import type { AppSessionContext } from '../../types/core';
 import { SignOutButton } from '../auth/SignOutButton';
+import type { HelpGuideItem } from '../guide/helpGuideData';
+import { ContextLink } from '../navigation/ContextLink';
 import { GlobalSearch } from './GlobalSearch';
 import type { AppNavItem } from '../../routes/appRoutes';
 
@@ -17,8 +32,8 @@ interface TopbarProps {
   navItems: AppNavItem[];
   onMenuToggle?: () => void;
   onOpenGuide?: () => void;
-  contextualGuideCount?: number;
-  onOpenContextualGuide?: () => void;
+  contextualGuides?: HelpGuideItem[];
+  onSelectContextualGuide?: (guideId: string) => void;
   session?: AppSessionContext;
 }
 
@@ -31,10 +46,11 @@ export function Topbar({
   activeLabel,
   navItems,
   session,
-  contextualGuideCount = 0,
-  onOpenContextualGuide,
+  contextualGuides = [],
+  onSelectContextualGuide,
 }: TopbarProps) {
   const location = useLocation();
+  const [isGuideMenuOpen, setIsGuideMenuOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isNotificationCollapsed, setIsNotificationCollapsed] = useState(false);
   const [notificationItems, setNotificationItems] = useState<Array<{ id: string; title: string; body: string; created_at: string; read_at: string | null; type: string }>>([]);
@@ -43,6 +59,7 @@ export function Topbar({
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
+  const guidePanelRef = useRef<HTMLDivElement>(null);
   const notificationPanelRef = useRef<HTMLDivElement>(null);
   const workspaceId = session?.workspace?.id || '';
   const notificationsPath = withDemoContext('/app/dashboard?view=notifications', location.search);
@@ -158,6 +175,28 @@ export function Topbar({
   }, [isNotificationOpen, session, workspaceId]);
 
   useEffect(() => {
+    setIsGuideMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!isGuideMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (event.target instanceof Node && !guidePanelRef.current?.contains(event.target)) {
+        setIsGuideMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsGuideMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isGuideMenuOpen]);
+
+  useEffect(() => {
     if (!isNotificationOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       if (event.target instanceof Node && !notificationPanelRef.current?.contains(event.target)) setIsNotificationOpen(false);
@@ -214,22 +253,103 @@ export function Topbar({
         </div>
       )}
 
-      {contextualGuideCount > 0 && onOpenContextualGuide ? (
-        <button
-          aria-label="เปิดคู่มือการใช้งานหน้านี้"
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 px-2.5 text-xs font-black text-emerald-900 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100"
-          onClick={onOpenContextualGuide}
-          title="ดูคู่มือวิธีใช้งานของหน้านี้ (ขั้นตอน 1–4 พร้อมภาพประกอบ)"
-          type="button"
-        >
-          <CircleHelp className="text-emerald-700" size={16} aria-hidden="true" />
-          <span className="hidden md:inline">คู่มือหน้านี้</span>
-          {contextualGuideCount > 1 ? (
-            <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-black leading-none text-white">
-              {contextualGuideCount}
-            </span>
+      {contextualGuides.length > 0 && onSelectContextualGuide ? (
+        <div className="relative shrink-0" ref={guidePanelRef}>
+          <button
+            aria-expanded={contextualGuides.length > 1 ? isGuideMenuOpen : undefined}
+            aria-haspopup={contextualGuides.length > 1 ? 'menu' : 'dialog'}
+            aria-label="เปิดคู่มือการใช้งานหน้านี้"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 px-2.5 text-xs font-black text-emerald-900 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100"
+            onClick={() => {
+              if (contextualGuides.length === 1) {
+                onSelectContextualGuide(contextualGuides[0].id);
+                return;
+              }
+              setIsGuideMenuOpen((open) => !open);
+              setIsNotificationOpen(false);
+            }}
+            title="ดูคู่มือวิธีใช้งานของหน้านี้ (ขั้นตอน 1–4 พร้อมภาพประกอบ)"
+            type="button"
+          >
+            <CircleHelp className="text-emerald-700" size={16} aria-hidden="true" />
+            <span className="hidden md:inline">คู่มือหน้านี้</span>
+            {contextualGuides.length > 1 ? (
+              <>
+                <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-black leading-none text-white">
+                  {contextualGuides.length}
+                </span>
+                <ChevronDown
+                  className={`hidden text-emerald-700 transition sm:inline ${isGuideMenuOpen ? 'rotate-180' : ''}`}
+                  size={13}
+                  aria-hidden="true"
+                />
+              </>
+            ) : null}
+          </button>
+
+          {isGuideMenuOpen && contextualGuides.length > 1 ? (
+            <div
+              aria-label="เลือกหัวข้อคู่มือหน้านี้"
+              className="fixed left-3 right-3 top-16 z-50 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+              role="menu"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 px-2.5 pb-2 pt-1">
+                <span className="text-xs font-black text-slate-900">คู่มือใช้งานหน้านี้</span>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-800">
+                  {contextualGuides.length} หัวข้อ
+                </span>
+              </div>
+
+              <div className="mt-1.5 max-h-72 space-y-1 overflow-y-auto">
+                {contextualGuides.map((guide) => {
+                  const Icon = guide.icon;
+                  return (
+                    <button
+                      className="group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-emerald-50/70"
+                      key={guide.id}
+                      onClick={() => {
+                        setIsGuideMenuOpen(false);
+                        onSelectContextualGuide(guide.id);
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl shadow-2xs ${guide.iconTone}`}>
+                        <Icon size={15} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-black text-slate-900 group-hover:text-emerald-800">
+                          {guide.title}
+                        </span>
+                        <span className="block truncate text-[11px] font-medium text-slate-500">
+                          {guide.shortDesc}
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-md bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black text-emerald-800">
+                        1–4
+                      </span>
+                      <ChevronRight className="shrink-0 text-slate-400 group-hover:text-emerald-700" size={13} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-1.5 border-t border-slate-100 pt-1.5">
+                <ContextLink
+                  className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs font-black text-emerald-800 transition hover:bg-emerald-50"
+                  onClick={() => setIsGuideMenuOpen(false)}
+                  to="/app/dashboard?view=help-center"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <BookOpen size={13} aria-hidden="true" />
+                    <span>ดูคู่มือทั้งหมด</span>
+                  </span>
+                  <ChevronRight size={13} aria-hidden="true" />
+                </ContextLink>
+              </div>
+            </div>
           ) : null}
-        </button>
+        </div>
       ) : null}
 
       <div className="relative shrink-0" ref={notificationPanelRef}>

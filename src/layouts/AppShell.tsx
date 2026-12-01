@@ -11,7 +11,6 @@ import { Topbar } from '../components/dashboard/Topbar';
 import { GlobalBroadcastBanner } from '../components/system/GlobalBroadcastBanner';
 import { NetworkStatusBanner } from '../components/system/NetworkStatusBanner';
 import { SiteCreditFooter } from '../components/brand/SiteCreditFooter';
-import { ContextualModuleGuideBar } from '../components/guide/ContextualModuleGuideBar';
 import { HelpGuideModal } from '../components/guide/HelpGuideModal';
 import { getContextualGuidesForView } from '../components/guide/helpGuideData';
 import { SetupGuideModal } from '../components/guide/SetupGuideModal';
@@ -41,24 +40,6 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
   const location = useLocation();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [activeContextualGuideId, setActiveContextualGuideId] = useState<string | null>(null);
-  const [isGuideBarCollapsed, setIsGuideBarCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem('classcare_contextual_guide_bar_collapsed') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const handleToggleGuideBar = () => {
-    setIsGuideBarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('classcare_contextual_guide_bar_collapsed', String(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  };
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem('classcare_sidebar_collapsed') === 'true';
@@ -189,25 +170,12 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
           <NetworkStatusBanner />
           <Topbar
             activeLabel={activeLabel}
-            contextualGuideCount={contextualGuides.length}
+            contextualGuides={contextualGuides}
             navItems={navItems}
-            onOpenContextualGuide={() => {
-              if (contextualGuides[0]) {
-                setActiveContextualGuideId(contextualGuides[0].id);
-              }
-            }}
+            onSelectContextualGuide={(guideId) => setActiveContextualGuideId(guideId)}
             session={session}
           />
           <ContextNav activeView={activeView} />
-          {!activeModuleMaintenance || isSuperadmin ? (
-            <ContextualModuleGuideBar
-              activeLabel={activeLabel}
-              guides={contextualGuides}
-              isCollapsed={isGuideBarCollapsed}
-              onSelectGuide={(guideId) => setActiveContextualGuideId(guideId)}
-              onToggleCollapse={handleToggleGuideBar}
-            />
-          ) : null}
           <AccessibilitySettings accountKey={`${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`} />
         </div>
         {activeModuleMaintenance && isSuperadmin ? (
