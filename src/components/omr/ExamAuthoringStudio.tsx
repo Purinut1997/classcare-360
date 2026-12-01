@@ -229,8 +229,16 @@ export function ExamAuthoringStudio({
   };
 
   const handleSetAllPoints = (pts: number) => {
-    const safePts = Math.max(0.5, pts);
+    const safePts = Math.max(0.05, Math.round(pts * 100) / 100);
     commitQuestions(questions.map((q) => ({ ...q, points: safePts })));
+  };
+
+  const handleSetScaledMaxScore = (target: number | null) => {
+    const normalizedTarget =
+      target !== null && Number.isFinite(target) && target > 0
+        ? Math.max(0.5, Math.round(target * 100) / 100)
+        : null;
+    commitQuestions(questions, { scaledMaxScore: normalizedTarget });
   };
 
   const handleAddQuestion = (sectionIndex: 1 | 2 | 3 | 4) => {
@@ -533,9 +541,17 @@ export function ExamAuthoringStudio({
   };
 
   const totalPoints = useMemo(
-    () => questions.reduce((sum, q) => sum + (Number.isFinite(q.points) ? q.points : 1), 0),
+    () => Math.round(questions.reduce((sum, q) => sum + (Number.isFinite(q.points) ? q.points : 1), 0) * 100) / 100,
     [questions],
   );
+  const hasScaledScore =
+    config.scaledMaxScore !== null &&
+    config.scaledMaxScore !== undefined &&
+    Number.isFinite(config.scaledMaxScore) &&
+    config.scaledMaxScore > 0;
+  const effectiveTotalPoints = hasScaledScore
+    ? Math.round(Number(config.scaledMaxScore) * 100) / 100
+    : totalPoints;
   const unkeyedCount = useMemo(
     () => questions.filter((q) => !isQuestionKeyed(q)).length,
     [questions],
@@ -595,7 +611,10 @@ export function ExamAuthoringStudio({
                 unkeyedCount === 0 ? 'bg-[#2f7d5b]' : 'bg-[#d98b26]'
               }`}
             />
-            {questions.length} ข้อ · {totalPoints} คะแนน
+            {questions.length} ข้อ ·{' '}
+            {hasScaledScore
+              ? `ดิบ ${totalPoints} → ลดทอนเต็ม ${effectiveTotalPoints} ค.`
+              : `${effectiveTotalPoints} คะแนน`}
             {unkeyedCount > 0 ? ` · รอเฉลย ${unkeyedCount} ข้อ` : ' · เฉลยครบแล้ว'}
           </span>
         </div>
@@ -796,7 +815,7 @@ export function ExamAuthoringStudio({
 
               <div className="inline-flex items-center gap-1 rounded-full border border-[#e5e8e1] bg-[#fafbf9] px-2.5 py-1 text-[11px] font-bold text-[#5c6861]">
                 <span>คะแนนทุกข้อ:</span>
-                {[0.5, 1, 2].map((pts) => (
+                {[0.25, 0.5, 1, 2].map((pts) => (
                   <button
                     key={pts}
                     type="button"
@@ -806,6 +825,56 @@ export function ExamAuthoringStudio({
                     {pts}
                   </button>
                 ))}
+              </div>
+
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#cfe4fc] bg-[#f4f9ff] px-2.5 py-1 text-[11px] font-bold text-[#1e3a8a]">
+                <span>ลดทอนคะแนนเต็ม:</span>
+                <button
+                  type="button"
+                  onClick={() => handleSetScaledMaxScore(null)}
+                  className={`rounded-full px-2 py-0.5 font-extrabold transition ${
+                    !hasScaledScore
+                      ? 'bg-[#2563eb] text-white'
+                      : 'bg-white text-[#4c5751] ring-1 ring-[#dbeafe] hover:bg-[#eaf4ff]'
+                  }`}
+                >
+                  ไม่ลดทอน ({totalPoints})
+                </button>
+                {[5, 10, 15, 20].map((targetPts) => (
+                  <button
+                    key={targetPts}
+                    type="button"
+                    onClick={() => handleSetScaledMaxScore(targetPts)}
+                    className={`rounded-full px-2 py-0.5 font-extrabold transition ${
+                      hasScaledScore && Number(config.scaledMaxScore) === targetPts
+                        ? 'bg-[#2563eb] text-white'
+                        : 'bg-white text-[#1d4ed8] ring-1 ring-[#cfe4fc] hover:bg-[#eaf4ff]'
+                    }`}
+                  >
+                    {targetPts} ค.
+                  </button>
+                ))}
+                <input
+                  aria-label="กำหนดคะแนนเต็มหลังลดทอน"
+                  type="number"
+                  min={0.5}
+                  max={500}
+                  step={0.5}
+                  placeholder="กำหนดเอง"
+                  value={hasScaledScore ? Number(config.scaledMaxScore) : ''}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    if (!val) {
+                      handleSetScaledMaxScore(null);
+                      return;
+                    }
+                    const num = Number(val);
+                    if (Number.isFinite(num) && num > 0) {
+                      handleSetScaledMaxScore(num);
+                    }
+                  }}
+                  className="h-6 w-16 rounded-full border border-[#cfe4fc] bg-white px-2 text-center text-[11px] font-extrabold text-[#1e3a8a] outline-none focus:border-[#2563eb]"
+                />
               </div>
 
               <button
@@ -890,13 +959,13 @@ export function ExamAuthoringStudio({
                     <label className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#75827a] ring-1 ring-[#e5e8e1]">
                       <input
                         type="number"
-                        min="0.5"
-                        step="0.5"
+                        min="0.05"
+                        step="0.05"
                         value={q.points}
                         onChange={(e) =>
-                          handleUpdateQuestion(q.id, { points: Math.max(0.5, Number(e.target.value) || 1) })
+                          handleUpdateQuestion(q.id, { points: Math.max(0.05, Number(e.target.value) || 0.05) })
                         }
-                        className="w-8 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
+                        className="w-10 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
                       />
                       <span>ค.</span>
                     </label>
@@ -998,7 +1067,64 @@ export function ExamAuthoringStudio({
             </div>
 
             {/* Clean Add Question Menu */}
-            <div className="relative mt-4 border-t border-[#eff1ec] pt-3">
+            <div className="mt-4 space-y-2 border-t border-[#eff1ec] pt-3">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#1e3a8a]">
+                <span>ลดทอนคะแนนเต็ม</span>
+                <span className="font-extrabold">
+                  {hasScaledScore ? `เต็ม ${effectiveTotalPoints} ค.` : `ดิบ ${totalPoints} ค.`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleSetScaledMaxScore(null)}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold transition ${
+                    !hasScaledScore
+                      ? 'bg-[#2563eb] text-white'
+                      : 'bg-[#fafbf9] text-[#5c6861] ring-1 ring-[#e5e8e1]'
+                  }`}
+                >
+                  ไม่ลดทอน
+                </button>
+                {[5, 10, 15, 20].map((targetPts) => (
+                  <button
+                    key={targetPts}
+                    type="button"
+                    onClick={() => handleSetScaledMaxScore(targetPts)}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold transition ${
+                      hasScaledScore && Number(config.scaledMaxScore) === targetPts
+                        ? 'bg-[#2563eb] text-white'
+                        : 'bg-[#f4f9ff] text-[#1d4ed8] ring-1 ring-[#cfe4fc]'
+                    }`}
+                  >
+                    {targetPts} ค.
+                  </button>
+                ))}
+                <input
+                  aria-label="กำหนดคะแนนเต็มหลังลดทอนในโหมดพิมพ์โจทย์"
+                  type="number"
+                  min={0.5}
+                  max={500}
+                  step={0.5}
+                  placeholder="เอง"
+                  value={hasScaledScore ? Number(config.scaledMaxScore) : ''}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    if (!val) {
+                      handleSetScaledMaxScore(null);
+                      return;
+                    }
+                    const num = Number(val);
+                    if (Number.isFinite(num) && num > 0) {
+                      handleSetScaledMaxScore(num);
+                    }
+                  }}
+                  className="h-6 w-12 rounded-full border border-[#cfe4fc] bg-white px-1.5 text-center text-[10px] font-extrabold text-[#1e3a8a] outline-none focus:border-[#2563eb]"
+                />
+              </div>
+            </div>
+
+            <div className="relative mt-3 border-t border-[#eff1ec] pt-3">
               <button
                 type="button"
                 onClick={() => setIsAddMenuOpen((o) => !o)}
@@ -1055,13 +1181,13 @@ export function ExamAuthoringStudio({
                         <span>คะแนน</span>
                         <input
                           type="number"
-                          min="0.5"
-                          step="0.5"
+                          min="0.05"
+                          step="0.05"
                           value={q.points}
                           onChange={(e) =>
-                            handleUpdateQuestion(q.id, { points: Math.max(0.5, Number(e.target.value) || 1) })
+                            handleUpdateQuestion(q.id, { points: Math.max(0.05, Number(e.target.value) || 0.05) })
                           }
-                          className="w-10 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
+                          className="w-12 bg-transparent text-center font-extrabold text-[#1f2924] outline-none"
                         />
                       </label>
                       <button

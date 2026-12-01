@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient';
+import { computeEffectiveExamScore } from './examReadiness';
 import type {
   AnswerSheetConfig,
   ChoiceLabelType,
@@ -208,17 +209,18 @@ export function gradeExamAnswers(
   answers: Record<string, string | string[]>,
   strictness: ShortAnswerStrictness = 'normal',
   bonusQuestions?: Record<number, boolean>,
+  scaledMaxScore?: number | null,
 ): { score: number; maxScore: number; correctCount: number } {
-  let score = 0;
-  let maxScore = 0;
+  let rawScore = 0;
+  let rawMaxScore = 0;
   let correctCount = 0;
 
   for (const q of questions) {
     const pts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
-    maxScore += pts;
+    rawMaxScore += pts;
     const isBonus = Boolean(q.isBonus || bonusQuestions?.[q.number]);
     if (isBonus) {
-      score += pts;
+      rawScore += pts;
       correctCount += 1;
       continue;
     }
@@ -230,7 +232,7 @@ export function gradeExamAnswers(
       const actual = typeof rawAns === 'string' ? rawAns.trim().toUpperCase() : '';
       const expected = (q.correctChoice || '').trim().toUpperCase();
       if (expected && actual === expected) {
-        score += pts;
+        rawScore += pts;
         correctCount += 1;
       }
     } else if (q.type === 'multiple_choice') {
@@ -247,7 +249,7 @@ export function gradeExamAnswers(
         expectedList.length === actualList.length &&
         expectedList.every((val, idx) => val === actualList[idx])
       ) {
-        score += pts;
+        rawScore += pts;
         correctCount += 1;
       }
     } else if (q.type === 'short_answer') {
@@ -257,13 +259,14 @@ export function gradeExamAnswers(
         .map((item) => normalizeAnswerText(item, strictness))
         .filter(Boolean);
       if (accepted.includes(actualStr)) {
-        score += pts;
+        rawScore += pts;
         correctCount += 1;
       }
     }
   }
 
-  return { score, maxScore, correctCount };
+  const effective = computeEffectiveExamScore(rawScore, rawMaxScore, scaledMaxScore);
+  return { score: effective.totalScore, maxScore: effective.maxScore, correctCount };
 }
 
 export function buildDefaultQuestionsFromOmrConfig(config: AnswerSheetConfig): ExamQuestionItem[] {
@@ -335,12 +338,21 @@ export function syncQuestionsToOmrConfig(
   const nextLayout =
     omrQuestionCount > 60 && config.layout === 'eco_half' ? 'single_full' : config.layout;
 
+  const hasScaledTarget =
+    config.scaledMaxScore !== null &&
+    config.scaledMaxScore !== undefined &&
+    Number.isFinite(config.scaledMaxScore) &&
+    config.scaledMaxScore > 0;
+  const effectiveTotalScore = hasScaledTarget
+    ? Math.round(Number(config.scaledMaxScore) * 100) / 100
+    : Math.max(0.05, Math.round(totalScore * 100) / 100);
+
   return {
     ...config,
     layout: nextLayout,
     questions,
     totalQuestions: omrQuestionCount,
-    totalScore: Math.max(0.5, Math.round(totalScore * 100) / 100),
+    totalScore: effectiveTotalScore,
     answerKeys: nextKeys,
     examSets: nextExamSets,
     pointsPerQuestion: nextPoints,
@@ -350,15 +362,27 @@ export function syncQuestionsToOmrConfig(
 }
 
 function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQuestionItem[]) {
-  const publicQuestions: PublicExamQuestion[] = questions.map((q) => ({
-    id: q.id,
-    number: q.number,
-    sectionIndex: q.sectionIndex,
-    type: q.type,
-    prompt: q.prompt,
-    choices: q.choices,
-    points: q.points,
-  }));
+  const rawTotal = questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points > 0 ? q.points : 1), 0);
+  const hasScaledTarget =
+    config.scaledMaxScore !== null &&
+    config.scaledMaxScore !== undefined &&
+    Number.isFinite(config.scaledMaxScore) &&
+    config.scaledMaxScore > 0 &&
+    rawTotal > 0;
+  const scaleFactor = hasScaledTarget ? Number(config.scaledMaxScore) / rawTotal : 1;
+
+  const publicQuestions: PublicExamQuestion[] = questions.map((q) => {
+    const rawPts = Number.isFinite(q.points) && q.points > 0 ? q.points : 1;
+    return {
+      id: q.id,
+      number: q.number,
+      sectionIndex: q.sectionIndex,
+      type: q.type,
+      prompt: q.prompt,
+      choices: q.choices,
+      points: hasScaledTarget ? Math.round(rawPts * scaleFactor * 1000) / 1000 : rawPts,
+    };
+  });
 
   const examPayload: OnlineExamPayload = {
     title: config.title || 'แบบทดสอบ',
@@ -367,16 +391,17 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
     postSubmitMessage: config.postSubmitMessage || 'ส่งคำตอบเรียบร้อยแล้ว ขอบคุณที่ตั้งใจทำแบบทดสอบ!',
     choiceLabelType: config.choiceLabelType || 'THAI',
     choicesCount: config.choicesCount || 4,
-    totalScore: questions.reduce((s, q) => s + (q.points || 1), 0),
+    totalScore: hasScaledTarget ? Math.round(Number(config.scaledMaxScore) * 100) / 100 : Math.round(rawTotal * 100) / 100,
     questions: publicQuestions,
   };
 
   const answerKeyPayload = {
     strictness: config.shortAnswerStrictness || 'normal',
-    questions: questions.map((q) => ({
+    scaledMaxScore: hasScaledTarget ? Math.round(Number(config.scaledMaxScore) * 100) / 100 : null,
+    questions: questions.map((q, idx) => ({
       number: q.number,
       type: q.type,
-      points: q.points || 1,
+      points: publicQuestions[idx]?.points || 1,
       correctChoice: q.correctChoice || '',
       correctChoices: q.correctChoices || [],
       acceptedTextAnswers: q.acceptedTextAnswers || [],
@@ -411,6 +436,7 @@ function broadcastExamEvent(pin: string) {
 interface LocalStoredSession extends OnlineExamSessionRecord {
   answer_key_payload: {
     strictness: ShortAnswerStrictness;
+    scaledMaxScore?: number | null;
     questions: Array<{
       number: number;
       type: ExamQuestionItem['type'];
@@ -785,7 +811,8 @@ export async function submitOnlineExamAttempt(params: {
     }),
   );
   const strictness = localSess?.answer_key_payload?.strictness || 'normal';
-  const graded = gradeExamAnswers(keyQuestions, params.answers, strictness);
+  const scaledMaxScore = localSess?.answer_key_payload?.scaledMaxScore ?? null;
+  const graded = gradeExamAnswers(keyQuestions, params.answers, strictness, undefined, scaledMaxScore);
 
   const allSubs = readLocalSubmissions();
   const list = allSubs[cleanPin] || [];

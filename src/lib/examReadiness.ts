@@ -1,9 +1,34 @@
 import type { AnswerSheetConfig, ScannedExamResult, ExamQuestionItem } from '../types/omr';
 
+/** Scales raw earned/max points proportionally when scaledMaxScore (> 0) is configured. */
+export function computeEffectiveExamScore(
+  rawEarned: number,
+  rawMax: number,
+  scaledMaxScore?: number | null,
+): { totalScore: number; maxScore: number } {
+  const safeRawEarned = Number.isFinite(rawEarned) && rawEarned >= 0 ? rawEarned : 0;
+  const safeRawMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 0;
+  if (
+    scaledMaxScore !== null &&
+    scaledMaxScore !== undefined &&
+    Number.isFinite(scaledMaxScore) &&
+    scaledMaxScore > 0 &&
+    safeRawMax > 0
+  ) {
+    const maxScore = Math.round(scaledMaxScore * 100) / 100;
+    const totalScore = Math.min(maxScore, Math.round(((safeRawEarned / safeRawMax) * scaledMaxScore) * 100) / 100);
+    return { totalScore, maxScore };
+  }
+  return {
+    totalScore: Math.round(safeRawEarned * 100) / 100,
+    maxScore: Math.round(safeRawMax * 100) / 100,
+  };
+}
+
 export function getExamReadiness(config: AnswerSheetConfig) {
   const choices = 'ABCDE'.slice(0, config.choicesCount).split('');
   const missing: number[] = [];
-  let points = 0;
+  let rawPoints = 0;
   const invalidPoints: number[] = [];
 
   const hasAuthoredQuestions = Array.isArray(config.questions) && config.questions.length > 0;
@@ -32,7 +57,7 @@ export function getExamReadiness(config: AnswerSheetConfig) {
       if (!keyed) missing.push(q.number);
       const value = q.points ?? config.pointsPerQuestion?.[q.number] ?? 1;
       if (!Number.isFinite(value) || value < 0) invalidPoints.push(q.number);
-      else points += value;
+      else rawPoints += value;
     }
   } else if (validCount) {
     for (let n = 1; n <= count; n++) {
@@ -43,9 +68,19 @@ export function getExamReadiness(config: AnswerSheetConfig) {
       if (!keyed) missing.push(n);
       const value = config.pointsPerQuestion?.[n] ?? 1;
       if (!Number.isFinite(value) || value < 0) invalidPoints.push(n);
-      else points += value;
+      else rawPoints += value;
     }
   }
+
+  const roundedRawPoints = Math.round(rawPoints * 100) / 100;
+  const hasScaledTarget =
+    config.scaledMaxScore !== null &&
+    config.scaledMaxScore !== undefined &&
+    Number.isFinite(config.scaledMaxScore) &&
+    config.scaledMaxScore > 0;
+  const effectivePoints = hasScaledTarget
+    ? Math.round(Number(config.scaledMaxScore) * 100) / 100
+    : roundedRawPoints;
 
   const issues = [
     ...(!config.title?.trim() ? ['ยังไม่มีชื่อข้อสอบ'] : []),
@@ -53,12 +88,20 @@ export function getExamReadiness(config: AnswerSheetConfig) {
     ...(![3, 4, 5].includes(config.choicesCount) ? ['เลือกจำนวนตัวเลือก 3–5 ตัวเลือก'] : []),
     ...(missing.length ? [`ยังไม่ตั้งเฉลย ${missing.length} ข้อ`] : []),
     ...(invalidPoints.length ? [`คะแนนรายข้อไม่ถูกต้อง ${invalidPoints.length} ข้อ`] : []),
-    ...(validCount && points <= 0 ? ['คะแนนรวมต้องมากกว่า 0'] : []),
-    ...((!Number.isFinite(config.totalScore) || Math.abs(config.totalScore - points) > 0.001)
-      ? ['คะแนนรวมไม่ตรงกับคะแนนรายข้อ']
+    ...(validCount && roundedRawPoints <= 0 ? ['คะแนนรวมต้องมากกว่า 0'] : []),
+    ...((!Number.isFinite(config.totalScore) || Math.abs(config.totalScore - effectivePoints) > 0.02)
+      ? ['คะแนนรวมไม่ตรงกับคะแนนที่ตั้งไว้']
       : []),
   ];
-  return { ready: issues.length === 0, issues, missing, invalidPoints, keyedCount: validCount ? count - missing.length : 0, points: Math.round(points * 100) / 100 };
+  return {
+    ready: issues.length === 0,
+    issues,
+    missing,
+    invalidPoints,
+    keyedCount: validCount ? count - missing.length : 0,
+    points: effectivePoints,
+    rawPoints: roundedRawPoints,
+  };
 }
 
 export function canAutoSaveOmrResult(result: ScannedExamResult, hasAssessment: boolean, ready: boolean) {

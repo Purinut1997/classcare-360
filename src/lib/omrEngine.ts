@@ -10,6 +10,7 @@ import type {
   ScannedExamResult,
 } from '../types/omr';
 import { getCanonicalDimensions, getOmrSheetGeometry, getUnifiedSheetGeometry } from './omrGeometry';
+import { computeEffectiveExamScore } from './examReadiness';
 import {
   computeRowLocalAlignments,
   decodeSheetQr,
@@ -266,7 +267,8 @@ export function regradeScannedResults(
       }
     }
 
-    const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 1000) / 10 : 0;
+    const effective = computeEffectiveExamScore(totalScore, maxScore, config.scaledMaxScore);
+    const percentage = effective.maxScore > 0 ? Math.round((effective.totalScore / effective.maxScore) * 1000) / 10 : 0;
     const flags: string[] = [];
     if (res.detectedExamSet && res.detectedExamSet !== config.examSet) {
       flags.push(`ตรวจพบชุดข้อสอบอัตโนมัติ: ชุด ${res.detectedExamSet}`);
@@ -286,8 +288,8 @@ export function regradeScannedResults(
     return {
       ...res,
       answersDetail: updatedDetails,
-      totalScore: Math.round(totalScore * 100) / 100,
-      maxScore: Math.round(maxScore * 100) / 100,
+      totalScore: effective.totalScore,
+      maxScore: effective.maxScore,
       percentage,
       correctCount,
       incorrectCount,
@@ -557,7 +559,8 @@ export async function analyzeAnswerSheetImage(
     }
   }
 
-  const percentage = maxScore > 0 ? Math.round((totalScore / maxScore) * 1000) / 10 : 0;
+  const effective = computeEffectiveExamScore(totalScore, maxScore, config.scaledMaxScore);
+  const percentage = effective.maxScore > 0 ? Math.round((effective.totalScore / effective.maxScore) * 1000) / 10 : 0;
   const avgConfidence =
     geometry.answerRows.length > 0
       ? Math.round((marginConfidenceSum / geometry.answerRows.length) * (perspectiveCorrected ? 1 : 0.85) * 100) / 100
@@ -602,8 +605,8 @@ export async function analyzeAnswerSheetImage(
     studentName,
     detectedAnswers,
     answersDetail,
-    totalScore: Math.round(totalScore * 100) / 100,
-    maxScore: Math.round(maxScore * 100) / 100,
+    totalScore: effective.totalScore,
+    maxScore: effective.maxScore,
     percentage,
     correctCount,
     incorrectCount,

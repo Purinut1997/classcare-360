@@ -9,6 +9,7 @@ export type AnswerSheetThemeColor = 'burgundy' | 'navy' | 'slate' | 'emerald';
 
 export type ExamQuestionType = 'single_choice' | 'multiple_choice' | 'short_answer' | 'essay';
 export type ShortAnswerStrictness = 'lenient' | 'normal' | 'strict';
+export type ExamScoreBand = 'quiz' | 'midterm' | 'final';
 
 export interface ExamQuestionItem {
   id: string;
@@ -28,6 +29,10 @@ export interface AnswerSheetConfig {
   id: string;
   title: string;
   subjectName: string;
+  subjectCode?: string;
+  subjectSource?: 'schedule' | 'custom';
+  scoreCategory?: ExamScoreBand;
+  scaledMaxScore?: number | null;
   examDate: string;
   instructions: string;
   totalQuestions: number; // 10, 20, 30, 40, 50, 60, 100
@@ -62,6 +67,11 @@ export interface ExamBankTemplate {
   id: string;
   title: string;
   subjectName: string;
+  subjectCode?: string;
+  subjectSource?: 'schedule' | 'custom';
+  scoreCategory?: ExamScoreBand;
+  scaledMaxScore?: number | null;
+  assessmentId?: string | null;
   schoolName?: string;
   teacherId?: string;
   teacherName?: string;

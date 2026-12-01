@@ -37,6 +37,7 @@ import type {
   AnswerSheetConfig,
   ChoiceLabelType,
   ExamBankTemplate,
+  ExamScoreBand,
   ScannedExamResult,
   ShortAnswerStrictness,
 } from '../../types/omr';
@@ -45,6 +46,7 @@ import { writeAuditLog } from '../../lib/auditLog';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { isDemoSession, withDemoContext } from '../../lib/auth';
 import { IMAGE_WEBP_PRESETS } from '../../lib/imageOptimizer';
+import { loadScheduleSettings, type ScheduleSettings } from '../../lib/scheduleSettings';
 import {
   buildDefaultQuestionsFromOmrConfig,
   getChoiceDisplayLabel,
@@ -79,6 +81,48 @@ interface OmrAssessmentPageProps {
   session: AppSessionContext | null;
 }
 
+interface ScheduleSubjectEntry {
+  name: string;
+  code: string;
+  classrooms: string[];
+}
+
+function buildScheduleSubjectEntries(
+  settings: ScheduleSettings,
+  academicRows: Array<{ subject_name?: string | null; subject_code?: string | null }> = [],
+): ScheduleSubjectEntry[] {
+  const byName = new Map<string, { name: string; code: string; classrooms: Set<string> }>();
+  const isExcluded = (name: string, code: string) => {
+    const cleanName = name.trim();
+    const cleanCode = code.trim().toUpperCase();
+    return !cleanName || cleanName === 'โฮมรูม' || cleanCode === 'HR';
+  };
+  const upsert = (rawName: string, rawCode = '', rawClassroom = '') => {
+    if (isExcluded(rawName, rawCode)) return;
+    const name = rawName.trim();
+    const code = rawCode.trim();
+    const key = name.toLowerCase();
+    const existing = byName.get(key) || { name, code, classrooms: new Set<string>() };
+    if (!existing.code && code) existing.code = code;
+    if (rawClassroom.trim()) existing.classrooms.add(rawClassroom.trim());
+    byName.set(key, existing);
+  };
+
+  Object.values(settings.cells || {}).forEach((cell) => {
+    if (cell?.subject) upsert(cell.subject, cell.subjectCode || '', cell.classroom || '');
+  });
+  (settings.subjects || []).forEach((s) => upsert(s.name, s.code || ''));
+  academicRows.forEach((row) => {
+    if (row.subject_name) upsert(row.subject_name, row.subject_code || '');
+  });
+
+  return Array.from(byName.values()).map((entry) => ({
+    name: entry.name,
+    code: entry.code,
+    classrooms: Array.from(entry.classrooms),
+  }));
+}
+
 type OmrTabKey = 'hub' | 'studio' | 'designer' | 'scanner' | 'live' | 'analysis';
 
 export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
@@ -107,8 +151,21 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [bankSearchQuery, setBankSearchQuery] = useState('');
   const [newExamTitle, setNewExamTitle] = useState('');
   const [newExamSubject, setNewExamSubject] = useState('');
+  const [newSubjectSource, setNewSubjectSource] = useState<'schedule' | 'custom'>('schedule');
+  const [newSelectedScheduleSubject, setNewSelectedScheduleSubject] = useState('');
+  const [newScoreCategory, setNewScoreCategory] = useState<ExamScoreBand>('quiz');
+  const [newTargetClassroomId, setNewTargetClassroomId] = useState('');
+  const [newScaledMaxScore, setNewScaledMaxScore] = useState<number | null>(null);
   const [newExamQuestionsCount, setNewExamQuestionsCount] = useState(20);
   const [newExamChoicesCount, setNewExamChoicesCount] = useState<4 | 5>(4);
+  const [isSyncingLinkedScore, setIsSyncingLinkedScore] = useState(false);
+
+  // Schedule & Academic Subjects (for linking exams to timetable subjects & gradebook)
+  const [scheduleSubjects, setScheduleSubjects] = useState<ScheduleSubjectEntry[]>(() =>
+    buildScheduleSubjectEntries(
+      loadScheduleSettings(session?.workspace?.classroomName || 'ป.5/1', session?.workspace?.id),
+    ),
+  );
 
   // Classroom & Students Data
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string; grade_level?: string }>>([]);
@@ -248,8 +305,14 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [hasCopiedMobileLink, setHasCopiedMobileLink] = useState(false);
 
   const openExamPickerModal = () => {
+    const defaultSchedule = scheduleSubjects[0];
     setNewExamTitle('');
-    setNewExamSubject(config.subjectName || 'วิชาทั่วไป');
+    setNewSubjectSource(scheduleSubjects.length > 0 ? 'schedule' : 'custom');
+    setNewSelectedScheduleSubject(defaultSchedule?.name || '');
+    setNewExamSubject('');
+    setNewScoreCategory('quiz');
+    setNewTargetClassroomId(selectedClassroomId || classrooms[0]?.id || '');
+    setNewScaledMaxScore(null);
     setNewExamQuestionsCount(20);
     setNewExamChoicesCount(4);
     setBankSearchQuery('');
@@ -271,6 +334,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       id: template.id,
       title: template.title,
       subjectName: template.subjectName,
+      subjectCode: template.subjectCode,
+      subjectSource: template.subjectSource,
+      scoreCategory: template.scoreCategory,
+      scaledMaxScore: template.scaledMaxScore ?? null,
+      assessmentId: template.assessmentId ?? null,
       schoolName: template.schoolName || config.schoolName,
       teacherId: template.teacherId || session?.profile?.id,
       teacherName: template.teacherName || session?.profile?.displayName,
@@ -297,7 +365,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     };
     if (template.id !== config.id) {
       setSessionResults([]);
-      setSelectedAssessmentId(null);
+      setSelectedAssessmentId(template.assessmentId ?? null);
     }
     setConfig(loadedConfig);
     if (!options?.silent) {
@@ -491,6 +559,56 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     };
   }, [session, urlClassroomId]);
 
+  // Hydrate live schedule subjects + academic subjects from workspace so teachers can link exams directly
+  useEffect(() => {
+    let isMounted = true;
+    const localSettings = loadScheduleSettings(
+      session?.workspace?.classroomName || 'ป.5/1',
+      session?.workspace?.id,
+    );
+    setScheduleSubjects(buildScheduleSubjectEntries(localSettings));
+
+    async function loadSharedSubjects() {
+      if (!session?.workspace?.id || !isSupabaseReady || !supabase || isDemoSession(session)) return;
+      try {
+        const [scheduleRes, academicRes] = await Promise.all([
+          supabase
+            .from('workspace_schedule_settings')
+            .select('settings')
+            .eq('workspace_id', session.workspace.id)
+            .maybeSingle(),
+          supabase
+            .from('academic_subjects')
+            .select('subject_name, subject_code')
+            .eq('workspace_id', session.workspace.id)
+            .eq('is_active', true),
+        ]);
+
+        if (!isMounted) return;
+        const sharedSchedule =
+          !scheduleRes.error && scheduleRes.data?.settings && typeof scheduleRes.data.settings === 'object'
+            ? ({ ...localSettings, ...(scheduleRes.data.settings as Partial<ScheduleSettings>) } as ScheduleSettings)
+            : localSettings;
+        const academicRows =
+          !academicRes.error && Array.isArray(academicRes.data)
+            ? (academicRes.data as Array<{ subject_name?: string | null; subject_code?: string | null }>)
+            : [];
+
+        const combined = buildScheduleSubjectEntries(sharedSchedule, academicRows);
+        if (combined.length > 0) {
+          setScheduleSubjects(combined);
+        }
+      } catch {
+        // Fallback to local schedule subjects already loaded
+      }
+    }
+
+    void loadSharedSubjects();
+    return () => {
+      isMounted = false;
+    };
+  }, [session]);
+
   // Apply deep-linked classroom/subject/assessment context passed from Score Center once per signature
   useEffect(() => {
     const deepLinkKey = `${urlClassroomId}|${urlSubjectName}|${urlAssessmentId}`;
@@ -599,12 +717,20 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     title: string;
     subjectName: string;
     maxScore: number;
+    category?: ExamScoreBand;
+    classroomId?: string;
+    omrExamId?: string;
+    silentToast?: boolean;
   }): Promise<string | null> => {
-    if (!selectedClassroomId) {
+    const targetRoomId = params.classroomId || selectedClassroomId;
+    if (!targetRoomId) {
       setToastMessage('กรุณาเลือกห้องเรียนเป้าหมายก่อนสร้างช่องคะแนน');
       setTimeout(() => setToastMessage(null), 3500);
       return null;
     }
+
+    const safeMaxScore = Math.max(0.5, Math.round(params.maxScore * 100) / 100);
+    const chosenCategory: ExamScoreBand = params.category || 'quiz';
 
     if (!session?.workspace?.id || !isSupabaseReady || !supabase || isDemoSession(session)) {
       const demoId = `demo_omr_assess_${Date.now()}`;
@@ -612,61 +738,126 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         id: demoId,
         title: params.title,
         subject_name: params.subjectName,
-        max_score: params.maxScore,
-        category: 'exam',
+        max_score: safeMaxScore,
+        category: chosenCategory,
       };
       setAssessments((prev) => [newOpt, ...prev]);
       handleSelectAssessment(demoId);
-      setToastMessage(`สร้างช่องคะแนนใหม่ "${params.title}" สำเร็จ (โหมดทดลอง)`);
-      setTimeout(() => setToastMessage(null), 3500);
+      if (!params.silentToast) {
+        setToastMessage(`สร้างช่องคะแนนใหม่ "${params.title}" สำเร็จ (โหมดทดลอง)`);
+        setTimeout(() => setToastMessage(null), 3500);
+      }
       return demoId;
     }
 
     try {
-      const { data, error } = await supabase
+      const baseInsert = {
+        workspace_id: session.workspace.id,
+        classroom_id: targetRoomId,
+        title: params.title,
+        subject_name: params.subjectName,
+        category: chosenCategory,
+        max_score: safeMaxScore,
+        weight: safeMaxScore,
+        assessment_date: config.examDate || new Date().toISOString().slice(0, 10),
+        status: 'published',
+        created_by: session.profile?.id || null,
+        metadata: {
+          source: 'omr_scanner',
+          omr_exam_id: params.omrExamId || config.id,
+          exam_type: chosenCategory,
+        },
+      };
+
+      let insertResult = await supabase
         .from('score_assessments')
-        .insert({
-          workspace_id: session.workspace.id,
-          classroom_id: selectedClassroomId,
-          title: params.title,
-          subject_name: params.subjectName,
-          category: 'exam',
-          max_score: Math.max(1, params.maxScore),
-          weight: Math.max(1, params.maxScore),
-          assessment_date: config.examDate || new Date().toISOString().slice(0, 10),
-          status: 'published',
-          created_by: session.profile?.id || null,
-          metadata: {
-            source: 'omr_scanner',
-            omr_exam_id: config.id,
-          },
-        })
+        .insert(baseInsert)
         .select('id, title, subject_name, max_score, category')
         .single();
 
-      if (error || !data) {
-        setToastMessage(`สร้างช่องคะแนนไม่สำเร็จ: ${error?.message || 'Unknown error'}`);
+      // Resilient fallback if remote DB constraint uses legacy 'exam' instead of 'midterm'/'final'
+      if (
+        insertResult.error &&
+        insertResult.error.message.includes('score_assessments_category_check') &&
+        (chosenCategory === 'midterm' || chosenCategory === 'final')
+      ) {
+        insertResult = await supabase
+          .from('score_assessments')
+          .insert({
+            ...baseInsert,
+            category: 'exam',
+            metadata: {
+              ...baseInsert.metadata,
+              original_category: chosenCategory,
+            },
+          })
+          .select('id, title, subject_name, max_score, category')
+          .single();
+      }
+
+      if (insertResult.error || !insertResult.data) {
+        setToastMessage(`สร้างช่องคะแนนไม่สำเร็จ: ${insertResult.error?.message || 'Unknown error'}`);
         setTimeout(() => setToastMessage(null), 4000);
         return null;
       }
 
+      const data = insertResult.data;
       const newOpt: OmrAssessmentOption = {
         id: data.id,
         title: data.title,
         subject_name: data.subject_name,
-        max_score: Number(data.max_score || params.maxScore),
-        category: data.category || 'exam',
+        max_score: Number(data.max_score || safeMaxScore),
+        category: data.category || chosenCategory,
       };
       setAssessments((prev) => [newOpt, ...prev]);
       handleSelectAssessment(data.id);
-      setToastMessage(`สร้างและเชื่อมช่องคะแนน "${data.title}" เรียบร้อยแล้ว`);
-      setTimeout(() => setToastMessage(null), 3500);
+      if (!params.silentToast) {
+        setToastMessage(`สร้างและเชื่อมช่องคะแนน "${data.title}" (เต็ม ${safeMaxScore}) เรียบร้อยแล้ว`);
+        setTimeout(() => setToastMessage(null), 3500);
+      }
       return data.id;
     } catch (err) {
       console.warn('Failed to create assessment:', err);
       setToastMessage('เกิดข้อผิดพลาดในการสร้างช่องคะแนน');
       setTimeout(() => setToastMessage(null), 3500);
       return null;
+    }
+  };
+
+  const handleSyncLinkedAssessmentMaxScore = async () => {
+    const linkedId = selectedAssessmentId || config.assessmentId;
+    if (!linkedId) return;
+    const safeMaxScore = Math.max(0.5, Math.round(readiness.points * 100) / 100);
+    setIsSyncingLinkedScore(true);
+    try {
+      if (!session?.workspace?.id || !isSupabaseReady || !supabase || isDemoSession(session)) {
+        setAssessments((prev) =>
+          prev.map((a) => (a.id === linkedId ? { ...a, max_score: safeMaxScore } : a)),
+        );
+        setToastMessage(`อัปเดตคะแนนเต็มในช่อง ปพ.5 เป็น ${safeMaxScore} คะแนนแล้ว`);
+        setTimeout(() => setToastMessage(null), 3500);
+        return;
+      }
+
+      const { error } = await supabase
+        .from('score_assessments')
+        .update({ max_score: safeMaxScore, weight: safeMaxScore })
+        .eq('workspace_id', session.workspace.id)
+        .eq('id', linkedId);
+
+      if (error) {
+        setToastMessage(`อัปเดตคะแนนเต็มใน ปพ.5 ไม่สำเร็จ: ${error.message}`);
+        setTimeout(() => setToastMessage(null), 4000);
+        return;
+      }
+
+      setAssessments((prev) =>
+        prev.map((a) => (a.id === linkedId ? { ...a, max_score: safeMaxScore } : a)),
+      );
+      setToastMessage(`อัปเดตคะแนนเต็มในช่อง ปพ.5 เป็น ${safeMaxScore} คะแนนแล้ว`);
+      setTimeout(() => setToastMessage(null), 3500);
+    } finally {
+      setIsSyncingLinkedScore(false);
     }
   };
 
@@ -1048,7 +1239,17 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
   const handleCreateNewExam = async (
     startMode: StudioEditorMode,
-    customMeta?: { title?: string; subjectName?: string; totalQuestions?: number; choicesCount?: 4 | 5 },
+    customMeta?: {
+      title?: string;
+      subjectName?: string;
+      subjectCode?: string;
+      subjectSource?: 'schedule' | 'custom';
+      scoreCategory?: ExamScoreBand;
+      targetClassroomId?: string;
+      scaledMaxScore?: number | null;
+      totalQuestions?: number;
+      choicesCount?: 4 | 5;
+    },
   ) => {
     if (config.id && bankTemplatesRef.current.some((t) => t.id === config.id)) {
       const updated = syncActiveExamIntoBankLocal(config, session);
@@ -1063,7 +1264,17 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     const examTitle =
       customMeta?.title?.trim() ||
       (startMode === 'quick_key' ? `ชุดเฉลย OMR ใหม่ (${totalQ} ข้อ)` : `แบบทดสอบใหม่ (${totalQ} ข้อ)`);
+    const subjectSource: 'schedule' | 'custom' = customMeta?.subjectSource || 'custom';
     const subjectName = customMeta?.subjectName?.trim() || config.subjectName || 'วิชาทั่วไป';
+    const subjectCode = subjectSource === 'schedule' ? customMeta?.subjectCode?.trim() || '' : '';
+    const scoreCategory: ExamScoreBand = customMeta?.scoreCategory || 'quiz';
+    const scaledMaxScore =
+      customMeta?.scaledMaxScore && Number.isFinite(customMeta.scaledMaxScore) && customMeta.scaledMaxScore > 0
+        ? Math.round(customMeta.scaledMaxScore * 100) / 100
+        : null;
+    const effectiveTotalScore = scaledMaxScore ?? totalQ;
+    const targetRoomId =
+      customMeta?.targetClassroomId || selectedClassroomId || classrooms[0]?.id || '';
 
     const defaultKeys: Record<number, string> = {};
     const defaultPoints: Record<number, number> = {};
@@ -1072,11 +1283,32 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       defaultPoints[i] = 1;
     }
     const newId = `omr-exam-${Date.now()}`;
+
+    let linkedAssessmentId: string | null = null;
+    if (subjectSource === 'schedule' && targetRoomId) {
+      if (targetRoomId !== selectedClassroomId) {
+        setSelectedClassroomId(targetRoomId);
+      }
+      linkedAssessmentId = await handleCreateAssessmentFromExam({
+        title: examTitle,
+        subjectName,
+        maxScore: effectiveTotalScore,
+        category: scoreCategory,
+        classroomId: targetRoomId,
+        omrExamId: newId,
+        silentToast: true,
+      });
+    }
+
     const newConfig: AnswerSheetConfig = {
       ...config,
       id: newId,
       title: examTitle,
       subjectName,
+      subjectCode: subjectCode || undefined,
+      subjectSource,
+      scoreCategory: subjectSource === 'schedule' ? scoreCategory : undefined,
+      scaledMaxScore,
       examDate: new Date().toISOString().slice(0, 10),
       totalQuestions: totalQ,
       choicesCount,
@@ -1088,13 +1320,14 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       pointsPerQuestion: defaultPoints,
       bonusQuestions: {},
       multiAnswerKeys: {},
-      assessmentId: null,
+      classroomId: subjectSource === 'schedule' ? targetRoomId || null : null,
+      assessmentId: linkedAssessmentId,
       questions: [],
-      totalScore: totalQ,
+      totalScore: effectiveTotalScore,
     };
 
     setSessionResults([]);
-    setSelectedAssessmentId(null);
+    setSelectedAssessmentId(linkedAssessmentId);
     setConfig(newConfig);
 
     await saveCloudExamTemplate(
@@ -1103,6 +1336,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         id: newId,
         title: examTitle,
         subjectName,
+        subjectCode: subjectCode || undefined,
+        subjectSource,
+        scoreCategory: subjectSource === 'schedule' ? scoreCategory : undefined,
+        scaledMaxScore,
+        assessmentId: linkedAssessmentId,
         schoolName: newConfig.schoolName || session?.workspace?.name,
         teacherId: session?.profile?.id,
         teacherName: session?.profile?.displayName,
@@ -1115,8 +1353,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     setStudioInitialMode(startMode);
     setIsExamPickerOpen(false);
     setOmrTab('studio');
-    setToastMessage(`สร้าง "${examTitle}" และบันทึกลงคลังข้อสอบเรียบร้อยแล้ว!`);
-    setTimeout(() => setToastMessage(null), 3500);
+    setToastMessage(
+      linkedAssessmentId
+        ? `สร้าง "${examTitle}" และเพิ่มช่องคะแนนในวิชา${subjectName} (เต็ม ${effectiveTotalScore}) แล้ว!`
+        : `สร้าง "${examTitle}" (ข้อสอบอิสระ เต็ม ${effectiveTotalScore}) และบันทึกลงคลังแล้ว!`,
+    );
+    setTimeout(() => setToastMessage(null), 4000);
   };
 
   const readiness = getExamReadiness(config);
@@ -1271,8 +1513,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 {config.title || 'ชุดข้อสอบของคุณครู'}
               </h1>
               <p className="mt-1 text-xs font-semibold text-[#75827a]">
-                วิชา{config.subjectName || 'ทั่วไป'} · ห้อง {activeClassroomName || 'ทุกห้อง'} ·{' '}
-                {config.totalQuestions} ข้อ · {readiness.points} คะแนน
+                วิชา{config.subjectName || 'ทั่วไป'}
+                {config.subjectCode ? ` (${config.subjectCode})` : ''} · ห้อง {activeClassroomName || 'ทุกห้อง'} ·{' '}
+                {config.totalQuestions} ข้อ ·{' '}
+                {config.scaledMaxScore && config.scaledMaxScore > 0
+                  ? `ลดทอนเต็ม ${readiness.points} คะแนน (จาก ${readiness.rawPoints})`
+                  : `${readiness.points} คะแนน`}
               </p>
 
               <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
@@ -1938,13 +2184,148 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
                 <label className="block">
                   <span className="text-xs font-extrabold text-[#4c5751]">รายวิชา</span>
+                  <div className="mt-1 flex gap-1.5">
+                    {scheduleSubjects.length > 0 ? (
+                      <select
+                        aria-label="เลือกรายวิชาจากตารางสอน"
+                        value={
+                          scheduleSubjects.some((s) => s.name === config.subjectName)
+                            ? config.subjectName
+                            : '__custom__'
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__custom__') {
+                            setConfig({ ...config, subjectSource: 'custom', subjectCode: undefined });
+                            return;
+                          }
+                          const matched = scheduleSubjects.find((s) => s.name === val);
+                          setConfig({
+                            ...config,
+                            subjectName: val,
+                            subjectCode: matched?.code || undefined,
+                            subjectSource: 'schedule',
+                          });
+                        }}
+                        className="h-10 flex-1 rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                      >
+                        {scheduleSubjects.map((sub) => (
+                          <option key={`${sub.name}-${sub.code}`} value={sub.name}>
+                            {sub.name}
+                            {sub.code ? ` (${sub.code})` : ''}
+                          </option>
+                        ))}
+                        <option value="__custom__">พิมพ์ชื่อวิชาเอง (ข้อสอบอิสระ)</option>
+                      </select>
+                    ) : null}
+                  </div>
                   <input
                     type="text"
                     value={config.subjectName}
                     onChange={(e) => setConfig({ ...config, subjectName: e.target.value })}
-                    className="mt-1 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-sm font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+                    className="mt-1.5 h-10 w-full rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3.5 text-sm font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
                   />
                 </label>
+
+                {/* Scaled Max Score Control + Linked Gradebook Sync */}
+                <div className="rounded-2xl border border-[#cfe4fc] bg-[#f4f9ff] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#1e3a8a]">ลดทอน / กำหนดคะแนนเต็ม</span>
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-extrabold text-[#1d4ed8] ring-1 ring-[#cfe4fc]">
+                      {config.scaledMaxScore && config.scaledMaxScore > 0
+                        ? `ดิบ ${readiness.rawPoints} → เต็ม ${readiness.points}`
+                        : `เต็ม ${readiness.points} คะแนน`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig({
+                          ...config,
+                          scaledMaxScore: null,
+                          totalScore: readiness.rawPoints,
+                        })
+                      }
+                      className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                        !config.scaledMaxScore || config.scaledMaxScore <= 0
+                          ? 'bg-[#2563eb] text-white'
+                          : 'bg-white text-[#4c5751] ring-1 ring-[#dbeafe]'
+                      }`}
+                    >
+                      ไม่ลดทอน ({readiness.rawPoints})
+                    </button>
+                    {[5, 10, 15, 20].map((targetPts) => (
+                      <button
+                        key={targetPts}
+                        type="button"
+                        onClick={() =>
+                          setConfig({
+                            ...config,
+                            scaledMaxScore: targetPts,
+                            totalScore: targetPts,
+                          })
+                        }
+                        className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                          Number(config.scaledMaxScore || 0) === targetPts
+                            ? 'bg-[#2563eb] text-white'
+                            : 'bg-white text-[#1d4ed8] ring-1 ring-[#cfe4fc]'
+                        }`}
+                      >
+                        {targetPts} ค.
+                      </button>
+                    ))}
+                    <input
+                      aria-label="กำหนดคะแนนเต็มหลังลดทอนในการตั้งค่า"
+                      type="number"
+                      min={0.5}
+                      max={500}
+                      step={0.5}
+                      placeholder="กำหนดเอง"
+                      value={config.scaledMaxScore && config.scaledMaxScore > 0 ? config.scaledMaxScore : ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (!raw) {
+                          setConfig({
+                            ...config,
+                            scaledMaxScore: null,
+                            totalScore: readiness.rawPoints,
+                          });
+                          return;
+                        }
+                        const num = Number(raw);
+                        if (Number.isFinite(num) && num > 0) {
+                          const safe = Math.round(num * 100) / 100;
+                          setConfig({
+                            ...config,
+                            scaledMaxScore: safe,
+                            totalScore: safe,
+                          });
+                        }
+                      }}
+                      className="h-7 w-20 rounded-full border border-[#cfe4fc] bg-white px-2 text-center text-[11px] font-extrabold text-[#1e3a8a] outline-none"
+                    />
+                  </div>
+                  {selectedAssessmentId || config.assessmentId ? (
+                    <div className="flex items-center justify-between gap-2 border-t border-[#dbeafe] pt-2">
+                      <span className="text-[11px] font-semibold text-[#1e40af]">
+                        เชื่อมช่องคะแนน ปพ.5 อยู่
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isSyncingLinkedScore}
+                        onClick={() => void handleSyncLinkedAssessmentMaxScore()}
+                        className="rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-extrabold text-white hover:brightness-105 disabled:opacity-50"
+                      >
+                        {isSyncingLinkedScore ? 'กำลังซิงก์...' : `อัปเดตเต็ม ${readiness.points} ใน ปพ.5`}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] font-medium text-[#4c5751]">
+                      ข้อสอบอิสระ (ยังไม่เชื่อมช่องคะแนน ปพ.5 — ไปแท็บ 3. ผล &amp; วิเคราะห์ เพื่อเลือกผูกภายหลังได้)
+                    </p>
+                  )}
+                </div>
 
                 <label className="block">
                   <span className="text-xs font-extrabold text-[#4c5751]">คำชี้แจงก่อนเริ่มทำข้อสอบ</span>
@@ -2114,9 +2495,42 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             </div>
 
             <div className="space-y-4 overflow-y-auto p-6">
-              {/* Quick Create Form (5-Second New Exam) */}
+              {/* Quick Create Form (5-Second New Exam + Schedule Subject Picker + Score Reduction) */}
               <div className="space-y-3 rounded-2xl border border-[#dce3d7] bg-[#fafbf9] p-4">
-                <p className="text-xs font-extrabold text-[#1f2924]">+ สร้างชุดข้อสอบใหม่</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-[#1f2924]">+ สร้างชุดข้อสอบใหม่</p>
+                  <div className="inline-flex rounded-full border border-[#e5e8e1] bg-white p-0.5 text-[11px] font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewSubjectSource('schedule');
+                        if (!newSelectedScheduleSubject && scheduleSubjects[0]) {
+                          setNewSelectedScheduleSubject(scheduleSubjects[0].name);
+                        }
+                      }}
+                      disabled={scheduleSubjects.length === 0}
+                      className={`rounded-full px-2.5 py-1 transition disabled:opacity-40 ${
+                        newSubjectSource === 'schedule'
+                          ? 'bg-[#2f7d5b] text-white'
+                          : 'text-[#5c6861] hover:text-[#1f2924]'
+                      }`}
+                    >
+                      จากตารางสอน (เชื่อม ปพ.5)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewSubjectSource('custom')}
+                      className={`rounded-full px-2.5 py-1 transition ${
+                        newSubjectSource === 'custom'
+                          ? 'bg-[#1f2924] text-white'
+                          : 'text-[#5c6861] hover:text-[#1f2924]'
+                      }`}
+                    >
+                      สร้างวิชาเอง (ไม่เชื่อม)
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className="block">
                     <span className="text-[11px] font-bold text-[#5c6861]">ชื่อชุดข้อสอบ</span>
@@ -2124,21 +2538,87 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                       type="text"
                       value={newExamTitle}
                       onChange={(e) => setNewExamTitle(e.target.value)}
-                      placeholder="เช่น สอบย่อยบทที่ 1 / กลางภาค คณิต ป.4"
+                      placeholder="เช่น สอบหน่วยที่ 1 / กลางภาค คณิต ป.5"
                       className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
                     />
                   </label>
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-[#5c6861]">รายวิชา</span>
-                    <input
-                      type="text"
-                      value={newExamSubject}
-                      onChange={(e) => setNewExamSubject(e.target.value)}
-                      placeholder="เช่น คณิตศาสตร์พื้นฐาน"
-                      className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
-                    />
-                  </label>
+
+                  {newSubjectSource === 'schedule' && scheduleSubjects.length > 0 ? (
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-[#5c6861]">รายวิชาจากตารางสอน</span>
+                      <select
+                        value={newSelectedScheduleSubject}
+                        onChange={(e) => setNewSelectedScheduleSubject(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-[#bfe0cd] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                      >
+                        {scheduleSubjects.map((sub) => (
+                          <option key={`${sub.name}-${sub.code}`} value={sub.name}>
+                            {sub.name}
+                            {sub.code ? ` (${sub.code})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="block">
+                      <span className="text-[11px] font-bold text-[#5c6861]">ระบุชื่อวิชา (ข้อสอบอิสระ)</span>
+                      <input
+                        type="text"
+                        value={newExamSubject}
+                        onChange={(e) => setNewExamSubject(e.target.value)}
+                        placeholder="เช่น ติว O-NET, สอบแข่งขัน"
+                        className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                      />
+                    </label>
+                  )}
                 </div>
+
+                {/* Gradebook Link Strip when using Schedule Subject */}
+                {newSubjectSource === 'schedule' && scheduleSubjects.length > 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bfe0cd] bg-[#f4faf6] px-3 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-extrabold text-[#1c573d]">เชื่อมเข้าตารางคะแนน:</span>
+                      {(
+                        [
+                          { value: 'quiz', label: 'ระหว่างเรียน' },
+                          { value: 'midterm', label: 'กลางภาค' },
+                          { value: 'final', label: 'ปลายภาค' },
+                        ] as Array<{ value: ExamScoreBand; label: string }>
+                      ).map((cat) => (
+                        <button
+                          key={cat.value}
+                          type="button"
+                          onClick={() => setNewScoreCategory(cat.value)}
+                          className={`rounded-full px-2 py-0.5 font-extrabold transition ${
+                            newScoreCategory === cat.value
+                              ? 'bg-[#2f7d5b] text-white'
+                              : 'bg-white text-[#4c5751] ring-1 ring-[#dce3d7]'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+                    {classrooms.length > 0 ? (
+                      <select
+                        aria-label="ห้องเรียนสำหรับสร้างช่องคะแนน"
+                        value={newTargetClassroomId || selectedClassroomId}
+                        onChange={(e) => setNewTargetClassroomId(e.target.value)}
+                        className="h-7 rounded-full border border-[#bfe0cd] bg-white px-2.5 text-[11px] font-extrabold text-[#1f2924] outline-none"
+                      >
+                        {classrooms.map((room) => (
+                          <option key={room.id} value={room.id}>
+                            ห้อง {room.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                    วิชาที่สร้างเองเป็นข้อสอบอิสระ — จะไม่สร้างช่องคะแนนลงในตาราง ปพ.5
+                  </p>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2188,17 +2668,84 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   </div>
                 </div>
 
+                {/* Score Scaling Selector (e.g., 30 questions -> 5 points) */}
+                <div className="space-y-1.5 rounded-xl border border-[#cfe4fc] bg-[#f4f9ff] px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                    <span className="font-extrabold text-[#1e3a8a]">คะแนนเต็ม / ลดทอนคะแนน:</span>
+                    <span className="font-bold text-[#1d4ed8]">
+                      {newScaledMaxScore && newScaledMaxScore > 0
+                        ? `${newExamQuestionsCount} ข้อ → ลดทอนเต็ม ${newScaledMaxScore} ค. (ข้อละ ${(newScaledMaxScore / Math.max(1, newExamQuestionsCount)).toFixed(2)})`
+                        : `${newExamQuestionsCount} ข้อ · ข้อละ 1 คะแนน`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setNewScaledMaxScore(null)}
+                      className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                        !newScaledMaxScore
+                          ? 'bg-[#2563eb] text-white'
+                          : 'bg-white text-[#4c5751] ring-1 ring-[#dbeafe]'
+                      }`}
+                    >
+                      เต็มตามข้อ ({newExamQuestionsCount})
+                    </button>
+                    {[5, 10, 15, 20].map((targetPts) => (
+                      <button
+                        key={targetPts}
+                        type="button"
+                        onClick={() => setNewScaledMaxScore(targetPts)}
+                        className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                          newScaledMaxScore === targetPts
+                            ? 'bg-[#2563eb] text-white'
+                            : 'bg-white text-[#1d4ed8] ring-1 ring-[#cfe4fc]'
+                        }`}
+                      >
+                        ลดเหลือ {targetPts} ค.
+                      </button>
+                    ))}
+                    <input
+                      aria-label="กำหนดคะแนนเต็มที่ต้องการ"
+                      type="number"
+                      min={0.5}
+                      max={500}
+                      step={0.5}
+                      placeholder="กำหนดเอง"
+                      value={newScaledMaxScore ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (!raw) {
+                          setNewScaledMaxScore(null);
+                          return;
+                        }
+                        const num = Number(raw);
+                        if (Number.isFinite(num) && num > 0) {
+                          setNewScaledMaxScore(Math.round(num * 100) / 100);
+                        }
+                      }}
+                      className="h-7 w-20 rounded-xl border border-[#cfe4fc] bg-white px-2 text-center text-[11px] font-extrabold text-[#1e3a8a] outline-none focus:border-[#2563eb]"
+                    />
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const chosenSub = scheduleSubjects.find((s) => s.name === newSelectedScheduleSubject);
                       void handleCreateNewExam('quick_key', {
                         title: newExamTitle,
-                        subjectName: newExamSubject,
+                        subjectSource: newSubjectSource,
+                        subjectName:
+                          newSubjectSource === 'schedule' ? chosenSub?.name || newSelectedScheduleSubject : newExamSubject,
+                        subjectCode: newSubjectSource === 'schedule' ? chosenSub?.code : undefined,
+                        scoreCategory: newScoreCategory,
+                        targetClassroomId: newTargetClassroomId || selectedClassroomId,
+                        scaledMaxScore: newScaledMaxScore,
                         totalQuestions: newExamQuestionsCount,
                         choicesCount: newExamChoicesCount,
-                      })
-                    }
+                      });
+                    }}
                     className="flex items-center justify-center gap-1.5 rounded-xl border border-[#f5dfc0] bg-[#fff5e6] py-2.5 text-xs font-extrabold text-[#946208] transition hover:bg-[#ffecd1]"
                   >
                     <Zap size={14} aria-hidden="true" />
@@ -2207,14 +2754,21 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
 
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const chosenSub = scheduleSubjects.find((s) => s.name === newSelectedScheduleSubject);
                       void handleCreateNewExam('write', {
                         title: newExamTitle,
-                        subjectName: newExamSubject,
+                        subjectSource: newSubjectSource,
+                        subjectName:
+                          newSubjectSource === 'schedule' ? chosenSub?.name || newSelectedScheduleSubject : newExamSubject,
+                        subjectCode: newSubjectSource === 'schedule' ? chosenSub?.code : undefined,
+                        scoreCategory: newScoreCategory,
+                        targetClassroomId: newTargetClassroomId || selectedClassroomId,
+                        scaledMaxScore: newScaledMaxScore,
                         totalQuestions: newExamQuestionsCount,
                         choicesCount: newExamChoicesCount,
-                      })
-                    }
+                      });
+                    }}
                     className="flex items-center justify-center gap-1.5 rounded-xl bg-[#2f7d5b] py-2.5 text-xs font-extrabold text-white shadow-2xs transition hover:brightness-105"
                   >
                     <FileEdit size={14} aria-hidden="true" />
