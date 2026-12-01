@@ -80,49 +80,146 @@ interface OmrAssessmentPageProps {
   session: AppSessionContext | null;
 }
 
-interface ScheduleSubjectEntry {
+export interface ScheduleSubjectEntry {
+  key: string;
   name: string;
   code: string;
+  gradeLevel: string;
   classrooms: string[];
+}
+
+function extractGradeLevel(raw?: string | null): string {
+  if (!raw) return '';
+  const m = raw.match(/(ป|ม|อ)\.\s*\d/);
+  return m ? m[0].replace(/\s+/g, '') : '';
+}
+
+function inferGradeLevelFromSubjectCode(code?: string | null): string {
+  if (!code) return '';
+  const cleaned = code.trim().replace(/\s+/g, '');
+  const m = cleaned.match(/^[ก-ฮa-zA-Z]([123])([1-6])\d{2,3}$/);
+  if (!m) return '';
+  const levelType = m[1];
+  const yearNum = Number(m[2]);
+  if (levelType === '1') return `ป.${yearNum}`;
+  if (levelType === '2' && yearNum <= 3) return `ม.${yearNum}`;
+  if (levelType === '3' && yearNum <= 3) return `ม.${yearNum + 3}`;
+  return '';
+}
+
+function cleanDisplaySubjectCode(rawCode?: string | null, subjectName?: string | null): string {
+  if (!rawCode) return '';
+  const trimmed = rawCode.trim();
+  if (!trimmed || /^NO_CODE::/i.test(trimmed)) return '';
+  if (trimmed.toLowerCase() === (subjectName || '').trim().toLowerCase()) return '';
+  return trimmed;
+}
+
+function formatSubjectOptionLabel(entry: ScheduleSubjectEntry): string {
+  return entry.code ? `${entry.code} · ${entry.name}` : entry.name;
+}
+
+function filterSubjectsForClassroom(
+  allSubjects: ScheduleSubjectEntry[],
+  classroom?: { id: string; name: string; grade_level?: string } | null,
+): {
+  gradeLabel: string;
+  matched: ScheduleSubjectEntry[];
+  general: ScheduleSubjectEntry[];
+  all: ScheduleSubjectEntry[];
+} {
+  const gradeLabel = extractGradeLevel(classroom?.grade_level || classroom?.name);
+  const roomName = (classroom?.name || '').trim();
+  const dedupe = (items: ScheduleSubjectEntry[]) => {
+    const seen = new Set<string>();
+    return items.filter((item) => {
+      const sig = `${item.name.trim().toLowerCase()}::${item.code.trim().toUpperCase()}`;
+      if (seen.has(sig)) return false;
+      seen.add(sig);
+      return true;
+    });
+  };
+
+  if (!classroom || !gradeLabel) {
+    const deduped = dedupe(allSubjects);
+    return { gradeLabel: '', matched: deduped, general: [], all: deduped };
+  }
+
+  const matchedRaw = allSubjects.filter(
+    (entry) =>
+      (roomName && entry.classrooms.some((r) => r.trim() === roomName)) ||
+      entry.gradeLevel === gradeLabel,
+  );
+  const matched = dedupe(matchedRaw);
+  const matchedSignatures = new Set(
+    matched.map((item) => `${item.name.trim().toLowerCase()}::${item.code.trim().toUpperCase()}`),
+  );
+  const general = dedupe(
+    allSubjects.filter(
+      (entry) =>
+        !entry.gradeLevel &&
+        !matchedSignatures.has(`${entry.name.trim().toLowerCase()}::${entry.code.trim().toUpperCase()}`),
+    ),
+  );
+  const combined = [...matched, ...general];
+  return {
+    gradeLabel,
+    matched,
+    general,
+    all: combined.length > 0 ? combined : dedupe(allSubjects),
+  };
 }
 
 function buildScheduleSubjectEntries(
   settings: ScheduleSettings,
   academicRows: Array<{ subject_name?: string | null; subject_code?: string | null; grade_level?: string | null }> = [],
 ): ScheduleSubjectEntry[] {
-  const byKey = new Map<string, { name: string; code: string; classrooms: Set<string> }>();
-  const byNameOnly = new Map<string, string>();
+  const byKey = new Map<string, { name: string; code: string; gradeLevel: string; classrooms: Set<string> }>();
   const isExcluded = (name: string, code: string) => {
     const cleanName = name.trim();
     const cleanCode = code.trim().toUpperCase();
     return !cleanName || cleanName === 'โฮมรูม' || cleanCode === 'HR';
   };
-  const upsert = (rawName: string, rawCode = '', rawClassroom = '') => {
+  const upsert = (rawName: string, rawCode = '', rawClassroom = '', explicitGrade = '') => {
     if (isExcluded(rawName, rawCode)) return;
     const name = rawName.trim();
-    const code = rawCode.trim();
+    const cleanCode = cleanDisplaySubjectCode(rawCode, name);
+    const gradeLevel =
+      extractGradeLevel(explicitGrade) ||
+      extractGradeLevel(rawClassroom) ||
+      extractGradeLevel(rawCode) ||
+      inferGradeLevelFromSubjectCode(cleanCode);
     const nameLower = name.toLowerCase();
-    const codeUpper = code.toUpperCase();
-    const key = codeUpper ? `${nameLower}::${codeUpper}` : byNameOnly.get(nameLower) || nameLower;
-    const existing = byKey.get(key) || { name, code, classrooms: new Set<string>() };
-    if (!existing.code && code) existing.code = code;
+    const codeUpper = cleanCode.toUpperCase();
+    const key = `${nameLower}::${codeUpper}::${gradeLevel}`;
+    const existing = byKey.get(key) || {
+      name,
+      code: cleanCode,
+      gradeLevel,
+      classrooms: new Set<string>(),
+    };
+    if (!existing.code && cleanCode) existing.code = cleanCode;
+    if (!existing.gradeLevel && gradeLevel) existing.gradeLevel = gradeLevel;
     if (rawClassroom.trim()) existing.classrooms.add(rawClassroom.trim());
     byKey.set(key, existing);
-    if (!byNameOnly.has(nameLower)) byNameOnly.set(nameLower, key);
   };
 
   // Official school_subjects catalog first so canonical OBEC names + codes take priority
   academicRows.forEach((row) => {
-    if (row.subject_name) upsert(row.subject_name, row.subject_code || '', row.grade_level || '');
+    if (row.subject_name) {
+      upsert(row.subject_name, row.subject_code || '', '', row.grade_level || '');
+    }
   });
   Object.values(settings.cells || {}).forEach((cell) => {
     if (cell?.subject) upsert(cell.subject, cell.subjectCode || '', cell.classroom || '');
   });
   (settings.subjects || []).forEach((s) => upsert(s.name, s.code || ''));
 
-  return Array.from(byKey.values()).map((entry) => ({
+  return Array.from(byKey.entries()).map(([key, entry]) => ({
+    key,
     name: entry.name,
     code: entry.code,
+    gradeLevel: entry.gradeLevel,
     classrooms: Array.from(entry.classrooms),
   }));
 }
@@ -332,13 +429,16 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [hasCopiedMobileLink, setHasCopiedMobileLink] = useState(false);
 
   const openExamPickerModal = () => {
-    const defaultSchedule = scheduleSubjects[0];
+    const targetRoomId = selectedClassroomId || classrooms[0]?.id || '';
+    const targetRoom = classrooms.find((c) => c.id === targetRoomId);
+    const roomFiltered = filterSubjectsForClassroom(scheduleSubjects, targetRoom);
+    const defaultSchedule = roomFiltered.all[0] || scheduleSubjects[0];
     setNewExamTitle('');
     setNewSubjectSource(scheduleSubjects.length > 0 ? 'schedule' : 'custom');
-    setNewSelectedScheduleSubject(defaultSchedule?.name || '');
+    setNewSelectedScheduleSubject(defaultSchedule?.key || '');
     setNewExamSubject('');
     setNewScoreCategory('quiz');
-    setNewTargetClassroomId(selectedClassroomId || classrooms[0]?.id || '');
+    setNewTargetClassroomId(targetRoomId);
     setNewScaledMaxScore(null);
     setNewExamQuestionsCount(20);
     setNewExamChoicesCount(4);
@@ -1577,6 +1677,29 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   }, [bankTemplates, bankSearchQuery]);
   const examSetCount = Math.max(1, Object.keys(config.examSets || {}).length);
 
+  const activeRoomSubjects = useMemo(() => {
+    const room = classrooms.find((c) => c.id === selectedClassroomId);
+    return filterSubjectsForClassroom(scheduleSubjects, room);
+  }, [scheduleSubjects, classrooms, selectedClassroomId]);
+
+  const quickCreateTargetClassroomId = newTargetClassroomId || selectedClassroomId || classrooms[0]?.id || '';
+  const quickCreateSubjects = useMemo(() => {
+    const room = classrooms.find((c) => c.id === quickCreateTargetClassroomId);
+    return filterSubjectsForClassroom(scheduleSubjects, room);
+  }, [scheduleSubjects, classrooms, quickCreateTargetClassroomId]);
+
+  const handleQuickCreateClassroomChange = (nextRoomId: string) => {
+    setNewTargetClassroomId(nextRoomId);
+    const nextRoom = classrooms.find((c) => c.id === nextRoomId);
+    const nextFiltered = filterSubjectsForClassroom(scheduleSubjects, nextRoom);
+    const currentMatched = nextFiltered.all.find(
+      (s) => s.key === newSelectedScheduleSubject || s.name === newSelectedScheduleSubject,
+    );
+    if (!currentMatched && nextFiltered.all[0]) {
+      setNewSelectedScheduleSubject(nextFiltered.all[0].key);
+    }
+  };
+
   return (
     <main className="app-page exam-workspace-root mx-auto max-w-[1140px] space-y-3.5 pb-24">
       {/* Toast Alert */}
@@ -2063,6 +2186,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           onOpenSettings={() => setIsSettingsDrawerOpen(true)}
           initialMode={studioInitialMode}
           session={session}
+          availableSubjects={activeRoomSubjects.all}
+          activeClassroomName={activeClassroomName}
         />
       )}
 
@@ -2371,15 +2496,20 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 </label>
 
                 <label className="block">
-                  <span className="text-xs font-extrabold text-[#4c5751]">รายวิชา</span>
+                  <span className="text-xs font-extrabold text-[#4c5751]">
+                    รายวิชา{activeRoomSubjects.gradeLabel ? ` (กรองตามชั้น ${activeRoomSubjects.gradeLabel})` : ''}
+                  </span>
                   <div className="mt-1 flex gap-1.5">
-                    {scheduleSubjects.length > 0 ? (
+                    {activeRoomSubjects.all.length > 0 ? (
                       <select
                         aria-label="เลือกรายวิชาจากตารางสอน"
                         value={
-                          config.subjectSource !== 'custom' &&
-                          scheduleSubjects.some((s) => s.name === config.subjectName)
-                            ? config.subjectName
+                          config.subjectSource !== 'custom'
+                            ? activeRoomSubjects.all.find(
+                                (s) =>
+                                  s.name === config.subjectName &&
+                                  (!config.subjectCode || s.code === config.subjectCode),
+                              )?.key || '__custom__'
                             : '__custom__'
                         }
                         onChange={(e) => {
@@ -2388,22 +2518,41 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                             setConfig({ ...config, subjectSource: 'custom', subjectCode: undefined });
                             return;
                           }
-                          const matched = scheduleSubjects.find((s) => s.name === val);
+                          const matched = activeRoomSubjects.all.find((s) => s.key === val);
+                          if (!matched) return;
                           setConfig({
                             ...config,
-                            subjectName: val,
-                            subjectCode: matched?.code || undefined,
+                            subjectName: matched.name,
+                            subjectCode: matched.code || undefined,
                             subjectSource: 'schedule',
                           });
                         }}
                         className="h-10 flex-1 rounded-2xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
                       >
-                        {scheduleSubjects.map((sub) => (
-                          <option key={`${sub.name}-${sub.code}`} value={sub.name}>
-                            {sub.name}
-                            {sub.code ? ` (${sub.code})` : ''}
-                          </option>
-                        ))}
+                        {activeRoomSubjects.matched.length > 0 ? (
+                          <optgroup
+                            label={
+                              activeRoomSubjects.gradeLabel
+                                ? `รายวิชาชั้น ${activeRoomSubjects.gradeLabel}`
+                                : 'รายวิชาจากตารางสอน'
+                            }
+                          >
+                            {activeRoomSubjects.matched.map((sub) => (
+                              <option key={sub.key} value={sub.key}>
+                                {formatSubjectOptionLabel(sub)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                        {activeRoomSubjects.general.length > 0 ? (
+                          <optgroup label="กิจกรรม / วิชาเพิ่มเติมทั่วไป">
+                            {activeRoomSubjects.general.map((sub) => (
+                              <option key={sub.key} value={sub.key}>
+                                {formatSubjectOptionLabel(sub)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
                         <option value="__custom__">พิมพ์ชื่อวิชาเอง (ข้อสอบอิสระ)</option>
                       </select>
                     ) : null}
@@ -2413,7 +2562,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     value={config.subjectName}
                     onChange={(e) => {
                       const nextName = e.target.value;
-                      const matched = scheduleSubjects.find(
+                      const matched = activeRoomSubjects.all.find(
                         (s) => s.name.trim().toLowerCase() === nextName.trim().toLowerCase(),
                       );
                       setConfig({
@@ -2712,8 +2861,14 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                       type="button"
                       onClick={() => {
                         setNewSubjectSource('schedule');
-                        if (!newSelectedScheduleSubject && scheduleSubjects[0]) {
-                          setNewSelectedScheduleSubject(scheduleSubjects[0].name);
+                        const firstSub = quickCreateSubjects.all[0] || scheduleSubjects[0];
+                        if (
+                          firstSub &&
+                          !quickCreateSubjects.all.some(
+                            (s) => s.key === newSelectedScheduleSubject || s.name === newSelectedScheduleSubject,
+                          )
+                        ) {
+                          setNewSelectedScheduleSubject(firstSub.key);
                         }
                       }}
                       disabled={scheduleSubjects.length === 0}
@@ -2739,93 +2894,149 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="text-[11px] font-bold text-[#5c6861]">ชื่อชุดข้อสอบ</span>
-                    <input
-                      type="text"
-                      value={newExamTitle}
-                      onChange={(e) => setNewExamTitle(e.target.value)}
-                      placeholder="เช่น สอบหน่วยที่ 1 / กลางภาค คณิต ป.5"
-                      className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
-                    />
-                  </label>
-
-                  {newSubjectSource === 'schedule' && scheduleSubjects.length > 0 ? (
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-[#5c6861]">รายวิชาจากตารางสอน</span>
-                      <select
-                        value={newSelectedScheduleSubject}
-                        onChange={(e) => setNewSelectedScheduleSubject(e.target.value)}
-                        className="mt-1 h-9 w-full rounded-xl border border-[#bfe0cd] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
-                      >
-                        {scheduleSubjects.map((sub) => (
-                          <option key={`${sub.name}-${sub.code}`} value={sub.name}>
-                            {sub.name}
-                            {sub.code ? ` (${sub.code})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : (
-                    <label className="block">
-                      <span className="text-[11px] font-bold text-[#5c6861]">ระบุชื่อวิชา (ข้อสอบอิสระ)</span>
-                      <input
-                        type="text"
-                        value={newExamSubject}
-                        onChange={(e) => setNewExamSubject(e.target.value)}
-                        placeholder="เช่น ติว O-NET, สอบแข่งขัน"
-                        className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
-                      />
-                    </label>
-                  )}
-                </div>
-
-                {/* Gradebook Link Strip when using Schedule Subject */}
                 {newSubjectSource === 'schedule' && scheduleSubjects.length > 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bfe0cd] bg-[#f4faf6] px-3 py-2 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-extrabold text-[#1c573d]">เชื่อมเข้าตารางคะแนน:</span>
-                      {(
-                        [
-                          { value: 'quiz', label: 'ระหว่างเรียน' },
-                          { value: 'midterm', label: 'กลางภาค' },
-                          { value: 'final', label: 'ปลายภาค' },
-                        ] as Array<{ value: ExamScoreBand; label: string }>
-                      ).map((cat) => (
-                        <button
-                          key={cat.value}
-                          type="button"
-                          onClick={() => setNewScoreCategory(cat.value)}
-                          className={`rounded-full px-2 py-0.5 font-extrabold transition ${
-                            newScoreCategory === cat.value
-                              ? 'bg-[#2f7d5b] text-white'
-                              : 'bg-white text-[#4c5751] ring-1 ring-[#dce3d7]'
-                          }`}
+                  <>
+                    {/* Step 1: Select Classroom/Grade -> Step 2: Filtered Subjects & Codes for that Grade */}
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-[#1c573d]">
+                          1. เลือกชั้น / ห้องเรียน
+                        </span>
+                        {classrooms.length > 0 ? (
+                          <select
+                            aria-label="เลือกชั้นหรือห้องเรียน"
+                            value={quickCreateTargetClassroomId}
+                            onChange={(e) => handleQuickCreateClassroomChange(e.target.value)}
+                            className="mt-1 h-9 w-full rounded-xl border border-[#bfe0cd] bg-white px-3 text-xs font-extrabold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                          >
+                            {classrooms.map((room) => (
+                              <option key={room.id} value={room.id}>
+                                ห้อง {room.name}
+                                {room.grade_level && !room.name.includes(room.grade_level)
+                                  ? ` (${room.grade_level})`
+                                  : ''}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="mt-1 flex h-9 items-center rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#75827a]">
+                            ยังไม่มีข้อมูลห้องเรียน
+                          </div>
+                        )}
+                      </label>
+
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-[#1c573d]">
+                          2. เลือกรหัสวิชา / รายวิชา
+                          {quickCreateSubjects.gradeLabel ? ` (ชั้น ${quickCreateSubjects.gradeLabel})` : ''}
+                        </span>
+                        <select
+                          aria-label="เลือกรหัสวิชาหรือรายวิชาในชั้น"
+                          value={
+                            quickCreateSubjects.all.some((s) => s.key === newSelectedScheduleSubject)
+                              ? newSelectedScheduleSubject
+                              : quickCreateSubjects.all[0]?.key || ''
+                          }
+                          onChange={(e) => setNewSelectedScheduleSubject(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-xl border border-[#bfe0cd] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
                         >
-                          {cat.label}
-                        </button>
-                      ))}
+                          {quickCreateSubjects.matched.length > 0 ? (
+                            <optgroup
+                              label={
+                                quickCreateSubjects.gradeLabel
+                                  ? `รายวิชาชั้น ${quickCreateSubjects.gradeLabel}`
+                                  : 'รายวิชาจากตารางสอน'
+                              }
+                            >
+                              {quickCreateSubjects.matched.map((sub) => (
+                                <option key={sub.key} value={sub.key}>
+                                  {formatSubjectOptionLabel(sub)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null}
+                          {quickCreateSubjects.general.length > 0 ? (
+                            <optgroup label="กิจกรรม / วิชาเพิ่มเติมทั่วไป">
+                              {quickCreateSubjects.general.map((sub) => (
+                                <option key={sub.key} value={sub.key}>
+                                  {formatSubjectOptionLabel(sub)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null}
+                        </select>
+                      </label>
                     </div>
-                    {classrooms.length > 0 ? (
-                      <select
-                        aria-label="ห้องเรียนสำหรับสร้างช่องคะแนน"
-                        value={newTargetClassroomId || selectedClassroomId}
-                        onChange={(e) => setNewTargetClassroomId(e.target.value)}
-                        className="h-7 rounded-full border border-[#bfe0cd] bg-white px-2.5 text-[11px] font-extrabold text-[#1f2924] outline-none"
-                      >
-                        {classrooms.map((room) => (
-                          <option key={room.id} value={room.id}>
-                            ห้อง {room.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
-                  </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-[#5c6861]">ชื่อชุดข้อสอบ</span>
+                        <input
+                          type="text"
+                          value={newExamTitle}
+                          onChange={(e) => setNewExamTitle(e.target.value)}
+                          placeholder="เช่น หน่วยที่ 1 เศษส่วน / กลางภาค"
+                          className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                        />
+                      </label>
+
+                      <div className="flex flex-col justify-end">
+                        <span className="text-[11px] font-bold text-[#1c573d]">เชื่อมเข้าตารางคะแนน ปพ.5</span>
+                        <div className="mt-1 flex h-9 items-center gap-1.5 rounded-xl border border-[#bfe0cd] bg-[#f4faf6] px-2.5 text-[11px]">
+                          {(
+                            [
+                              { value: 'quiz', label: 'ระหว่างเรียน' },
+                              { value: 'midterm', label: 'กลางภาค' },
+                              { value: 'final', label: 'ปลายภาค' },
+                            ] as Array<{ value: ExamScoreBand; label: string }>
+                          ).map((cat) => (
+                            <button
+                              key={cat.value}
+                              type="button"
+                              onClick={() => setNewScoreCategory(cat.value)}
+                              className={`flex-1 rounded-full py-1 text-center font-extrabold transition ${
+                                newScoreCategory === cat.value
+                                  ? 'bg-[#2f7d5b] text-white'
+                                  : 'bg-white text-[#4c5751] ring-1 ring-[#dce3d7]'
+                              }`}
+                            >
+                              {cat.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </>
                 ) : (
-                  <p className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600">
-                    วิชาที่สร้างเองเป็นข้อสอบอิสระ — จะไม่สร้างช่องคะแนนลงในตาราง ปพ.5
-                  </p>
+                  <>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-[#5c6861]">ชื่อชุดข้อสอบ</span>
+                        <input
+                          type="text"
+                          value={newExamTitle}
+                          onChange={(e) => setNewExamTitle(e.target.value)}
+                          placeholder="เช่น สอบแข่งขัน / ติว O-NET"
+                          className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="text-[11px] font-bold text-[#5c6861]">ระบุชื่อวิชา (ข้อสอบอิสระ)</span>
+                        <input
+                          type="text"
+                          value={newExamSubject}
+                          onChange={(e) => setNewExamSubject(e.target.value)}
+                          placeholder="เช่น ติว O-NET, สอบแข่งขัน"
+                          className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                        />
+                      </label>
+                    </div>
+
+                    <p className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                      วิชาที่สร้างเองเป็นข้อสอบอิสระ — จะไม่สร้างช่องคะแนนลงในตาราง ปพ.5
+                    </p>
+                  </>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2951,15 +3162,18 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     type="button"
                     disabled={isCreatingExam}
                     onClick={() => {
-                      const chosenSub = scheduleSubjects.find((s) => s.name === newSelectedScheduleSubject);
+                      const chosenSub =
+                        quickCreateSubjects.all.find(
+                          (s) => s.key === newSelectedScheduleSubject || s.name === newSelectedScheduleSubject,
+                        ) || quickCreateSubjects.all[0];
                       void handleCreateNewExam('quick_key', {
                         title: newExamTitle,
                         subjectSource: newSubjectSource,
                         subjectName:
-                          newSubjectSource === 'schedule' ? chosenSub?.name || newSelectedScheduleSubject : newExamSubject,
+                          newSubjectSource === 'schedule' ? chosenSub?.name || newExamSubject : newExamSubject,
                         subjectCode: newSubjectSource === 'schedule' ? chosenSub?.code : undefined,
                         scoreCategory: newScoreCategory,
-                        targetClassroomId: newTargetClassroomId || selectedClassroomId,
+                        targetClassroomId: quickCreateTargetClassroomId,
                         scaledMaxScore: newScaledMaxScore,
                         totalQuestions: newExamQuestionsCount,
                         choicesCount: newExamChoicesCount,
@@ -2975,15 +3189,18 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     type="button"
                     disabled={isCreatingExam}
                     onClick={() => {
-                      const chosenSub = scheduleSubjects.find((s) => s.name === newSelectedScheduleSubject);
+                      const chosenSub =
+                        quickCreateSubjects.all.find(
+                          (s) => s.key === newSelectedScheduleSubject || s.name === newSelectedScheduleSubject,
+                        ) || quickCreateSubjects.all[0];
                       void handleCreateNewExam('write', {
                         title: newExamTitle,
                         subjectSource: newSubjectSource,
                         subjectName:
-                          newSubjectSource === 'schedule' ? chosenSub?.name || newSelectedScheduleSubject : newExamSubject,
+                          newSubjectSource === 'schedule' ? chosenSub?.name || newExamSubject : newExamSubject,
                         subjectCode: newSubjectSource === 'schedule' ? chosenSub?.code : undefined,
                         scoreCategory: newScoreCategory,
-                        targetClassroomId: newTargetClassroomId || selectedClassroomId,
+                        targetClassroomId: quickCreateTargetClassroomId,
                         scaledMaxScore: newScaledMaxScore,
                         totalQuestions: newExamQuestionsCount,
                         choicesCount: newExamChoicesCount,

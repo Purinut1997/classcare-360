@@ -47,6 +47,13 @@ interface ExamAuthoringStudioProps {
   onOpenSettings?: () => void;
   initialMode?: StudioEditorMode;
   session: AppSessionContext | null;
+  availableSubjects?: Array<{
+    key: string;
+    name: string;
+    code: string;
+    gradeLevel: string;
+  }>;
+  activeClassroomName?: string;
 }
 
 const SECTION_DEFS: Array<{
@@ -119,6 +126,8 @@ export function ExamAuthoringStudio({
   onOpenSettings,
   initialMode = 'quick_key',
   session,
+  availableSubjects = [],
+  activeClassroomName,
 }: ExamAuthoringStudioProps) {
   const [editorMode, setEditorMode] = useState<StudioEditorMode>(initialMode);
   const [activeQuestionId, setActiveQuestionId] = useState<string>('');
@@ -704,6 +713,98 @@ export function ExamAuthoringStudio({
             <span>ไปจัดสอบ / ตรวจ</span>
             <ArrowRight size={14} aria-hidden="true" />
           </button>
+        </div>
+      </div>
+
+      {/* Inline Exam Title & Subject Bar (directly editable in Prepare Exam) */}
+      <div className="exam-bento-card px-4 py-3">
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+          <label className="block md:col-span-5">
+            <span className="text-[11px] font-extrabold text-[#5c6861]">ชื่อชุดข้อสอบ</span>
+            <input
+              type="text"
+              value={config.title}
+              onChange={(e) => onChangeConfig({ ...config, title: e.target.value })}
+              placeholder="พิมพ์ชื่อชุดข้อสอบ เช่น สอบหน่วยที่ 1 / กลางภาค"
+              className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-extrabold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+            />
+          </label>
+
+          <div className="md:col-span-7">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold text-[#5c6861]">
+                ชื่อวิชา{activeClassroomName ? ` (${activeClassroomName})` : ''}
+              </span>
+              {config.subjectCode ? (
+                <span className="rounded-full bg-[#eaf5ef] px-2 py-0.5 text-[10px] font-extrabold text-[#1c573d]">
+                  รหัสวิชา {config.subjectCode}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5 sm:flex-nowrap">
+              {availableSubjects.length > 0 ? (
+                <select
+                  aria-label="เลือกรหัสวิชาหรือรายวิชาในชั้น"
+                  value={
+                    config.subjectSource !== 'custom'
+                      ? availableSubjects.find(
+                          (s) =>
+                            s.name === config.subjectName &&
+                            (!config.subjectCode || s.code === config.subjectCode),
+                        )?.key || '__custom__'
+                      : '__custom__'
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__custom__') {
+                      onChangeConfig({
+                        ...config,
+                        subjectSource: 'custom',
+                        subjectCode: undefined,
+                      });
+                      return;
+                    }
+                    const matched = availableSubjects.find((s) => s.key === val);
+                    if (!matched) return;
+                    onChangeConfig({
+                      ...config,
+                      subjectName: matched.name,
+                      subjectCode: matched.code || undefined,
+                      subjectSource: 'schedule',
+                    });
+                  }}
+                  className="h-9 min-w-[175px] flex-1 rounded-xl border border-[#bfe0cd] bg-[#f4faf6] px-2.5 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                >
+                  {availableSubjects.map((sub) => (
+                    <option key={sub.key} value={sub.key}>
+                      {sub.code ? `${sub.code} · ${sub.name}` : sub.name}
+                    </option>
+                  ))}
+                  <option value="__custom__">กำหนดชื่อวิชาเอง</option>
+                </select>
+              ) : null}
+
+              <input
+                type="text"
+                aria-label="กำหนดชื่อวิชาในหน้าเตรียมข้อสอบ"
+                value={config.subjectName}
+                onChange={(e) => {
+                  const nextName = e.target.value;
+                  const matched = availableSubjects.find(
+                    (s) => s.name.trim().toLowerCase() === nextName.trim().toLowerCase(),
+                  );
+                  onChangeConfig({
+                    ...config,
+                    subjectName: nextName,
+                    subjectSource: matched ? 'schedule' : 'custom',
+                    subjectCode: matched ? matched.code || undefined : undefined,
+                  });
+                }}
+                placeholder="พิมพ์หรือแก้ไขชื่อวิชา..."
+                className="h-9 min-w-[180px] flex-1 rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+              />
+            </div>
+          </div>
         </div>
       </div>
 
