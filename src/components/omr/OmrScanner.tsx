@@ -1,4 +1,4 @@
-import { canAutoSaveOmrResult, computeEffectiveExamScore, getExamReadiness } from '../../lib/examReadiness';
+import { canAutoSaveOmrResult, computeEffectiveExamScore, getExamReadiness, getRawExamScoreFromResult } from '../../lib/examReadiness';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -149,6 +149,9 @@ export function OmrScanner({
   const [studentMode, setStudentMode] = useState<OmrStudentMode>('classroom');
   const [recordingMode, setRecordingMode] = useState<OmrRecordingMode>('verify_first');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [scoreDisplayMode, setScoreDisplayMode] = useState<'scaled' | 'raw'>('scaled');
+  const isScaledExam = Boolean(config.scaledMaxScore && config.scaledMaxScore > 0);
+  const showRawScore = isScaledExam && scoreDisplayMode === 'raw';
 
   // Exam Picker State (for mobile & cross-device quick switching)
   const [showExamPickerModal, setShowExamPickerModal] = useState(false);
@@ -1496,25 +1499,50 @@ export function OmrScanner({
         {/* Right Side: Session Scanned History, Missing Tracker & Score Stats */}
         <div className="lg:col-span-5 space-y-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
                 <FileCheck size={16} className="text-cyan-600" />
                 รายการที่ตรวจแล้ว ({sessionResults.length} แผ่น)
               </h3>
 
-              {sessionResults.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (window.confirm(`ต้องการล้างรายการกระดาษที่สแกนแล้วทั้งหมด ${sessionResults.length} แผ่นใช่หรือไม่?`)) {
-                      setSessionResults([]);
-                    }
-                  }}
-                  className="text-[11px] font-bold text-slate-400 hover:text-rose-500"
-                >
-                  ล้างรายการ
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {isScaledExam && (
+                  <div className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-black">
+                    <button
+                      type="button"
+                      onClick={() => setScoreDisplayMode('scaled')}
+                      className={`rounded-full px-2 py-0.5 transition ${
+                        !showRawScore ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      ลดทอน
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScoreDisplayMode('raw')}
+                      className={`rounded-full px-2 py-0.5 transition ${
+                        showRawScore ? 'bg-cyan-700 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      คะแนนดิบ
+                    </button>
+                  </div>
+                )}
+
+                {sessionResults.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`ต้องการล้างรายการกระดาษที่สแกนแล้วทั้งหมด ${sessionResults.length} แผ่นใช่หรือไม่?`)) {
+                        setSessionResults([]);
+                      }
+                    }}
+                    className="text-[11px] font-bold text-slate-400 hover:text-rose-500"
+                  >
+                    ล้างรายการ
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Missing Students Tracker */}
@@ -1625,12 +1653,28 @@ export function OmrScanner({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right">
-                        <span className="text-base font-black text-slate-950 font-mono">
-                          {item.totalScore}
-                        </span>
-                        <span className="text-[10px] text-slate-500">/{item.maxScore}</span>
-                      </div>
+                      {(() => {
+                        const rawInfo = getRawExamScoreFromResult(item);
+                        const primaryScore = showRawScore ? rawInfo.rawScore : item.totalScore;
+                        const primaryMax = showRawScore ? rawInfo.rawMaxScore : item.maxScore;
+                        return (
+                          <div className="text-right">
+                            <div>
+                              <span className="text-base font-black text-slate-950 font-mono">
+                                {primaryScore}
+                              </span>
+                              <span className="text-[10px] text-slate-500">/{primaryMax}</span>
+                            </div>
+                            {isScaledExam && (
+                              <span className="block text-[9px] font-bold text-slate-500">
+                                {showRawScore
+                                  ? `ลดทอน ${item.totalScore}/${item.maxScore}`
+                                  : `ดิบ ${rawInfo.rawScore}/${rawInfo.rawMaxScore}`}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       <button
                         type="button"
@@ -1723,18 +1767,53 @@ export function OmrScanner({
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-4 sm:border-l sm:border-cyan-200 sm:pl-4">
-                  <div className="text-right">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase block">คะแนนรวม</span>
-                    <div className="text-3xl font-black text-slate-950 font-mono">
-                      {activeReviewResult.totalScore}
-                      <span className="text-sm font-bold text-slate-400">/{activeReviewResult.maxScore}</span>
-                    </div>
-                    {config.scaledMaxScore && config.scaledMaxScore > 0 && (
-                      <span className="mt-0.5 block text-[10px] font-bold text-emerald-700">
-                        ลดทอนจากถูก {activeReviewResult.correctCount}/{activeReviewResult.answersDetail.length} ข้อ (ปัดไม่เกิน 2 ตำแหน่ง)
-                      </span>
-                    )}
-                  </div>
+                  {(() => {
+                    const rawInfo = getRawExamScoreFromResult(activeReviewResult);
+                    const primaryScore = showRawScore ? rawInfo.rawScore : activeReviewResult.totalScore;
+                    const primaryMax = showRawScore ? rawInfo.rawMaxScore : activeReviewResult.maxScore;
+                    return (
+                      <div className="text-right">
+                        <div className="flex items-center justify-end gap-2 mb-0.5">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase">
+                            {showRawScore ? 'คะแนนดิบ (ไม่ลดทอน)' : 'คะแนนรวม'}
+                          </span>
+                          {isScaledExam && (
+                            <div className="inline-flex rounded-full border border-cyan-200 bg-white p-0.5 text-[10px] font-black">
+                              <button
+                                type="button"
+                                onClick={() => setScoreDisplayMode('scaled')}
+                                className={`rounded-full px-2 py-0.5 transition ${
+                                  !showRawScore ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                ลดทอน
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setScoreDisplayMode('raw')}
+                                className={`rounded-full px-2 py-0.5 transition ${
+                                  showRawScore ? 'bg-cyan-700 text-white' : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                คะแนนดิบ
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-3xl font-black text-slate-950 font-mono">
+                          {primaryScore}
+                          <span className="text-sm font-bold text-slate-400">/{primaryMax}</span>
+                        </div>
+                        {isScaledExam && (
+                          <span className="mt-0.5 block text-[10px] font-bold text-emerald-700">
+                            {showRawScore
+                              ? `คะแนนลดทอนที่จะบันทึก ปพ.5: ${activeReviewResult.totalScore}/${activeReviewResult.maxScore}`
+                              : `คะแนนดิบ: ${rawInfo.rawScore}/${rawInfo.rawMaxScore} (ถูก ${activeReviewResult.correctCount}/${activeReviewResult.answersDetail.length} ข้อ)`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="rounded-xl bg-[#2f7d5b] px-3 py-2 text-center text-white">
                     <span className="block text-lg font-black font-mono leading-none">
                       {activeReviewResult.percentage}%
@@ -1987,17 +2066,57 @@ export function OmrScanner({
               วิชา {config.subjectName || '-'} ({config.totalQuestions} ข้อ)
             </p>
 
-            <div className="my-6 rounded-2xl bg-slate-50 border border-slate-200 p-5">
-              <div className="text-xs font-bold text-slate-500 uppercase">คะแนนที่ได้</div>
-              <div className="mt-1 text-5xl font-black text-slate-900 font-mono tracking-tight">
-                {activeDisplayHud.totalScore}
-                <span className="text-xl font-bold text-slate-400">/{activeDisplayHud.maxScore}</span>
-              </div>
-              <div className="mt-2 text-sm font-black text-emerald-600">
-                คิดเป็น {activeDisplayHud.percentage}% •{' '}
-                {activeDisplayHud.percentage >= 50 ? 'ผ่านเกณฑ์ยอดเยี่ยม' : 'ควรพัฒนาเพิ่มเติม'}
-              </div>
-            </div>
+            {(() => {
+              const rawInfo = getRawExamScoreFromResult(activeDisplayHud);
+              const primaryScore = showRawScore ? rawInfo.rawScore : activeDisplayHud.totalScore;
+              const primaryMax = showRawScore ? rawInfo.rawMaxScore : activeDisplayHud.maxScore;
+              return (
+                <div className="my-6 rounded-2xl bg-slate-50 border border-slate-200 p-5">
+                  <div className="flex items-center justify-center gap-2 mb-1">
+                    <span className="text-xs font-bold text-slate-500 uppercase">
+                      {showRawScore ? 'คะแนนดิบที่ได้' : 'คะแนนที่ได้'}
+                    </span>
+                    {isScaledExam && (
+                      <div className="inline-flex rounded-full border border-slate-200 bg-white p-0.5 text-[10px] font-black">
+                        <button
+                          type="button"
+                          onClick={() => setScoreDisplayMode('scaled')}
+                          className={`rounded-full px-2 py-0.5 transition ${
+                            !showRawScore ? 'bg-slate-900 text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          ลดทอน
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setScoreDisplayMode('raw')}
+                          className={`rounded-full px-2 py-0.5 transition ${
+                            showRawScore ? 'bg-cyan-700 text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          คะแนนดิบ
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-1 text-5xl font-black text-slate-900 font-mono tracking-tight">
+                    {primaryScore}
+                    <span className="text-xl font-bold text-slate-400">/{primaryMax}</span>
+                  </div>
+                  {isScaledExam && (
+                    <div className="mt-1 text-xs font-bold text-slate-600">
+                      {showRawScore
+                        ? `คะแนนลดทอน: ${activeDisplayHud.totalScore}/${activeDisplayHud.maxScore}`
+                        : `คะแนนดิบ: ${rawInfo.rawScore}/${rawInfo.rawMaxScore}`}
+                    </div>
+                  )}
+                  <div className="mt-2 text-sm font-black text-emerald-600">
+                    คิดเป็น {activeDisplayHud.percentage}% •{' '}
+                    {activeDisplayHud.percentage >= 50 ? 'ผ่านเกณฑ์ยอดเยี่ยม' : 'ควรพัฒนาเพิ่มเติม'}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-emerald-900">

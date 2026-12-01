@@ -145,8 +145,17 @@ export function AnswerSheetDesigner({
   // Multi-Set & Batch Pre-fill Print Mode in Tab 3
   const [previewAllSets, setPreviewAllSets] = useState(false);
   const [printBatchMode, setPrintBatchMode] = useState<'master' | 'batch_prefill'>('master');
+  const [selectedPrintStudentIds, setSelectedPrintStudentIds] = useState<string[] | null>(null);
+  const [showStudentPrintPicker, setShowStudentPrintPicker] = useState(false);
+  const [studentPrintSearch, setStudentPrintSearch] = useState('');
   const [multiKeyEnabledQuestions, setMultiKeyEnabledQuestions] = useState<Record<number, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSelectedPrintStudentIds(null);
+    setShowStudentPrintPicker(false);
+    setStudentPrintSearch('');
+  }, [studentsInActiveRoom]);
 
   // Load templates on mount & open
   useEffect(() => {
@@ -1799,116 +1808,269 @@ export function AnswerSheetDesigner({
       )}
 
       {/* Subtab 3: Printable High Resolution Preview & Batch Pre-fill Print */}
-      {activeSubTab === 'preview' ? (
-        <div className="space-y-4">
-          <div className="print:hidden omr-no-print flex flex-wrap items-center justify-between gap-3 rounded-xl bg-cyan-50 border border-cyan-200 p-3 text-xs text-cyan-900">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div>
-                <span className="font-black">พร้อมพิมพ์ A4 ตรงสัดส่วน 100%:</span> ระบบใช้ Vector SVG ตรงพิกัดกล้อง + QR Code
-              </div>
+      {(() => {
+        const indexedRoomStudents = studentsInActiveRoom.map((s, idx) => ({
+          ...s,
+          rollNumber: idx + 1,
+        }));
+        const selectedPrintIdSet = selectedPrintStudentIds
+          ? new Set(selectedPrintStudentIds)
+          : null;
+        const effectiveBatchStudents = selectedPrintIdSet
+          ? indexedRoomStudents.filter((s) => selectedPrintIdSet.has(s.id))
+          : indexedRoomStudents;
+        const filteredPickerStudents = studentPrintSearch.trim()
+          ? indexedRoomStudents.filter((s) =>
+              `${s.rollNumber} ${s.first_name} ${s.last_name} ${s.student_code}`
+                .toLowerCase()
+                .includes(studentPrintSearch.trim().toLowerCase()),
+            )
+          : indexedRoomStudents;
 
-              {/* Master vs Pre-filled Classroom Batch Switch */}
-              <div className="inline-flex rounded-lg border border-cyan-300 bg-white p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPrintBatchMode('master')}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-black transition ${
-                    printBatchMode === 'master'
-                      ? 'bg-slate-900 text-white shadow-2xs'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  แผ่นแม่แบบว่าง (Master)
-                </button>
-                <button
-                  type="button"
-                  disabled={studentsInActiveRoom.length === 0}
-                  onClick={() => {
-                    setPrintBatchMode('batch_prefill');
-                    setPreviewAllSets(false);
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-black transition disabled:opacity-45 ${
-                    printBatchMode === 'batch_prefill'
-                      ? 'bg-emerald-600 text-white shadow-2xs'
-                      : 'text-slate-700 hover:bg-emerald-50'
-                  }`}
-                  title="พิมพ์ชื่อนักเรียน รหัส QR ส่วนตัว และฝนรหัสประจำตัวล่วงหน้าทั้งห้อง"
-                >
-                  <Users size={12} />
-                  พิมพ์แจกรายคนทั้งห้อง ({studentsInActiveRoom.length} คน)
-                </button>
-              </div>
+        const togglePrintStudent = (studentId: string) => {
+          setSelectedPrintStudentIds((prev) => {
+            const base = prev ?? indexedRoomStudents.map((s) => s.id);
+            const exists = base.includes(studentId);
+            const next = exists ? base.filter((id) => id !== studentId) : [...base, studentId];
+            return next.length === indexedRoomStudents.length ? null : next;
+          });
+        };
 
-              {printBatchMode === 'batch_prefill' && studentsInActiveRoom.length > 0 && (
-                <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-black text-emerald-800">
-                  {activeClassroomName ? `${activeClassroomName} • ` : ''}
-                  ใช้กระดาษ A4:{' '}
-                  {config.layout === 'eco_half'
-                    ? Math.ceil(studentsInActiveRoom.length / 2)
-                    : studentsInActiveRoom.length}{' '}
-                  แผ่น
-                </span>
-              )}
+        if (activeSubTab === 'preview') {
+          return (
+            <div className="space-y-4">
+              <div className="print:hidden omr-no-print flex flex-wrap items-center justify-between gap-3 rounded-xl bg-cyan-50 border border-cyan-200 p-3 text-xs text-cyan-900">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div>
+                    <span className="font-black">พร้อมพิมพ์ A4 ตรงสัดส่วน 100%:</span> ระบบใช้ Vector SVG ตรงพิกัดกล้อง + QR Code
+                  </div>
 
-              {availableSets.length > 1 && printBatchMode === 'master' && (
-                <div className="flex items-center gap-1.5 bg-white/80 px-2 py-1 rounded-lg border border-cyan-300">
-                  <span className="font-bold text-slate-700">กำลังดู:</span>
-                  <select
-                    value={config.examSet || '01'}
-                    onChange={(e) => handleSwitchSet(e.target.value)}
-                    className="font-black text-indigo-700 bg-transparent outline-none cursor-pointer"
+                  {/* Master vs Pre-filled Classroom Batch Switch */}
+                  <div className="inline-flex rounded-lg border border-cyan-300 bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrintBatchMode('master');
+                        setShowStudentPrintPicker(false);
+                      }}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-black transition ${
+                        printBatchMode === 'master'
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      แผ่นแม่แบบว่าง (Master)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={studentsInActiveRoom.length === 0}
+                      onClick={() => {
+                        setPrintBatchMode('batch_prefill');
+                        setPreviewAllSets(false);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-black transition disabled:opacity-45 ${
+                        printBatchMode === 'batch_prefill'
+                          ? 'bg-emerald-600 text-white shadow-2xs'
+                          : 'text-slate-700 hover:bg-emerald-50'
+                      }`}
+                      title="พิมพ์ชื่อนักเรียน รหัส QR ส่วนตัว และฝนรหัสประจำตัวล่วงหน้าทั้งห้องหรือรายคน"
+                    >
+                      <Users size={12} />
+                      พิมพ์รายคน ({effectiveBatchStudents.length}/{studentsInActiveRoom.length} คน)
+                    </button>
+                  </div>
+
+                  {printBatchMode === 'batch_prefill' && studentsInActiveRoom.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowStudentPrintPicker((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-black transition ${
+                          showStudentPrintPicker || selectedPrintIdSet !== null
+                            ? 'border-emerald-500 bg-emerald-600 text-white'
+                            : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <CheckCircle2 size={12} />
+                        {selectedPrintIdSet !== null
+                          ? `เลือกอยู่ ${effectiveBatchStudents.length} คน`
+                          : 'เลือกเฉพาะบางคน'}
+                      </button>
+
+                      <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-black text-emerald-800">
+                        {activeClassroomName ? `${activeClassroomName} • ` : ''}
+                        ใช้กระดาษ A4:{' '}
+                        {config.layout === 'eco_half'
+                          ? Math.ceil(effectiveBatchStudents.length / 2)
+                          : effectiveBatchStudents.length}{' '}
+                        แผ่น
+                      </span>
+                    </>
+                  )}
+
+                  {availableSets.length > 1 && printBatchMode === 'master' && (
+                    <div className="flex items-center gap-1.5 bg-white/80 px-2 py-1 rounded-lg border border-cyan-300">
+                      <span className="font-bold text-slate-700">กำลังดู:</span>
+                      <select
+                        value={config.examSet || '01'}
+                        onChange={(e) => handleSwitchSet(e.target.value)}
+                        className="font-black text-indigo-700 bg-transparent outline-none cursor-pointer"
+                      >
+                        {availableSets.map((s) => (
+                          <option key={s} value={s}>
+                            ชุดที่ {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {availableSets.length > 1 && printBatchMode === 'master' && (
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={previewAllSets}
+                        onChange={(e) => setPreviewAllSets(e.target.checked)}
+                        className="rounded text-indigo-600 focus:ring-indigo-500"
+                      />
+                      พิมพ์ทุกชุดต่อเนื่อง ({availableSets.length} ชุด)
+                    </label>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={printBatchMode === 'batch_prefill' && effectiveBatchStudents.length === 0}
+                    onClick={handlePrint}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3.5 py-1.5 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-45"
                   >
-                    {availableSets.map((s) => (
-                      <option key={s} value={s}>
-                        ชุดที่ {s}
-                      </option>
-                    ))}
-                  </select>
+                    <Printer size={13} />
+                    สั่งพิมพ์เดี๋ยวนี้ (Print A4)
+                  </button>
+                </div>
+              </div>
+
+              {/* Individual Student Print Picker Drawer */}
+              {printBatchMode === 'batch_prefill' && showStudentPrintPicker && studentsInActiveRoom.length > 0 && (
+                <div className="print:hidden omr-no-print rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-emerald-950">
+                        เลือกรายชื่อนักเรียนที่ต้องการพิมพ์ ({effectiveBatchStudents.length}/{indexedRoomStudents.length} คน)
+                      </span>
+                      <span className="text-[11px] font-medium text-emerald-800">
+                        ระบบยังคงเลขที่และ QR ประจำตัวจริงของนักเรียนแต่ละคนไว้ครบถ้วน
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={studentPrintSearch}
+                        onChange={(e) => setStudentPrintSearch(e.target.value)}
+                        placeholder="ค้นหาชื่อ / เลขที่..."
+                        className="h-7 w-40 rounded-lg border border-emerald-200 bg-white px-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPrintStudentIds(null)}
+                        className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        เลือกทั้งหมด
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPrintStudentIds([])}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                      >
+                        ล้างทั้งหมด
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4">
+                    {filteredPickerStudents.map((s) => {
+                      const isChecked = selectedPrintIdSet ? selectedPrintIdSet.has(s.id) : true;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => togglePrintStudent(s.id)}
+                          className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs transition ${
+                            isChecked
+                              ? 'border-emerald-500 bg-white font-extrabold text-emerald-950 shadow-2xs'
+                              : 'border-slate-200 bg-slate-50 font-semibold text-slate-500 hover:bg-white'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${
+                              isChecked
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-300 bg-white text-transparent'
+                            }`}
+                          >
+                            <Check size={10} />
+                          </span>
+                          <span className="truncate">
+                            {s.rollNumber}. {s.first_name} {s.last_name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
+
+              {/* Render Batch Student Sheets, One Set, or All Sets */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-300 bg-slate-200 p-6 flex flex-col items-center gap-8 print:overflow-visible print:border-0 print:bg-white print:p-0 print:block">
+                {printBatchMode === 'batch_prefill' && studentsInActiveRoom.length > 0 ? (
+                  effectiveBatchStudents.length > 0 ? (
+                    <PrintableAnswerSheet
+                      config={config}
+                      schoolName={workspaceName}
+                      batchStudents={effectiveBatchStudents}
+                    />
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-slate-400 bg-white px-8 py-12 text-center text-xs font-bold text-slate-600">
+                      กรุณาเลือกนักเรียนอย่างน้อย 1 คนเพื่อแสดงตัวอย่างกระดาษคำตอบและสั่งพิมพ์
+                    </div>
+                  )
+                ) : previewAllSets ? (
+                  availableSets.map((s) => (
+                    <div key={s} className="space-y-1">
+                      <div className="print:hidden text-center font-bold text-xs text-slate-600">
+                        กระดาษคำตอบ ชุดที่ {s}
+                      </div>
+                      <PrintableAnswerSheet
+                        config={{
+                          ...config,
+                          examSet: s,
+                          answerKeys: config.examSets?.[s] || config.answerKeys,
+                        }}
+                        schoolName={workspaceName}
+                      />
+                    </div>
+                  ))
+                ) : (
+                  <PrintableAnswerSheet config={config} schoolName={workspaceName} />
+                )}
+              </div>
             </div>
+          );
+        }
 
-            <div className="flex items-center gap-2">
-              {availableSets.length > 1 && printBatchMode === 'master' && (
-                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={previewAllSets}
-                    onChange={(e) => setPreviewAllSets(e.target.checked)}
-                    className="rounded text-indigo-600 focus:ring-indigo-500"
-                  />
-                  พิมพ์ทุกชุดต่อเนื่อง ({availableSets.length} ชุด)
-                </label>
-              )}
-
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3.5 py-1.5 text-xs font-black text-white hover:bg-slate-800"
-              >
-                <Printer size={13} />
-                สั่งพิมพ์เดี๋ยวนี้ (Print A4)
-              </button>
-            </div>
-          </div>
-
-          {/* Render Batch Student Sheets, One Set, or All Sets */}
-          <div className="overflow-x-auto rounded-2xl border border-slate-300 bg-slate-200 p-6 flex flex-col items-center gap-8 print:overflow-visible print:border-0 print:bg-white print:p-0 print:block">
-            {printBatchMode === 'batch_prefill' && studentsInActiveRoom.length > 0 ? (
+        /* Hidden from screen, but available when user triggers print from top action bar */
+        return (
+          <div className="hidden print:block">
+            {printBatchMode === 'batch_prefill' && effectiveBatchStudents.length > 0 ? (
               <PrintableAnswerSheet
                 config={config}
                 schoolName={workspaceName}
-                batchStudents={studentsInActiveRoom.map((s, idx) => ({
-                  ...s,
-                  rollNumber: idx + 1,
-                }))}
+                batchStudents={effectiveBatchStudents}
               />
             ) : previewAllSets ? (
               availableSets.map((s) => (
-                <div key={s} className="space-y-1">
-                  <div className="print:hidden text-center font-bold text-xs text-slate-600">
-                    กระดาษคำตอบ ชุดที่ {s}
-                  </div>
+                <div key={s}>
                   <PrintableAnswerSheet
                     config={{
                       ...config,
@@ -1923,37 +2085,8 @@ export function AnswerSheetDesigner({
               <PrintableAnswerSheet config={config} schoolName={workspaceName} />
             )}
           </div>
-        </div>
-      ) : (
-        /* Hidden from screen, but available when user triggers print from top action bar */
-        <div className="hidden print:block">
-          {printBatchMode === 'batch_prefill' && studentsInActiveRoom.length > 0 ? (
-            <PrintableAnswerSheet
-              config={config}
-              schoolName={workspaceName}
-              batchStudents={studentsInActiveRoom.map((s, idx) => ({
-                ...s,
-                rollNumber: idx + 1,
-              }))}
-            />
-          ) : previewAllSets ? (
-            availableSets.map((s) => (
-              <div key={s}>
-                <PrintableAnswerSheet
-                  config={{
-                    ...config,
-                    examSet: s,
-                    answerKeys: config.examSets?.[s] || config.answerKeys,
-                  }}
-                  schoolName={workspaceName}
-                />
-              </div>
-            ))
-          ) : (
-            <PrintableAnswerSheet config={config} schoolName={workspaceName} />
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* --- EXAM BANK ARCHIVE MODAL --- */}
       {showExamBankModal && (

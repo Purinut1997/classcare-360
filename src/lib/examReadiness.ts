@@ -31,6 +31,25 @@ export function computeEffectiveExamScore(
   };
 }
 
+/** Computes the unscaled raw earned & max score from a scanned result (rounded to <= 2 decimal places). */
+export function getRawExamScoreFromResult(result: ScannedExamResult): {
+  rawScore: number;
+  rawMaxScore: number;
+} {
+  if (Array.isArray(result.answersDetail) && result.answersDetail.length > 0) {
+    const rawEarned = result.answersDetail.reduce((sum, d) => sum + (d.scoreAwarded || 0), 0);
+    const rawMax = result.answersDetail.reduce((sum, d) => sum + (d.maxScore || 0), 0);
+    return {
+      rawScore: roundScoreTo2Decimals(rawEarned),
+      rawMaxScore: roundScoreTo2Decimals(rawMax),
+    };
+  }
+  return {
+    rawScore: roundScoreTo2Decimals(result.totalScore),
+    rawMaxScore: roundScoreTo2Decimals(result.maxScore),
+  };
+}
+
 export function getExamReadiness(config: AnswerSheetConfig) {
   const choices = 'ABCDE'.slice(0, config.choicesCount).split('');
   const missing: number[] = [];

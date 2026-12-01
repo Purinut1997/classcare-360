@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { AnswerSheetConfig, ScannedExamResult } from '../../types/omr';
+import { getRawExamScoreFromResult, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import { calculateItemAnalysis, CHOICE_KEYS_ABCD, getChoiceLabel } from '../../lib/omrEngine';
 
 interface OmrItemAnalysisProps {
@@ -34,60 +35,100 @@ export function OmrItemAnalysis({
   onGoToScanner,
 }: OmrItemAnalysisProps) {
   const [activeView, setActiveView] = useState<'students' | 'items'>('students');
+  const [scoreDisplayMode, setScoreDisplayMode] = useState<'scaled' | 'raw'>('scaled');
+  const isScaledExam = Boolean(config.scaledMaxScore && config.scaledMaxScore > 0);
+  const showRawScore = isScaledExam && scoreDisplayMode === 'raw';
 
   const itemStats = useMemo(() => {
     return calculateItemAnalysis(results, config);
   }, [results, config]);
 
+  const rawExamMaxScore = useMemo(() => {
+    if (results.length > 0) {
+      return getRawExamScoreFromResult(results[0]).rawMaxScore;
+    }
+    let sum = 0;
+    for (let q = 1; q <= config.totalQuestions; q++) {
+      sum += config.pointsPerQuestion?.[q] ?? 1;
+    }
+    return roundScoreTo2Decimals(sum);
+  }, [results, config.totalQuestions, config.pointsPerQuestion]);
+
+  const displayMaxScore = showRawScore ? rawExamMaxScore : config.totalScore;
+
   const summary = useMemo(() => {
     if (results.length === 0) {
       return { total: 0, avgScore: 0, highest: 0, lowest: 0, passCount: 0, passRate: 0 };
     }
-    const scores = results.map((r) => r.totalScore);
+    const scores = results.map((r) =>
+      showRawScore ? getRawExamScoreFromResult(r).rawScore : r.totalScore,
+    );
     const total = results.length;
     const sum = scores.reduce((a, b) => a + b, 0);
-    const avgScore = Math.round((sum / total) * 10) / 10;
+    const avgScore = roundScoreTo2Decimals(sum / total);
     const highest = Math.max(...scores);
     const lowest = Math.min(...scores);
-    const passThreshold = config.totalScore * 0.5;
-    const passCount = scores.filter((s) => s >= passThreshold).length;
+    const passCount = results.filter((r) => r.percentage >= 50).length;
     const passRate = Math.round((passCount / total) * 100);
 
     return { total, avgScore, highest, lowest, passCount, passRate };
-  }, [results, config]);
+  }, [results, showRawScore]);
 
   const choiceKeys = CHOICE_KEYS_ABCD.slice(0, config.choicesCount);
 
   const handleExportCsv = () => {
     if (results.length === 0) return;
-    const headers = [
-      'ลำดับ',
-      'วันที่สแกน',
-      'เลขที่/รหัส',
-      'ชื่อ-สกุล',
-      'คะแนนที่ได้',
-      'คะแนนเต็ม',
-      'ร้อยละ',
-      'ข้อที่ถูก',
-      'ข้อที่ผิด',
-      'ข้อที่เว้นว่าง',
-      'สถานะตรวจ',
-      'ส่งลง ปพ.5',
-    ];
-    const rows = results.map((r, i) => [
-      sanitizeCsvCell(i + 1),
-      sanitizeCsvCell(new Date(r.scannedAt).toLocaleString('th-TH')),
-      sanitizeCsvCell(r.studentRollNumber ?? r.studentCode ?? '-'),
-      sanitizeCsvCell(r.studentName),
-      sanitizeCsvCell(r.totalScore),
-      sanitizeCsvCell(r.maxScore),
-      sanitizeCsvCell(`${r.percentage}%`),
-      sanitizeCsvCell(r.correctCount),
-      sanitizeCsvCell(r.incorrectCount),
-      sanitizeCsvCell(r.blankCount),
-      sanitizeCsvCell(r.status === 'confirmed' ? 'ยืนยันแล้ว' : 'รอตรวจทาน'),
-      sanitizeCsvCell(r.isSavedToGradebook ? 'ส่งแล้ว' : 'ยังไม่ส่ง'),
-    ]);
+    const headers = isScaledExam
+      ? [
+          'ลำดับ',
+          'วันที่สแกน',
+          'เลขที่/รหัส',
+          'ชื่อ-สกุล',
+          'คะแนนลดทอน',
+          'คะแนนเต็มหลังลดทอน',
+          'คะแนนดิบ',
+          'คะแนนดิบเต็ม',
+          'ร้อยละ',
+          'ข้อที่ถูก',
+          'ข้อที่ผิด',
+          'ข้อที่เว้นว่าง',
+          'สถานะตรวจ',
+          'ส่งลง ปพ.5',
+        ]
+      : [
+          'ลำดับ',
+          'วันที่สแกน',
+          'เลขที่/รหัส',
+          'ชื่อ-สกุล',
+          'คะแนนที่ได้',
+          'คะแนนเต็ม',
+          'ร้อยละ',
+          'ข้อที่ถูก',
+          'ข้อที่ผิด',
+          'ข้อที่เว้นว่าง',
+          'สถานะตรวจ',
+          'ส่งลง ปพ.5',
+        ];
+    const rows = results.map((r, i) => {
+      const rawInfo = getRawExamScoreFromResult(r);
+      return [
+        sanitizeCsvCell(i + 1),
+        sanitizeCsvCell(new Date(r.scannedAt).toLocaleString('th-TH')),
+        sanitizeCsvCell(r.studentRollNumber ?? r.studentCode ?? '-'),
+        sanitizeCsvCell(r.studentName),
+        sanitizeCsvCell(r.totalScore),
+        sanitizeCsvCell(r.maxScore),
+        ...(isScaledExam
+          ? [sanitizeCsvCell(rawInfo.rawScore), sanitizeCsvCell(rawInfo.rawMaxScore)]
+          : []),
+        sanitizeCsvCell(`${r.percentage}%`),
+        sanitizeCsvCell(r.correctCount),
+        sanitizeCsvCell(r.incorrectCount),
+        sanitizeCsvCell(r.blankCount),
+        sanitizeCsvCell(r.status === 'confirmed' ? 'ยืนยันแล้ว' : 'รอตรวจทาน'),
+        sanitizeCsvCell(r.isSavedToGradebook ? 'ส่งแล้ว' : 'ยังไม่ส่ง'),
+      ];
+    });
 
     const csvContent = '\uFEFF' + [headers.map(sanitizeCsvCell).join(','), ...rows.map((e) => e.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -145,7 +186,7 @@ export function OmrItemAnalysis({
             </div>
             <div className="mt-2 text-2xl font-extrabold text-[#1c573d]">
               {summary.avgScore}{' '}
-              <span className="text-xs font-bold text-[#75827a]">/ {config.totalScore}</span>
+              <span className="text-xs font-bold text-[#75827a]">/ {displayMaxScore}</span>
             </div>
           </div>
 
@@ -235,14 +276,43 @@ export function OmrItemAnalysis({
             ) : null}
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3.5 text-xs font-extrabold text-[#1f2924] shadow-2xs transition hover:bg-[#f5f7f3]"
-          >
-            <Download size={13} className="text-[#2f7d5b]" aria-hidden="true" />
-            <span>ส่งออก CSV / Excel</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isScaledExam ? (
+              <div className="inline-flex rounded-full border border-[#dce3d7] bg-[#f2f4ef] p-0.5 text-[11px] font-extrabold">
+                <button
+                  type="button"
+                  onClick={() => setScoreDisplayMode('scaled')}
+                  className={`rounded-full px-3 py-1 transition ${
+                    !showRawScore
+                      ? 'bg-white text-[#1c573d] shadow-2xs ring-1 ring-[#bfe0cd]'
+                      : 'text-[#5c6861] hover:text-[#1f2924]'
+                  }`}
+                >
+                  คะแนนลดทอน ({config.totalScore})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScoreDisplayMode('raw')}
+                  className={`rounded-full px-3 py-1 transition ${
+                    showRawScore
+                      ? 'bg-white text-[#1d4ed8] shadow-2xs ring-1 ring-[#cfe4fc]'
+                      : 'text-[#5c6861] hover:text-[#1f2924]'
+                  }`}
+                >
+                  คะแนนดิบ ({rawExamMaxScore})
+                </button>
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3.5 text-xs font-extrabold text-[#1f2924] shadow-2xs transition hover:bg-[#f5f7f3]"
+            >
+              <Download size={13} className="text-[#2f7d5b]" aria-hidden="true" />
+              <span>ส่งออก CSV / Excel</span>
+            </button>
+          </div>
         </div>
 
         {/* VIEW A: Student-by-Student Scoreboard */}
@@ -271,8 +341,26 @@ export function OmrItemAnalysis({
                       </td>
                       <td className="py-2.5 px-3 font-extrabold text-[#1f2924]">{r.studentName}</td>
                       <td className="py-2.5 px-3 text-center font-mono font-extrabold text-[#1f2924]">
-                        {r.totalScore}{' '}
-                        <span className="font-normal text-[#75827a]">/ {r.maxScore}</span>
+                        {(() => {
+                          const rawInfo = getRawExamScoreFromResult(r);
+                          const mainScore = showRawScore ? rawInfo.rawScore : r.totalScore;
+                          const mainMax = showRawScore ? rawInfo.rawMaxScore : r.maxScore;
+                          return (
+                            <>
+                              <div>
+                                {mainScore}{' '}
+                                <span className="font-normal text-[#75827a]">/ {mainMax}</span>
+                              </div>
+                              {isScaledExam ? (
+                                <div className="text-[10px] font-bold text-[#75827a]">
+                                  {showRawScore
+                                    ? `ลดทอน ${r.totalScore}/${r.maxScore}`
+                                    : `ดิบ ${rawInfo.rawScore}/${rawInfo.rawMaxScore}`}
+                                </div>
+                              ) : null}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <span
