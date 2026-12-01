@@ -1980,15 +1980,22 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     return (
                       <div
                         key={tpl.id}
-                        className={`group flex w-full items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 transition ${
-                          isCurrent ? 'bg-[#eaf5ef]/85 ring-1 ring-[#bfe0cd]' : 'hover:bg-[#fafbf9]'
+                        onClick={() => handleOpenTemplateInStudio(tpl)}
+                        title="คลิกเพื่อเข้าไปหน้าเตรียมข้อสอบชุดนี้"
+                        className={`group flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 transition ${
+                          isCurrent
+                            ? 'bg-[#eaf5ef]/85 ring-1 ring-[#bfe0cd] hover:bg-[#dff1e7] hover:ring-[#8ec9a9]'
+                            : 'hover:bg-[#f4f8f5]'
                         }`}
                       >
                         <button
                           type="button"
-                          onClick={() => handleOpenTemplateInStudio(tpl)}
-                          title="คลิกเพื่อเข้าไปออกแบบ / แก้ไขชุดข้อสอบนี้"
-                          className="min-w-0 flex-1 text-left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenTemplateInStudio(tpl);
+                          }}
+                          title="คลิกเพื่อเข้าไปหน้าเตรียมข้อสอบชุดนี้"
+                          className="min-w-0 flex-1 cursor-pointer text-left"
                         >
                           <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
                           <p className="mt-0.5 truncate text-[11px] font-medium text-[#75827a]">
@@ -1999,25 +2006,34 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                           {isCurrent ? (
                             <button
                               type="button"
-                              onClick={() => handleOpenTemplateInStudio(tpl)}
-                              title="เข้าไปออกแบบ / แก้ไขชุดข้อสอบนี้"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenTemplateInStudio(tpl);
+                              }}
+                              title="เข้าไปหน้าเตรียมข้อสอบชุดนี้"
                               className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white transition hover:brightness-110"
                             >
-                              กำลังใช้ · ออกแบบ ›
+                              กำลังใช้ · เตรียมข้อสอบ ›
                             </button>
                           ) : (
                             <button
                               type="button"
-                              onClick={() => handleOpenTemplateInStudio(tpl)}
-                              title="เปิดและออกแบบชุดข้อสอบนี้"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenTemplateInStudio(tpl);
+                              }}
+                              title="เปิดและเตรียมข้อสอบชุดนี้"
                               className="rounded-full px-2 py-0.5 text-[11px] font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
                             >
-                              ออกแบบ ›
+                              เตรียมข้อสอบ ›
                             </button>
                           )}
                           <button
                             type="button"
-                            onClick={() => void handleDuplicateTemplate(tpl)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDuplicateTemplate(tpl);
+                            }}
                             title="ทำสำเนาชุดข้อสอบนี้ (เช่น ใช้กับอีกห้อง)"
                             aria-label={`ทำสำเนา ${tpl.title}`}
                             className="grid h-6 w-6 place-items-center rounded-full text-[#8b9690] transition hover:bg-[#eaf5ef] hover:text-[#1c573d]"
@@ -2026,7 +2042,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteTemplateFromBank(tpl.id, tpl.title);
+                            }}
                             title="ลบชุดข้อสอบนี้ถาวร"
                             aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
                             className="grid h-6 w-6 place-items-center rounded-full text-[#8b9690] transition hover:bg-rose-50 hover:text-rose-600"
@@ -3298,17 +3317,22 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                       return (
                         <div
                           key={tpl.id}
-                          className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
+                          onClick={() => handleOpenTemplateInStudio(tpl, true)}
+                          title="คลิกเพื่อเข้าไปหน้าเตรียมข้อสอบชุดนี้"
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
                             isCurrent
-                              ? 'border-[#bfe0cd] bg-[#eaf5ef]/75'
-                              : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#dce3d7] hover:bg-white'
+                              ? 'border-[#bfe0cd] bg-[#eaf5ef]/75 hover:border-[#8ec9a9] hover:bg-[#dff1e7]'
+                              : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#bfe0cd] hover:bg-white'
                           }`}
                         >
                           <button
                             type="button"
-                            onClick={() => handleOpenTemplateInStudio(tpl, true)}
-                            title="คลิกเพื่อเข้าไปออกแบบ / แก้ไขชุดข้อสอบนี้"
-                            className="min-w-0 flex-1 text-left"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenTemplateInStudio(tpl, true);
+                            }}
+                            title="คลิกเพื่อเข้าไปหน้าเตรียมข้อสอบชุดนี้"
+                            className="min-w-0 flex-1 cursor-pointer text-left"
                           >
                             <p className="truncate text-xs font-extrabold text-[#1f2924]">{tpl.title}</p>
                             <p className="mt-0.5 text-[11px] font-medium text-[#75827a]">
@@ -3319,23 +3343,30 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                             {isCurrent ? (
                               <button
                                 type="button"
-                                onClick={() => handleOpenTemplateInStudio(tpl, true)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenTemplateInStudio(tpl, true);
+                                }}
                                 className="rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white transition hover:brightness-110"
                               >
-                                กำลังใช้ · ออกแบบ ›
+                                กำลังใช้ · เตรียมข้อสอบ ›
                               </button>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleOpenTemplateInStudio(tpl, true)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenTemplateInStudio(tpl, true);
+                                }}
                                 className="rounded-full px-2 py-1 text-xs font-bold text-[#1c573d] hover:bg-[#eaf5ef]"
                               >
-                                ออกแบบ ›
+                                เตรียมข้อสอบ ›
                               </button>
                             )}
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 void handleDuplicateTemplate(tpl);
                                 setIsExamPickerOpen(false);
                               }}
@@ -3347,7 +3378,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteTemplateFromBank(tpl.id, tpl.title);
+                              }}
                               title="ลบชุดข้อสอบนี้ออกจากคลังถาวร"
                               aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
                               className="grid h-7 w-7 place-items-center rounded-full text-[#9aa59e] transition hover:bg-rose-50 hover:text-rose-600"
