@@ -1,6 +1,7 @@
 import { AccessibilitySettings } from '../components/shared/AccessibilitySettings';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Home, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 
 import { ContextLink as Link } from '../components/navigation/ContextLink';
 import { ContextNav } from '../components/dashboard/ContextNav';
@@ -10,6 +11,9 @@ import { Topbar } from '../components/dashboard/Topbar';
 import { GlobalBroadcastBanner } from '../components/system/GlobalBroadcastBanner';
 import { NetworkStatusBanner } from '../components/system/NetworkStatusBanner';
 import { SiteCreditFooter } from '../components/brand/SiteCreditFooter';
+import { ContextualModuleGuideBar } from '../components/guide/ContextualModuleGuideBar';
+import { HelpGuideModal } from '../components/guide/HelpGuideModal';
+import { getContextualGuidesForView } from '../components/guide/helpGuideData';
 import { SetupGuideModal } from '../components/guide/SetupGuideModal';
 import { SupportChat } from '../components/support/SupportChat';
 import { recordMenuUsageFromNavigation } from '../lib/menuUsage';
@@ -34,7 +38,27 @@ interface AppShellProps {
 }
 
 export function AppShell({ activeView, children, navItems, session }: AppShellProps) {
+  const location = useLocation();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [activeContextualGuideId, setActiveContextualGuideId] = useState<string | null>(null);
+  const [isGuideBarCollapsed, setIsGuideBarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('classcare_contextual_guide_bar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggleGuideBar = () => {
+    setIsGuideBarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('classcare_contextual_guide_bar_collapsed', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem('classcare_sidebar_collapsed') === 'true';
@@ -97,6 +121,24 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
       ? moduleMaintenanceMap[activeView] || null
       : null;
   const maintenanceKeys = Object.keys(moduleMaintenanceMap);
+  const contextualGuides = getContextualGuidesForView(activeView, location.search, session);
+  const activeContextualGuideIndex = activeContextualGuideId
+    ? contextualGuides.findIndex((guide) => guide.id === activeContextualGuideId)
+    : -1;
+  const activeContextualGuide =
+    activeContextualGuideIndex >= 0 ? contextualGuides[activeContextualGuideIndex] : null;
+  const isCurrentPageGuide = (() => {
+    if (!activeContextualGuide) return false;
+    const [targetPath, targetQuery] = activeContextualGuide.href.split('?');
+    if (location.pathname !== targetPath) return false;
+    if (!targetQuery) return true;
+    const currentParams = new URLSearchParams(location.search);
+    const targetParams = new URLSearchParams(targetQuery);
+    for (const [key, value] of targetParams.entries()) {
+      if (currentParams.get(key) !== value) return false;
+    }
+    return true;
+  })();
 
   // Listen for global open guide trigger events
   useEffect(() => {
@@ -105,9 +147,10 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
     return () => window.removeEventListener('open-setup-guide', handleOpenGuide);
   }, []);
 
-  // Close sidebar when navigating to a different view
+  // Close sidebar and contextual modal when navigating to a different view
   useEffect(() => {
     setIsMenuOpen(false);
+    setActiveContextualGuideId(null);
   }, [activeView]);
 
   // Enforce Light Mode across the entire application
@@ -146,10 +189,25 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
           <NetworkStatusBanner />
           <Topbar
             activeLabel={activeLabel}
+            contextualGuideCount={contextualGuides.length}
             navItems={navItems}
+            onOpenContextualGuide={() => {
+              if (contextualGuides[0]) {
+                setActiveContextualGuideId(contextualGuides[0].id);
+              }
+            }}
             session={session}
           />
           <ContextNav activeView={activeView} />
+          {!activeModuleMaintenance || isSuperadmin ? (
+            <ContextualModuleGuideBar
+              activeLabel={activeLabel}
+              guides={contextualGuides}
+              isCollapsed={isGuideBarCollapsed}
+              onSelectGuide={(guideId) => setActiveContextualGuideId(guideId)}
+              onToggleCollapse={handleToggleGuideBar}
+            />
+          ) : null}
           <AccessibilitySettings accountKey={`${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`} />
         </div>
         {activeModuleMaintenance && isSuperadmin ? (
@@ -233,6 +291,25 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
           onClose={() => setIsGuideOpen(false)}
           session={session}
         />
+        {activeContextualGuide ? (
+          <HelpGuideModal
+            currentIndex={activeContextualGuideIndex}
+            guide={activeContextualGuide}
+            hasNext={activeContextualGuideIndex < contextualGuides.length - 1}
+            hasPrev={activeContextualGuideIndex > 0}
+            isCurrentPageGuide={isCurrentPageGuide}
+            onClose={() => setActiveContextualGuideId(null)}
+            onNavigateGuide={(direction) => {
+              const nextIndex =
+                direction === 'prev' ? activeContextualGuideIndex - 1 : activeContextualGuideIndex + 1;
+              if (nextIndex >= 0 && nextIndex < contextualGuides.length) {
+                setActiveContextualGuideId(contextualGuides[nextIndex].id);
+              }
+            }}
+            showAllGuidesLink
+            totalCount={contextualGuides.length}
+          />
+        ) : null}
       </div>
     </div>
   );

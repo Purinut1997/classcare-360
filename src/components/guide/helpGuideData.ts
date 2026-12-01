@@ -32,7 +32,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import type { ModuleKey, WorkspaceRole } from '../../types/core';
+import { canUseModule } from '../../lib/entitlements';
+import type { AppSessionContext, ModuleKey, WorkspaceRole } from '../../types/core';
 
 export type GuideCategory =
   | 'all'
@@ -1274,3 +1275,81 @@ export const HELP_GUIDES: HelpGuideItem[] = [
     moduleKey: 'students',
   },
 ];
+
+export const VIEW_GUIDE_IDS: Record<string, string[]> = {
+  overview: ['today-overview-brief', 'mobile-super-app', 'ai-nong-care-gemini'],
+  'system-overview': ['today-overview-brief', 'official-reports-porpor', 'academic-hub-promotion'],
+  students: ['student-360-home-visit', 'dmc-import-quality', 'parent-qr-portal-leave', 'troubleshooting-common'],
+  'teacher-work': ['attendance-homeroom-subject', 'ai-smart-ocr-3', 'schedule-calendar'],
+  'student-health': ['student-health-routine', 'student-360-home-visit'],
+  schedule: ['schedule-calendar', 'ai-smart-ocr-3', 'ai-nong-care-gemini'],
+  scores: ['subject-cards-scorebook', 'ai-semester-exam', 'ai-rubric-remedial', 'ai-smart-ocr-3'],
+  'omr-scanner': ['omr-vision-3', 'exam-studio-3way', 'omr-sheet-print', 'omr-item-analysis'],
+  'academic-hub': ['academic-hub-promotion', 'official-reports-porpor', 'period-locks-academic-year'],
+  savings: ['savings-classroom', 'official-reports-porpor', 'student-360-home-visit'],
+  behavior: ['behavior-care-cases', 'desirable-characteristics-8', 'automation-telegram-alerts'],
+  'classroom-operations': ['classroom-duty-roster', 'behavior-care-cases'],
+  'desirable-characteristics': ['desirable-characteristics-8', 'academic-hub-promotion', 'official-reports-porpor'],
+  'parent-access': ['parent-qr-portal-leave', 'student-360-home-visit', 'school-profile-members'],
+  automation: ['automation-telegram-alerts', 'attendance-homeroom-subject'],
+  randomizer: ['randomizer-math-games'],
+  reports: ['official-reports-porpor', 'school-profile-members', 'academic-hub-promotion'],
+  'daily-brief': ['today-overview-brief', 'official-reports-porpor', 'attendance-homeroom-subject'],
+  'school-calendar': ['schedule-calendar', 'attendance-homeroom-subject'],
+  'import-export': ['dmc-import-quality', 'data-safety-audit-package', 'troubleshooting-common'],
+  'data-safety': ['data-safety-audit-package', 'dmc-import-quality', 'period-locks-academic-year'],
+  notifications: ['automation-telegram-alerts', 'parent-qr-portal-leave'],
+  'workspace-settings': ['school-profile-members', 'google-drive-byos', 'ai-nong-care-gemini', 'parent-qr-portal-leave'],
+  'period-locks': ['period-locks-academic-year', 'academic-hub-promotion', 'data-safety-audit-package'],
+  'academic-year': ['period-locks-academic-year', 'academic-hub-promotion', 'school-profile-members'],
+  setup: ['school-profile-members', 'data-safety-audit-package', 'troubleshooting-common'],
+  audit: ['data-safety-audit-package', 'period-locks-academic-year', 'school-profile-members'],
+  package: ['data-safety-audit-package', 'school-profile-members'],
+  'superadmin-dashboard': ['data-safety-audit-package', 'school-profile-members', 'troubleshooting-common'],
+};
+
+const guideById = new Map<string, HelpGuideItem>(HELP_GUIDES.map((guide) => [guide.id, guide]));
+
+export function getContextualGuidesForView(
+  activeView: string,
+  search: string,
+  session?: AppSessionContext,
+): HelpGuideItem[] {
+  if (!activeView || activeView === 'help-center') return [];
+  const rawIds = VIEW_GUIDE_IDS[activeView];
+  if (!rawIds || rawIds.length === 0) return [];
+
+  const params = new URLSearchParams(search);
+  const prioritizedIds = [...rawIds];
+
+  const promoteId = (id: string) => {
+    const idx = prioritizedIds.indexOf(id);
+    if (idx > 0) {
+      prioritizedIds.splice(idx, 1);
+      prioritizedIds.unshift(id);
+    }
+  };
+
+  if (activeView === 'omr-scanner') {
+    const omrTab = params.get('omrTab');
+    if (omrTab === 'studio') promoteId('exam-studio-3way');
+    else if (omrTab === 'sheet') promoteId('omr-sheet-print');
+    else if (omrTab === 'analysis') promoteId('omr-item-analysis');
+  } else if (activeView === 'students') {
+    const studentView = params.get('studentView');
+    if (studentView === 'quality') promoteId('dmc-import-quality');
+    else if (studentView === 'portal') promoteId('parent-qr-portal-leave');
+  }
+
+  return prioritizedIds
+    .map((id) => guideById.get(id))
+    .filter((guide): guide is HelpGuideItem => Boolean(guide))
+    .filter((guide) => {
+      if (!session) return true;
+      return (
+        guide.allowedRoles.includes(session.profile.role) &&
+        canUseModule(session.subscription, guide.moduleKey)
+      );
+    });
+}
+

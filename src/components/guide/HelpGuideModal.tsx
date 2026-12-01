@@ -1,4 +1,6 @@
 import {
+  BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -20,6 +22,8 @@ interface HelpGuideModalProps {
   hasNext: boolean;
   onNavigateGuide: (direction: 'prev' | 'next') => void;
   onClose: () => void;
+  showAllGuidesLink?: boolean;
+  isCurrentPageGuide?: boolean;
 }
 
 export function HelpGuideModal({
@@ -30,6 +34,8 @@ export function HelpGuideModal({
   hasNext,
   onNavigateGuide,
   onClose,
+  showAllGuidesLink = false,
+  isCurrentPageGuide = false,
 }: HelpGuideModalProps) {
   const [activeStep, setActiveStep] = useState(0);
 
@@ -250,15 +256,36 @@ export function HelpGuideModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            <ContextLink
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-black text-white shadow-xs transition hover:bg-emerald-700"
-              onClick={onClose}
-              to={guide.href}
-            >
-              <span>{guide.cta}</span>
-              <ExternalLink size={13} aria-hidden="true" />
-            </ContextLink>
+          <div className="flex flex-wrap items-center gap-2">
+            {showAllGuidesLink ? (
+              <ContextLink
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 transition hover:bg-slate-100"
+                onClick={onClose}
+                to="/app/dashboard?view=help-center"
+              >
+                <BookOpen size={13} aria-hidden="true" />
+                <span>ดูคู่มือทั้งหมด</span>
+              </ContextLink>
+            ) : null}
+            {isCurrentPageGuide ? (
+              <button
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-black text-white shadow-xs transition hover:bg-emerald-700"
+                onClick={onClose}
+                type="button"
+              >
+                <CheckCircle2 size={14} aria-hidden="true" />
+                <span>เริ่มใช้งานหน้านี้</span>
+              </button>
+            ) : (
+              <ContextLink
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-black text-white shadow-xs transition hover:bg-emerald-700"
+                onClick={onClose}
+                to={guide.href}
+              >
+                <span>{guide.cta}</span>
+                <ExternalLink size={13} aria-hidden="true" />
+              </ContextLink>
+            )}
             <button
               className="inline-flex h-9 items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-black text-slate-700 transition hover:bg-slate-100"
               onClick={onClose}

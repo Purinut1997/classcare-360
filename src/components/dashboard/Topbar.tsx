@@ -1,4 +1,4 @@
-import { Activity, Bell, Check, ChevronDown, CloudOff, Crown, RefreshCw, Settings2, X } from 'lucide-react';
+import { Activity, Bell, Check, ChevronDown, CircleHelp, CloudOff, Crown, RefreshCw, Settings2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
@@ -17,6 +17,8 @@ interface TopbarProps {
   navItems: AppNavItem[];
   onMenuToggle?: () => void;
   onOpenGuide?: () => void;
+  contextualGuideCount?: number;
+  onOpenContextualGuide?: () => void;
   session?: AppSessionContext;
 }
 
@@ -25,7 +27,13 @@ function getInitials(displayName?: string) {
   return words.slice(0, 2).map((word) => word[0]).join('').toUpperCase();
 }
 
-export function Topbar({ activeLabel, navItems, session }: TopbarProps) {
+export function Topbar({
+  activeLabel,
+  navItems,
+  session,
+  contextualGuideCount = 0,
+  onOpenContextualGuide,
+}: TopbarProps) {
   const location = useLocation();
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isNotificationCollapsed, setIsNotificationCollapsed] = useState(false);
@@ -205,6 +213,24 @@ export function Topbar({ activeLabel, navItems, session }: TopbarProps) {
           )}
         </div>
       )}
+
+      {contextualGuideCount > 0 && onOpenContextualGuide ? (
+        <button
+          aria-label="เปิดคู่มือการใช้งานหน้านี้"
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 px-2.5 text-xs font-black text-emerald-900 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100"
+          onClick={onOpenContextualGuide}
+          title="ดูคู่มือวิธีใช้งานของหน้านี้ (ขั้นตอน 1–4 พร้อมภาพประกอบ)"
+          type="button"
+        >
+          <CircleHelp className="text-emerald-700" size={16} aria-hidden="true" />
+          <span className="hidden md:inline">คู่มือหน้านี้</span>
+          {contextualGuideCount > 1 ? (
+            <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-black leading-none text-white">
+              {contextualGuideCount}
+            </span>
+          ) : null}
+        </button>
+      ) : null}
 
       <div className="relative shrink-0" ref={notificationPanelRef}>
         <button
