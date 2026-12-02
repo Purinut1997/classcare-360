@@ -2445,6 +2445,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                         <button
                           type="button"
                           onClick={() => openExamOverview(tpl)}
+                          aria-label={`เปิดชุดข้อสอบ ${tpl.title}`}
                           className="exam-bank-card-open"
                         >
                           <span className="exam-bank-file" aria-hidden="true">

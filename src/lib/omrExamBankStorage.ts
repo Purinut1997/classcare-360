@@ -24,6 +24,24 @@ async function supportsOmrExtendedColumns(): Promise<boolean> {
   }
 }
 
+let omrPaperDetailsColumnSupported: boolean | null = null;
+
+async function supportsOmrPaperDetailsColumn(): Promise<boolean> {
+  if (omrPaperDetailsColumnSupported !== null) return omrPaperDetailsColumnSupported;
+  if (!isSupabaseReady || !supabase) return false;
+  try {
+    const { error } = await supabase
+      .from('omr_exam_templates')
+      .select('paper_details')
+      .limit(1);
+    omrPaperDetailsColumnSupported = !error;
+    return omrPaperDetailsColumnSupported;
+  } catch {
+    omrPaperDetailsColumnSupported = false;
+    return false;
+  }
+}
+
 export function getOmrActiveDraftStorageKey(workspaceId?: string): string {
   return workspaceId ? `${STORAGE_DRAFT_KEY}:${workspaceId}` : STORAGE_DRAFT_KEY;
 }
@@ -359,6 +377,7 @@ export async function fetchCloudExamTemplates(
       if (!error && Array.isArray(data) && data.length > 0) {
         omrExtendedColumnsSupported =
           'assessment_id' in data[0] && 'scaled_max_score' in data[0];
+        omrPaperDetailsColumnSupported = 'paper_details' in data[0];
         data.forEach((r) => cloudTemplates.push(mapDbRowToTemplate(r)));
       }
     } catch {
@@ -556,15 +575,24 @@ export async function saveCloudExamTemplate(
           post_submit_message: newTemplate.postSubmitMessage || null,
         };
 
-        const canWriteExtended = await supportsOmrExtendedColumns();
+        const [canWriteExtended, canWritePaperDetails] = await Promise.all([
+          supportsOmrExtendedColumns(),
+          supportsOmrPaperDetailsColumn(),
+        ]);
         const payload = canWriteExtended ? fullPayload : legacyPayload;
         const paperDetails = newTemplate.paperDetails;
-        const payloadWithPaperDetails = paperDetails === undefined
-          ? payload
-          : { ...payload, paper_details: paperDetails };
+        const payloadWithPaperDetails =
+          canWritePaperDetails && paperDetails !== undefined
+            ? { ...payload, paper_details: paperDetails }
+            : payload;
         let upsertRes = await supabase.from('omr_exam_templates').upsert(payloadWithPaperDetails);
-        if (paperDetails !== undefined && upsertRes.error?.message.includes('paper_details') &&
-          (upsertRes.error.code === 'PGRST204' || upsertRes.error.code === '42703')) {
+        if (
+          canWritePaperDetails &&
+          paperDetails !== undefined &&
+          upsertRes.error?.message.includes('paper_details') &&
+          (upsertRes.error.code === 'PGRST204' || upsertRes.error.code === '42703')
+        ) {
+          omrPaperDetailsColumnSupported = false;
           upsertRes = await supabase.from('omr_exam_templates').upsert(payload);
         }
         if (upsertRes.error && canWriteExtended) {
