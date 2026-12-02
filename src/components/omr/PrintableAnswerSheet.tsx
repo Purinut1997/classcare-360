@@ -130,7 +130,7 @@ function SingleAnswerSheetSvg({
     <svg
       viewBox={`0 0 ${geometry.width} ${geometry.height}`}
       className="block w-full h-auto bg-white select-none"
-      style={{ fontFamily: "'Anuphan', 'Sarabun', system-ui, sans-serif" }}
+      style={{ fontFamily: "'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', Tahoma, sans-serif" }}
     >
       {/* Pure white background */}
       <rect x="0" y="0" width={geometry.width} height={geometry.height} fill="#ffffff" />
@@ -157,8 +157,8 @@ function SingleAnswerSheetSvg({
         x={geometry.width / 2}
         y={fiducials.tl.cy + 5}
         textAnchor="middle"
-        fontSize={isHalf ? 15 : 17}
-        fontWeight="800"
+        fontSize={isHalf ? 19 : 22}
+        fontWeight="700"
         fill={theme.accent}
       >
         {truncateText(
@@ -187,20 +187,20 @@ function SingleAnswerSheetSvg({
       <text
         x={headerBox.x + 16}
         y={headerBox.y + (isHalf ? 24 : 30)}
-        fontSize={isHalf ? 14 : 16}
-        fontWeight="800"
+        fontSize={isHalf ? 18 : 21}
+        fontWeight="700"
         fill="#0f172a"
       >
         {truncateText(
           isBlank ? 'กระดาษคำตอบ (Answer Sheet)' : config.title || 'แบบทดสอบวัดผลสัมฤทธิ์',
-          isHalf ? 30 : 34,
+          isHalf ? 32 : 36,
         )}
       </text>
 
       <text
         x={headerBox.x + 16}
         y={headerBox.y + (isHalf ? 45 : 54)}
-        fontSize={isHalf ? 11.5 : 13}
+        fontSize={isHalf ? 14.5 : 16.5}
         fontWeight="700"
         fill="#334155"
       >
@@ -231,7 +231,7 @@ function SingleAnswerSheetSvg({
           <text
             x={headerBox.x + 24}
             y={headerBox.y + (isHalf ? 74 : 92)}
-            fontSize={isHalf ? 11 : 12}
+            fontSize={isHalf ? 13.5 : 15}
             fontWeight="700"
             fill={theme.badgeText}
           >
@@ -240,8 +240,8 @@ function SingleAnswerSheetSvg({
           <text
             x={headerBox.x + 24}
             y={headerBox.y + (isHalf ? 92 : 118)}
-            fontSize={isHalf ? 13 : 15}
-            fontWeight="800"
+            fontSize={isHalf ? 16.5 : 19}
+            fontWeight="700"
             fill="#0f172a"
           >
             {truncateText(studentLine, 34)}
@@ -250,7 +250,7 @@ function SingleAnswerSheetSvg({
             <text
               x={headerBox.x + 24}
               y={headerBox.y + 136}
-              fontSize="11.5"
+              fontSize="14.5"
               fontWeight="600"
               fill="#475569"
             >
@@ -263,7 +263,7 @@ function SingleAnswerSheetSvg({
           <text
             x={headerBox.x + 22}
             y={headerBox.y + (isHalf ? 74 : 90)}
-            fontSize={isHalf ? 11 : 12.5}
+            fontSize={isHalf ? 14.5 : 16.5}
             fontWeight="700"
             fill="#334155"
           >
@@ -272,7 +272,7 @@ function SingleAnswerSheetSvg({
           <text
             x={headerBox.x + 22}
             y={headerBox.y + (isHalf ? 92 : 114)}
-            fontSize={isHalf ? 11 : 12.5}
+            fontSize={isHalf ? 14.5 : 16.5}
             fontWeight="700"
             fill="#334155"
           >
@@ -283,7 +283,7 @@ function SingleAnswerSheetSvg({
             <text
               x={headerBox.x + 22}
               y={headerBox.y + 136}
-              fontSize="10.5"
+              fontSize="13.5"
               fontWeight="600"
               fill="#64748b"
             >
@@ -297,7 +297,7 @@ function SingleAnswerSheetSvg({
       <text
         x={headerBox.x + 16}
         y={scoreBox.y + 18}
-        fontSize={isHalf ? 10.5 : 11.5}
+        fontSize={isHalf ? 13.5 : 15}
         fontWeight="700"
         fill="#475569"
       >
@@ -308,7 +308,7 @@ function SingleAnswerSheetSvg({
       <text
         x={headerBox.x + 16}
         y={scoreBox.y + 34}
-        fontSize={isHalf ? 9.5 : 10.5}
+        fontSize={isHalf ? 12.5 : 13.5}
         fontWeight="600"
         fill="#64748b"
       >
@@ -330,8 +330,8 @@ function SingleAnswerSheetSvg({
         x={scoreBox.x + scoreBox.width / 2}
         y={scoreBox.y + 14}
         textAnchor="middle"
-        fontSize="10"
-        fontWeight="800"
+        fontSize="12.5"
+        fontWeight="700"
         fill={theme.badgeText}
       >
         คะแนนที่ได้ (SCORE)
@@ -340,8 +340,8 @@ function SingleAnswerSheetSvg({
         x={scoreBox.x + scoreBox.width - 10}
         y={scoreBox.y + scoreBox.height - 9}
         textAnchor="end"
-        fontSize="13"
-        fontWeight="800"
+        fontSize="17"
+        fontWeight="700"
         fill="#334155"
       >
         {isBlank ? '/ ........' : `/ ${config.totalScore}`}
@@ -362,8 +362,8 @@ function SingleAnswerSheetSvg({
         x={geometry.examSetBubbles[0]?.cx ?? 410}
         y={headerBox.y + 20}
         textAnchor="middle"
-        fontSize="10.5"
-        fontWeight="800"
+        fontSize="13.5"
+        fontWeight="700"
         fill={theme.accent}
       >
         ชุดสอบ
@@ -376,7 +376,7 @@ function SingleAnswerSheetSvg({
               x={sb.cx - sb.r - 13}
               y={sb.cy + 3.5}
               textAnchor="middle"
-              fontSize="10.5"
+              fontSize="13.5"
               fontWeight="700"
               fill="#334155"
             >
@@ -407,8 +407,8 @@ function SingleAnswerSheetSvg({
             }
             y={headerBox.y + 18}
             textAnchor="middle"
-            fontSize="10.5"
-            fontWeight="800"
+            fontSize="13.5"
+            fontWeight="700"
             fill={theme.accent}
           >
             {config.studentIdFormat === 'student_code'
@@ -426,7 +426,7 @@ function SingleAnswerSheetSvg({
                     x={firstB.cx - firstB.r - 12}
                     y={firstB.cy + 3.5}
                     textAnchor="end"
-                    fontSize="10"
+                    fontSize="13"
                     fontWeight="700"
                     fill="#334155"
                   >
@@ -437,7 +437,7 @@ function SingleAnswerSheetSvg({
                     x={firstB.cx}
                     y={firstB.cy - firstB.r - 7}
                     textAnchor="middle"
-                    fontSize="10"
+                    fontSize="13"
                     fontWeight="700"
                     fill="#334155"
                   >
@@ -460,9 +460,9 @@ function SingleAnswerSheetSvg({
                       {!filled && (
                         <text
                           x={b.cx}
-                          y={b.cy + 3.2}
+                          y={b.cy + b.r * 0.44}
                           textAnchor="middle"
-                          fontSize={b.r * 1.15}
+                          fontSize={b.r * 1.45}
                           fontWeight="700"
                           fill="#94a3b8"
                         >
@@ -481,7 +481,7 @@ function SingleAnswerSheetSvg({
           x={isHalf ? 600 : 570}
           y={headerBox.y + headerBox.height / 2 + 4}
           textAnchor="middle"
-          fontSize="12"
+          fontSize="15.5"
           fontWeight="700"
           fill="#94a3b8"
         >
@@ -507,8 +507,8 @@ function SingleAnswerSheetSvg({
             x={qrBox.x + qrBox.width / 2}
             y={qrBox.y + qrBox.height + 14}
             textAnchor="middle"
-            fontSize="9.5"
-            fontWeight="800"
+            fontSize="12.5"
+            fontWeight="700"
             fill="#334155"
           >
             {prefilledStudent && rollNum !== null
@@ -532,8 +532,8 @@ function SingleAnswerSheetSvg({
             x={qrBox.x + qrBox.width / 2}
             y={qrBox.y + 22}
             textAnchor="middle"
-            fontSize="10"
-            fontWeight="800"
+            fontSize="13"
+            fontWeight="700"
             fill="#64748b"
           >
             บันทึก / ตรวจทาน
@@ -560,7 +560,7 @@ function SingleAnswerSheetSvg({
             x={qrBox.x + qrBox.width / 2}
             y={qrBox.y + qrBox.height + 14}
             textAnchor="middle"
-            fontSize="9.5"
+            fontSize="12.5"
             fontWeight="700"
             fill="#64748b"
           >
@@ -602,8 +602,8 @@ function SingleAnswerSheetSvg({
               x={sampleRow.numberX}
               y={gridTop + 15}
               textAnchor="middle"
-              fontSize="11"
-              fontWeight="800"
+              fontSize="14.5"
+              fontWeight="700"
               fill={theme.accent}
             >
               ข้อ
@@ -614,8 +614,8 @@ function SingleAnswerSheetSvg({
                 x={b.cx}
                 y={gridTop + 15}
                 textAnchor="middle"
-                fontSize="11"
-                fontWeight="800"
+                fontSize="14.5"
+                fontWeight="700"
                 fill={theme.accent}
               >
                 {getChoiceLabel(b.choiceIndex, config.choiceLabelType)}
@@ -641,8 +641,8 @@ function SingleAnswerSheetSvg({
                     x={row.numberX}
                     y={row.rowY + 4}
                     textAnchor="middle"
-                    fontSize={isHalf ? 11.5 : 12.5}
-                    fontWeight="800"
+                    fontSize={isHalf ? 15 : 16.5}
+                    fontWeight="700"
                     fill="#0f172a"
                     style={{ fontVariantNumeric: 'tabular-nums' }}
                   >
@@ -663,9 +663,9 @@ function SingleAnswerSheetSvg({
                         />
                         <text
                           x={b.cx}
-                          y={b.cy + (isHalf ? 3.2 : 3.8)}
+                          y={b.cy + b.r * 0.42}
                           textAnchor="middle"
-                          fontSize={Math.max(8, b.r * 1.05)}
+                          fontSize={Math.max(10.5, b.r * 1.38)}
                           fontWeight="700"
                           fill="#94a3b8"
                         >
@@ -686,7 +686,7 @@ function SingleAnswerSheetSvg({
         x={geometry.width / 2}
         y={geometry.footerY + 4}
         textAnchor="middle"
-        fontSize="10.5"
+        fontSize="13.5"
         fontWeight="700"
         fill="#64748b"
       >
@@ -821,8 +821,8 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
             {isHalf && (
               <>
                 <div
-                  className="omr-eco-cut-line flex items-center justify-center border-y border-dashed border-slate-300 text-[10px] font-bold tracking-widest text-slate-400"
-                  style={{ height: '9mm' }}
+                  className="omr-eco-cut-line flex items-center justify-center border-y border-dashed border-slate-300 text-[13px] font-bold tracking-widest text-slate-400"
+                  style={{ height: '9mm', fontFamily: "'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', sans-serif" }}
                 >
                   ✂ ────────── รอยปรุสำหรับตัดแบ่งครึ่งแผ่น (ECO SAVER 2-IN-1) ────────── ✂
                 </div>

@@ -169,6 +169,10 @@ export function buildQuestionPaperHtml(
 
   const continuationHeaderHtml = `<header class="continuation-header"><span><strong>${title}</strong> · ${subjectName}${unit ? ` · ${unit}` : ''}</span><span class="cont-tag">หน้าต่อ</span></header>`;
   const pageFooterHtml = `<footer class="page-footer"><span>${schoolName} · ${title}</span><span class="page-num"></span></footer>`;
+  const fontOrigin =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : '';
 
   return `<!doctype html>
 <html lang="th">
@@ -177,13 +181,17 @@ export function buildQuestionPaperHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${title}${includeAnswerKey ? ' (เฉลยครู)' : ''}</title>
 <style>
+  @font-face { font-family: 'TH Sarabun New'; font-style: normal; font-weight: 400; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun.ttf') format('truetype'); }
+  @font-face { font-family: 'TH Sarabun New'; font-style: normal; font-weight: 700; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-Bold.ttf') format('truetype'); }
+  @font-face { font-family: 'TH Sarabun New'; font-style: italic; font-weight: 400; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-Italic.ttf') format('truetype'); }
+  @font-face { font-family: 'TH Sarabun New'; font-style: italic; font-weight: 700; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-BoldItalic.ttf') format('truetype'); }
   @page { size: A4 portrait; margin: 0; }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     background: #fff;
     color: #151515;
-    font: 11pt/1.44 'Sarabun', 'Noto Sans Thai', Tahoma, sans-serif;
+    font: 15.5pt/1.28 'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', Tahoma, sans-serif;
     word-break: normal;
     overflow-wrap: break-word;
     line-break: strict;
@@ -203,6 +211,7 @@ export function buildQuestionPaperHtml(
     border: 1px solid #d7e0d8;
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
     backdrop-filter: blur(6px);
+    font-family: system-ui, -apple-system, 'Anuphan', sans-serif;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -274,11 +283,11 @@ export function buildQuestionPaperHtml(
     padding-bottom: 2.5mm;
     margin-bottom: 2.5mm;
   }
-  .school { margin: 0 0 0.8mm; font-size: 13pt; font-weight: 700; }
-  .title { margin: 0; font-size: 17pt; line-height: 1.3; font-weight: 700; }
-  .paper-kind { margin: 1mm 0 0; font-size: 10.5pt; color: #334155; font-weight: 700; }
+  .school { margin: 0 0 0.8mm; font-size: 18pt; font-weight: 700; }
+  .title { margin: 0; font-size: 22pt; line-height: 1.15; font-weight: 700; }
+  .paper-kind { margin: 1mm 0 0; font-size: 14.5pt; color: #334155; font-weight: 700; }
 
-  .meta { display: flex; flex-direction: column; gap: 1.2mm; margin: 0; }
+  .meta { display: flex; flex-direction: column; gap: 1mm; margin: 0; font-size: 14.5pt; line-height: 1.24; }
   .meta-row-top {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
@@ -316,28 +325,30 @@ export function buildQuestionPaperHtml(
     display: grid;
     grid-template-columns: minmax(0, 2.7fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
     gap: 3mm;
-    margin-top: 2.5mm;
-    padding: 1.8mm 0;
+    margin-top: 2.2mm;
+    padding: 1.5mm 0;
     border-block: 0.8pt solid #777;
+    font-size: 14.5pt;
+    line-height: 1.24;
   }
   .field { display: flex; gap: 2mm; align-items: baseline; min-width: 0; }
   .field .blank { flex: 1; }
-  .instructions { margin: 2.5mm 0 0; white-space: pre-line; font-size: 10.5pt; }
+  .instructions { margin: 2mm 0 0; white-space: pre-line; font-size: 14.5pt; line-height: 1.24; }
 
   .continuation-header {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 4mm;
-    padding-bottom: 2mm;
-    margin-bottom: 3.5mm;
+    padding-bottom: 1.8mm;
+    margin-bottom: 3mm;
     border-bottom: 0.75pt solid #888;
-    font-size: 9.5pt;
+    font-size: 13.5pt;
     color: #334155;
     flex-shrink: 0;
   }
   .cont-tag {
-    font-size: 8.5pt;
+    font-size: 12.5pt;
     font-weight: 700;
     color: #475569;
     white-space: nowrap;
@@ -385,7 +396,7 @@ export function buildQuestionPaperHtml(
     margin-top: 2.5mm;
     padding-top: 1.5mm;
     border-top: 0.5pt solid #cbd5e1;
-    font-size: 9pt;
+    font-size: 12.5pt;
     color: #555;
     display: flex;
     justify-content: space-between;
@@ -398,22 +409,23 @@ export function buildQuestionPaperHtml(
   .q-item {
     break-inside: avoid;
     page-break-inside: avoid;
-    padding-bottom: 3.2mm;
+    padding-bottom: 3mm;
   }
   .page-body--two .q-item {
-    line-height: 1.36;
-    padding-bottom: 2.4mm;
+    font-size: 14.5pt;
+    line-height: 1.24;
+    padding-bottom: 2.2mm;
   }
   .q-head {
     display: grid;
-    grid-template-columns: 7.5mm minmax(0, 1fr);
+    grid-template-columns: 7mm minmax(0, 1fr);
     font-weight: 700;
   }
   .q-prompt { white-space: pre-line; min-width: 0; }
   .q-pts {
     display: inline-block;
     font-weight: 400;
-    font-size: 9.5pt;
+    font-size: 13pt;
     white-space: nowrap;
     color: #334155;
   }
@@ -437,15 +449,15 @@ export function buildQuestionPaperHtml(
   .page-body--two .q-figure img { max-height: 54mm; }
   .q-figure figcaption {
     margin-top: 1mm;
-    font-size: 9.5pt;
+    font-size: 13pt;
     color: #475569;
     text-align: center;
   }
 
   .choices {
     display: grid;
-    gap: 0.6mm 4mm;
-    margin: 1mm 0 0 7.5mm;
+    gap: 0.5mm 4mm;
+    margin: 0.8mm 0 0 7mm;
   }
   .choices--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 2.5mm; }
   .choices--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 4mm; }
@@ -462,13 +474,13 @@ export function buildQuestionPaperHtml(
   }
   .choice-txt { min-width: 0; }
   .choice.is-correct, .lbl, .key-note { font-weight: 700; }
-  .tag, .key-note { font-size: 10pt; }
-  .lines { margin: 1mm 0 0 7.5mm; }
+  .tag, .key-note { font-size: 13.5pt; }
+  .lines { margin: 0.8mm 0 0 7mm; }
   .answer-line { min-height: 8mm; border-bottom: 0.7px dotted #555; padding-top: 1mm; }
 
   .answer-summary { width: 100%; }
   .answer-summary h3 {
-    font-size: 13pt;
+    font-size: 17pt;
     margin: 0 0 2.5mm;
     padding-bottom: 1.5mm;
     border-bottom: 1px solid #555;
@@ -484,7 +496,7 @@ export function buildQuestionPaperHtml(
     gap: 1mm;
     border: 1px solid #aaa;
     padding: 1mm 2mm;
-    font-size: 10pt;
+    font-size: 13.5pt;
     break-inside: avoid;
   }
   .key-cell > span { white-space: nowrap; }
@@ -739,7 +751,16 @@ export function buildQuestionPaperHtml(
   function run() {
     var pool = document.getElementById('q-source-pool');
     if (!pool) return;
-    var fontsReady = document.fonts && document.fonts.ready ? waitWithTimeout(document.fonts.ready, 1200) : Promise.resolve();
+    var fontsReady = document.fonts
+      ? waitWithTimeout(
+          Promise.all([
+            document.fonts.load('400 15pt "TH Sarabun New"'),
+            document.fonts.load('700 15pt "TH Sarabun New"'),
+            document.fonts.ready,
+          ]),
+          1800
+        )
+      : Promise.resolve();
     Promise.all([fontsReady, waitForImages(pool)]).then(function () {
       window.requestAnimationFrame(paginateExamPaper);
     });
@@ -775,7 +796,7 @@ export function openQuestionPaper(
 
   printWindow.document.open();
   printWindow.document.write(
-    `<!doctype html><html lang="th"><head><meta charset="utf-8" /><title>กำลังเตรียมพิมพ์ชุดข้อสอบ...</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:'Sarabun',sans-serif;background:#f4f7f5;color:#1f2924;}.box{padding:24px 32px;border-radius:16px;background:#fff;border:1px solid #dce5dc;text-align:center;font-weight:700;}</style></head><body><div class="box">กำลังโหลดภาพประกอบข้อสอบ (.webp) สำหรับพิมพ์…</div></body></html>`,
+    `<!doctype html><html lang="th"><head><meta charset="utf-8" /><title>กำลังเตรียมพิมพ์ชุดข้อสอบ...</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:'TH Sarabun New','TH SarabunPSK','Sarabun',Tahoma,sans-serif;font-size:16pt;background:#f4f7f5;color:#1f2924;}.box{padding:24px 32px;border-radius:16px;background:#fff;border:1px solid #dce5dc;text-align:center;font-weight:700;}</style></head><body><div class="box">กำลังโหลดภาพประกอบข้อสอบ (.webp) สำหรับพิมพ์…</div></body></html>`,
   );
   printWindow.document.close();
 

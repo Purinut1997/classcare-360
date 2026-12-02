@@ -138,6 +138,10 @@ export function QuickBlankSheetModal({
     const pagesHtml = Array.from(pages)
       .map((el) => el.outerHTML)
       .join('\n');
+    const fontOrigin =
+      window.location?.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : '';
 
     const html = `<!doctype html>
 <html lang="th">
@@ -145,13 +149,17 @@ export function QuickBlankSheetModal({
   <meta charset="utf-8" />
   <title>กระดาษคำตอบกลาง OMR (${totalQuestions} ข้อ)</title>
   <style>
+    @font-face { font-family: 'TH Sarabun New'; font-style: normal; font-weight: 400; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun.ttf') format('truetype'); }
+    @font-face { font-family: 'TH Sarabun New'; font-style: normal; font-weight: 700; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-Bold.ttf') format('truetype'); }
+    @font-face { font-family: 'TH Sarabun New'; font-style: italic; font-weight: 400; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-Italic.ttf') format('truetype'); }
+    @font-face { font-family: 'TH Sarabun New'; font-style: italic; font-weight: 700; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-BoldItalic.ttf') format('truetype'); }
     @page { size: A4 portrait; margin: 0; }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
       background: #f1f5f9;
-      font-family: 'Anuphan', 'Sarabun', system-ui, sans-serif;
+      font-family: 'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', Tahoma, sans-serif;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -166,6 +174,7 @@ export function QuickBlankSheetModal({
       padding: 10px 20px;
       background: #1f2924;
       color: #ffffff;
+      font-family: system-ui, -apple-system, 'Anuphan', sans-serif;
       font-size: 13px;
       font-weight: 700;
     }
@@ -206,7 +215,7 @@ export function QuickBlankSheetModal({
       height: 9mm;
       border-top: 1px dashed #cbd5e1;
       border-bottom: 1px dashed #cbd5e1;
-      font-size: 10px;
+      font-size: 13px;
       font-weight: 700;
       letter-spacing: 0.08em;
       color: #94a3b8;

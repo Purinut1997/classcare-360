@@ -1,5 +1,34 @@
 @import url("https://fonts.googleapis.com/css2?family=Itim&family=Anuphan:wght@400;500;600;700;800;900&family=Noto+Sans+Thai:wght@400;500;600;700;800;900&display=swap");
 
+@font-face {
+  font-family: 'TH Sarabun New';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/THSarabun.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'TH Sarabun New';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/THSarabun-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'TH Sarabun New';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/THSarabun-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'TH Sarabun New';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/THSarabun-BoldItalic.ttf') format('truetype');
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
