@@ -28,7 +28,7 @@ assert.throws(()=>parseAiExamQuestions([generated],2));
 const scanner=fs.readFileSync('src/components/omr/OmrScanner.tsx','utf8');
 const page=fs.readFileSync('src/pages/app/OmrAssessmentPage.tsx','utf8');
 assert.match(scanner,/onCommitScoreEntry && !activeReviewResult.isSimulation/);
-assert.match(page,/r.studentId && !r.isSimulation && r.status === 'confirmed'/);
+assert.match(page,/r\.studentId\s*&&\s*\(!selectedClassroomId\s*\|\|\s*activeRoomStudentIds\.has\(r\.studentId\)\)\s*&&\s*!r\.isSimulation\s*&&\s*r\.status\s*===\s*'confirmed'/);
 assert.match(scanner,/Boolean\(r.isSimulation\) === Boolean\(incoming.isSimulation\)/);
 assert.match(page,/questions: template.questions \|\| \[\]/);
 console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, and simulation gradebook isolation');
