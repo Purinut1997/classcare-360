@@ -370,6 +370,228 @@
   border-top: 1px solid #e0ebe2;
 }
 
+.exam-bank-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 20px clamp(16px, 4vw, 40px);
+  border-bottom: 1px solid #ebdfce;
+  border-radius: 23px 23px 0 0;
+  background: #f9f1e5;
+}
+
+.exam-bank-heading {
+  color: #233b2e;
+  font-size: clamp(1.5rem, 3vw, 2.125rem);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.exam-bank-create {
+  margin-top: 16px;
+}
+
+.exam-bank-art {
+  position: relative;
+  display: grid;
+  width: clamp(84px, 24vw, 224px);
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  isolation: isolate;
+}
+
+.exam-bank-art::before,
+.exam-bank-art::after {
+  position: absolute;
+  z-index: -1;
+  content: '';
+}
+
+.exam-bank-art::before {
+  inset: 16% 9% 8% 13%;
+  transform: rotate(-8deg);
+  border: 1px solid #e9dac5;
+  border-radius: 12px;
+  background: repeating-linear-gradient(#fffaf2 0 10px, #f2e6d5 10px 11px);
+}
+
+.exam-bank-art::after {
+  top: 10%;
+  left: 20%;
+  width: 27%;
+  height: 12%;
+  transform: rotate(-12deg);
+  border-radius: 2px;
+  background: #f0c59b;
+  opacity: 0.85;
+}
+
+.exam-bank-notebook {
+  width: 93%;
+  height: auto;
+}
+
+.exam-bank-content {
+  display: grid;
+  gap: 12px;
+  padding: 12px clamp(16px, 4vw, 40px) 24px;
+}
+
+.exam-bank-search {
+  position: relative;
+  display: block;
+}
+
+.exam-bank-search input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px 8px 36px;
+  border: 1px solid #dce5db;
+  border-radius: 12px;
+  background: #f8faf7;
+  color: #1f2924;
+  font-size: 1rem;
+}
+
+.exam-bank-search input::placeholder {
+  color: #5c7063;
+  opacity: 1;
+}
+
+.exam-bank-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 16px;
+  border: 1px dashed #d8e3d9;
+  border-radius: 12px;
+  background: #f8faf7;
+  color: #4c6255;
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.exam-bank-list {
+  display: grid;
+  gap: 8px;
+}
+
+.exam-bank-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid #e3e9e0;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.exam-bank-row.is-current {
+  border-color: #bbdcc9;
+  background: #f0f8f3;
+}
+
+.exam-bank-open {
+  display: flex;
+  min-width: 0;
+  min-height: 60px;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.exam-bank-file {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: #f8eeDF;
+  color: #805326;
+}
+
+.exam-bank-row.is-current .exam-bank-file {
+  background: #dcefe3;
+  color: #226548;
+}
+
+.exam-bank-current {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #dcefe3;
+  color: #1c573d;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.exam-bank-open-label,
+.exam-bank-row-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: #4c6255;
+}
+
+.exam-bank-open-label {
+  gap: 4px;
+  font-size: 0.75rem;
+}
+
+.exam-bank-row-actions {
+  border-inline-start: 1px solid #dce8df;
+}
+
+.exam-bank-row-actions button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 8px;
+}
+
+.exam-bank-open:hover,
+.exam-bank-row-actions button:hover {
+  background: #eaf5ef;
+}
+
+.exam-bank-row-actions .exam-bank-delete:hover {
+  background: #fdf0ed;
+  color: #9b3834;
+}
+
+.exam-bank-search input:focus-visible,
+.exam-bank-open:focus-visible,
+.exam-bank-row-actions button:focus-visible {
+  outline: 2px solid #2f7d5b;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .exam-bank-notebook,
+  .exam-bank-open-label svg {
+    transition: transform 160ms ease;
+  }
+
+  .exam-bank-hero:has(.exam-bank-create:is(:hover, :focus-visible)) .exam-bank-notebook {
+    transform: rotate(-4deg) translateY(-3px);
+  }
+
+  .exam-bank-open:is(:hover, :focus-visible) .exam-bank-open-label svg {
+    transform: translateX(2px);
+  }
+
+  .exam-bank-syncing {
+    animation: spin 1s linear infinite;
+  }
+}
+
 @media (max-width: 600px) {
   .exam-pill-nav {
     display: grid;

@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Cloud,
   FileEdit,
+  FileText,
   FolderOpen,
   GraduationCap,
   Home,
@@ -2094,138 +2095,121 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       </nav>
 
       {currentTab === 'bank' && (
-        <section className="exam-bento-card space-y-4 p-4 sm:p-6" aria-labelledby="exam-bank-title">
-          <header className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="exam-overview-method-icon is-paper shrink-0">
-                <FolderOpen size={19} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h1 id="exam-bank-title" className="font-display text-xl font-semibold text-[#1f2924] sm:text-2xl">
-                  คลังข้อสอบ
-                </h1>
-                <p className="text-sm text-[#4c6255]">เลือกชุดข้อสอบเพื่อดูภาพรวม</p>
-              </div>
-            </div>
-            <button type="button" onClick={openCreateExamModal} className="exam-overview-button exam-overview-primary">
-              <Plus size={16} aria-hidden="true" /> สร้างชุดใหม่
-            </button>
-          </header>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-[#4c5751]">
-              ชุดข้อสอบที่บันทึกไว้ ({bankTemplates.length})
-            </p>
-            <div className="flex items-center gap-2">
-              {hasActiveExam && !isCurrentExamInBank ? (
-                <button
-                  type="button"
-                  disabled={isSavingToBank}
-                  onClick={() => void handleSaveCurrentExamToBank()}
-                  className="exam-overview-link"
-                >
-                  <Save size={14} aria-hidden="true" />
-                  <span>{isSavingToBank ? 'กำลังบันทึก...' : 'บันทึกชุดปัจจุบัน'}</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => void refreshCloudExams()}
-                disabled={isSyncingCloud}
-                className="exam-overview-link"
-              >
-                <RefreshCw size={14} className={isSyncingCloud ? 'animate-spin' : ''} aria-hidden="true" />
-                <span>รีเฟรช</span>
+        <section className="exam-bank exam-bento-card" aria-labelledby="exam-bank-title">
+          <header className="exam-bank-hero">
+            <div className="min-w-0">
+              <h1 id="exam-bank-title" className="exam-bank-heading font-display">คลังข้อสอบ</h1>
+              <p className="mt-1 text-sm text-[#4c6255]">เลือกชุดข้อสอบเพื่อดูภาพรวม</p>
+              <button type="button" onClick={openCreateExamModal} className="exam-bank-create exam-overview-button exam-overview-primary">
+                <Plus size={16} aria-hidden="true" /> สร้างชุดใหม่
               </button>
             </div>
-          </div>
+            <div className="exam-bank-art" aria-hidden="true">
+              <CuteExamNotebookIllustration className="exam-bank-notebook" />
+            </div>
+          </header>
 
-          {bankTemplates.length > 0 ? (
-            <label className="relative block">
-              <Search
-                size={16}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#9aa59e]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={bankSearchQuery}
-                onChange={(e) => setBankSearchQuery(e.target.value)}
-                aria-label="ค้นหาชุดข้อสอบ"
-                placeholder="ค้นหาชื่อชุด วิชา หรือห้องเรียน"
-                className="min-h-11 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] pl-9 pr-3 text-sm text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
-              />
-            </label>
-          ) : null}
+          <div className="exam-bank-content">
+            <div className="flex flex-wrap items-center justify-between gap-x-3">
+              <h2 className="text-sm font-semibold text-[#33483d]">
+                ชุดข้อสอบที่บันทึกไว้ <span className="ml-1 tabular-nums text-[#4c6255]">({bankTemplates.length})</span>
+              </h2>
+              <div className="flex max-w-full flex-wrap items-center gap-x-2">
+                {hasActiveExam && !isCurrentExamInBank && (
+                  <button
+                    type="button"
+                    disabled={isSavingToBank}
+                    onClick={() => void handleSaveCurrentExamToBank()}
+                    className="exam-overview-link"
+                  >
+                    <Save size={16} aria-hidden="true" />
+                    <span>{isSavingToBank ? 'กำลังบันทึก…' : 'บันทึกชุดปัจจุบัน'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void refreshCloudExams()}
+                  disabled={isSyncingCloud}
+                  className="exam-overview-link"
+                >
+                  <RefreshCw size={16} className={isSyncingCloud ? 'exam-bank-syncing' : undefined} aria-hidden="true" />
+                  <span>{isSyncingCloud ? 'กำลังรีเฟรช…' : 'รีเฟรช'}</span>
+                </button>
+              </div>
+            </div>
 
-          <div className="space-y-1.5">
+            {bankTemplates.length > 0 && (
+              <label className="exam-bank-search">
+                <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5c7063]" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={bankSearchQuery}
+                  onChange={(event) => setBankSearchQuery(event.target.value)}
+                  aria-label="ค้นหาชุดข้อสอบ"
+                  placeholder="ค้นหาชื่อชุด วิชา หรือห้องเรียน"
+                />
+              </label>
+            )}
+
             {filteredBankTemplates.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#dce3d7] bg-[#fafbf9] p-5 text-center text-sm text-[#4c6255]" role="status">
+              <div className="exam-bank-empty" role="status">
                 {bankTemplates.length > 0
-                  ? 'ไม่พบชุดข้อสอบที่ตรงกับคำค้นหา'
-                  : isSyncingCloud
-                    ? 'กำลังโหลดคลังข้อสอบ…'
-                    : 'ยังไม่มีชุดข้อสอบในคลัง เลือกสร้างชุดใหม่เพื่อเริ่ม'}
+                  ? <Search size={20} aria-hidden="true" />
+                  : <FolderOpen size={20} aria-hidden="true" />}
+                <p>
+                  {bankTemplates.length > 0
+                    ? 'ไม่พบชุดข้อสอบที่ตรงกับคำค้นหา'
+                    : isSyncingCloud
+                      ? 'กำลังโหลดคลังข้อสอบ…'
+                      : 'ยังไม่มีชุดข้อสอบในคลัง เลือกสร้างชุดใหม่เพื่อเริ่ม'}
+                </p>
               </div>
             ) : (
-              filteredBankTemplates.map(({ template: tpl, roomName }) => {
-                const isCurrent = tpl.id === config.id;
-                return (
-                  <div
-                    key={tpl.id}
-                    className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
-                      isCurrent
-                        ? 'border-[#bfe0cd] bg-[#eaf5ef]/75 hover:border-[#8ec9a9] hover:bg-[#dff1e7]'
-                        : 'border-[#eff1ec] bg-[#fafbf9] hover:border-[#bfe0cd] hover:bg-white'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openExamOverview(tpl)}
-                      className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-[#2f7d5b]"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block break-words text-sm font-semibold text-[#1f2924]">{tpl.title}</span>
-                        <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-[#4c6255]">
-                          {roomName ? (
-                            <span className="font-bold text-[#4c5751]">ห้อง {roomName} ·</span>
-                          ) : classrooms.length > 0 ? (
-                            <span className="rounded-full bg-amber-100 px-1.5 py-0 text-[10px] font-extrabold text-amber-800">
-                              ยังไม่เลือกชั้น
-                            </span>
-                          ) : null}
-                          <span>
+              <ul role="list" className="exam-bank-list">
+                {filteredBankTemplates.map(({ template: tpl, roomName }) => {
+                  const isCurrent = tpl.id === config.id;
+                  return (
+                    <li key={tpl.id} className={`exam-bank-row${isCurrent ? ' is-current' : ''}`}>
+                      <button type="button" onClick={() => openExamOverview(tpl)} className="exam-bank-open">
+                        <span className="exam-bank-file" aria-hidden="true"><FileText size={18} /></span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="min-w-0 break-words font-semibold text-[#1f2924]">{tpl.title}</span>
+                            {isCurrent && <span className="exam-bank-current">กำลังใช้</span>}
+                          </span>
+                          <span className="mt-1 block text-xs leading-relaxed text-[#4c6255]">
+                            {roomName ? `ห้อง ${roomName} · ` : classrooms.length > 0 ? 'ยังไม่เลือกชั้น · ' : ''}
                             {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
                           </span>
-                          {isCurrent && <span className="font-semibold text-[#1c573d]">กำลังใช้</span>}
                         </span>
-                      </span>
-                      <ChevronRight size={16} className="shrink-0 text-[#587366]" aria-hidden="true" />
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleDuplicateTemplate(tpl)}
-                        title="ทำสำเนาชุดข้อสอบนี้"
-                        aria-label={`ทำสำเนา ${tpl.title}`}
-                        className="grid h-11 w-11 place-items-center rounded-lg text-[#4c6255] transition hover:bg-[#eaf5ef] hover:text-[#1c573d]"
-                      >
-                        <Copy size={13} aria-hidden="true" />
+                        <span className="exam-bank-open-label">
+                          <span className="hidden md:inline">เปิดชุด</span>
+                          <ChevronRight size={16} aria-hidden="true" />
+                        </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void handleDeleteTemplateFromBank(tpl.id, tpl.title);
-                        }}
-                        title="ลบชุดข้อสอบนี้ออกจากคลังถาวร"
-                        aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
-                        className="grid h-11 w-11 place-items-center rounded-lg text-[#4c6255] transition hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
+                      <div className="exam-bank-row-actions">
+                        <button
+                          type="button"
+                          onClick={() => void handleDuplicateTemplate(tpl)}
+                          title="ทำสำเนาชุดข้อสอบนี้"
+                          aria-label={`ทำสำเนา ${tpl.title}`}
+                        >
+                          <Copy size={16} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
+                          title="ลบชุดข้อสอบนี้ออกจากคลังถาวร"
+                          aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
+                          className="exam-bank-delete"
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         </section>
