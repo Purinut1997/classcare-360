@@ -60,6 +60,7 @@ export interface AnswerSheetConfig {
   roomName?: string;
   schoolName?: string;
   isUniversalRoom?: boolean; // If true, answer sheet is universal across all classrooms
+  blankHeader?: boolean; // If true, omit subject, date, term, room, and max score for universal blank printing
   showQrCode?: boolean; // If true, render machine-readable QR Code at top-right of sheet
   examSets?: Record<string, Record<number, string>>; // Answer keys mapped by exam set, e.g. { '01': {...}, '02': {...} }
   teacherId?: string; // ID of the teacher who authored the exam

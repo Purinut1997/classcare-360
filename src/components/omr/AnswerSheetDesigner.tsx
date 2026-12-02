@@ -1118,6 +1118,28 @@ export function AnswerSheetDesigner({
                 ข้อมูลหัวกระดาษคำตอบ & รหัสข้อสอบ
               </h3>
 
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+                <div>
+                  <span className="block text-xs font-extrabold text-[#1c573d]">
+                    โหมดกระดาษคำตอบเปล่ากลาง (ไม่ระบุวิชา / วันที่ / เทอม)
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-[#4c6255]">
+                    เว้นว่างช่องวิชา วันที่ ภาคเรียน ห้องเรียน และคะแนนเต็ม เพื่อพิมพ์สำรองใช้ได้ทุกวิชา
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.blankHeader)}
+                  onChange={(e) =>
+                    updateConfig({
+                      blankHeader: e.target.checked,
+                      ...(e.target.checked ? { showQrCode: false } : { showQrCode: true }),
+                    })
+                  }
+                  className="h-4 w-4 shrink-0 accent-[#2f7d5b]"
+                />
+              </label>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 mb-1">

@@ -120,7 +120,10 @@ function SingleAnswerSheetSvg({
   const gridTop = isHalf ? 242 : 320;
   const gridLeft = 44;
   const colWidth = 912 / geometry.answerCols;
-  const effectiveSchool = config.schoolName || schoolName || 'ClassCare 360 School';
+  const isBlank = Boolean(config.blankHeader);
+  const effectiveSchool = isBlank
+    ? (config.schoolName || '').trim()
+    : config.schoolName || schoolName || 'ClassCare 360 School';
   const studentLine = prefilledStudent
     ? `${rollNum !== null ? `เลขที่ ${String(rollNum).padStart(2, '0')} • ` : ''}${prefilledStudent.first_name} ${prefilledStudent.last_name}`.trim()
     : '';
@@ -160,7 +163,14 @@ function SingleAnswerSheetSvg({
         fontWeight="800"
         fill={theme.accent}
       >
-        {truncateText(`${effectiveSchool} • กระดาษคำตอบ OMR`, 58)}
+        {truncateText(
+          isBlank
+            ? effectiveSchool
+              ? `${effectiveSchool} • กระดาษคำตอบ OMR`
+              : 'กระดาษคำตอบแบบปรนัย (OMR)'
+            : `${effectiveSchool} • กระดาษคำตอบ OMR`,
+          58,
+        )}
       </text>
 
       {/* Header Frame */}
@@ -183,7 +193,10 @@ function SingleAnswerSheetSvg({
         fontWeight="800"
         fill="#0f172a"
       >
-        {truncateText(config.title || 'แบบทดสอบวัดผลสัมฤทธิ์', isHalf ? 30 : 34)}
+        {truncateText(
+          isBlank ? 'กระดาษคำตอบ (Answer Sheet)' : config.title || 'แบบทดสอบวัดผลสัมฤทธิ์',
+          isHalf ? 30 : 34,
+        )}
       </text>
 
       <text
@@ -194,10 +207,12 @@ function SingleAnswerSheetSvg({
         fill="#334155"
       >
         {truncateText(
-          `วิชา: ${config.subjectName || '-'} • ${
-            config.isUniversalRoom ? 'รวมทุกห้อง' : config.roomName || 'ห้องเรียน'
-          } (เทอม ${config.term || '1'}/${config.academicYear || '2568'})`,
-          isHalf ? 44 : 48
+          isBlank
+            ? 'วิชา .....................................  เรื่อง ...................................'
+            : `วิชา: ${config.subjectName || '-'} • ${
+                config.isUniversalRoom ? 'รวมทุกห้อง' : config.roomName || 'ห้องเรียน'
+              } (เทอม ${config.term || '1'}/${config.academicYear || '2568'})`,
+          isHalf ? 46 : 52,
         )}
       </text>
 
@@ -263,7 +278,8 @@ function SingleAnswerSheetSvg({
             fontWeight="700"
             fill="#334155"
           >
-            ชั้น/ห้อง .................. เลขที่ ........... วันที่ {config.examDate || '..../..../....'}
+            ชั้น/ห้อง .................. เลขที่ ........... วันที่{' '}
+            {isBlank ? '....../....../......' : config.examDate || '..../..../....'}
           </text>
           {!isHalf && (
             <text
@@ -287,7 +303,9 @@ function SingleAnswerSheetSvg({
         fontWeight="700"
         fill="#475569"
       >
-        จำนวน {config.totalQuestions} ข้อ • ชุด {examSet}
+        {isBlank
+          ? `จำนวน ${config.totalQuestions} ข้อ • ใช้ได้ทุกวิชา ทุกภาคเรียน`
+          : `จำนวน ${config.totalQuestions} ข้อ • ชุด ${examSet}`}
       </text>
       <text
         x={headerBox.x + 16}
@@ -328,7 +346,7 @@ function SingleAnswerSheetSvg({
         fontWeight="800"
         fill="#334155"
       >
-        / {config.totalScore}
+        {isBlank ? '/ ........' : `/ ${config.totalScore}`}
       </text>
 
       {/* Vertical Divider separating Info / Bubbles / QR */}
@@ -353,7 +371,7 @@ function SingleAnswerSheetSvg({
         ชุดสอบ
       </text>
       {geometry.examSetBubbles.map((sb) => {
-        const isCurrentSet = sb.setCode === examSet;
+        const isCurrentSet = !isBlank && sb.setCode === examSet;
         return (
           <g key={sb.setCode}>
             <text
@@ -473,8 +491,8 @@ function SingleAnswerSheetSvg({
         </text>
       )}
 
-      {/* QR Code Area */}
-      {config.showQrCode !== false && (
+      {/* QR Code Area or Blank Teacher Note Box */}
+      {config.showQrCode !== false ? (
         <g>
           <rect
             x={qrBox.x}
@@ -500,7 +518,58 @@ function SingleAnswerSheetSvg({
               : `QR OMR • SET ${examSet}`}
           </text>
         </g>
-      )}
+      ) : isBlank ? (
+        <g>
+          <rect
+            x={qrBox.x}
+            y={qrBox.y}
+            width={qrBox.width}
+            height={qrBox.height}
+            rx="6"
+            fill="#f8fafc"
+            stroke="#cbd5e1"
+            strokeWidth="1"
+          />
+          <text
+            x={qrBox.x + qrBox.width / 2}
+            y={qrBox.y + 22}
+            textAnchor="middle"
+            fontSize="10"
+            fontWeight="800"
+            fill="#64748b"
+          >
+            บันทึก / ตรวจทาน
+          </text>
+          <line
+            x1={qrBox.x + 14}
+            y1={qrBox.y + qrBox.height * 0.5}
+            x2={qrBox.x + qrBox.width - 14}
+            y2={qrBox.y + qrBox.height * 0.5}
+            stroke="#cbd5e1"
+            strokeDasharray="2 3"
+            strokeWidth="1"
+          />
+          <line
+            x1={qrBox.x + 14}
+            y1={qrBox.y + qrBox.height * 0.72}
+            x2={qrBox.x + qrBox.width - 14}
+            y2={qrBox.y + qrBox.height * 0.72}
+            stroke="#cbd5e1"
+            strokeDasharray="2 3"
+            strokeWidth="1"
+          />
+          <text
+            x={qrBox.x + qrBox.width / 2}
+            y={qrBox.y + qrBox.height + 14}
+            textAnchor="middle"
+            fontSize="9.5"
+            fontWeight="700"
+            fill="#64748b"
+          >
+            ลายมือชื่อผู้ตรวจ
+          </text>
+        </g>
+      ) : null}
 
       {/* Answer Bubble Columns */}
       {columnGroups.map((col) => {
@@ -754,7 +823,7 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
             {isHalf && (
               <>
                 <div
-                  className="flex items-center justify-center border-y border-dashed border-slate-300 text-[10px] font-bold tracking-widest text-slate-400"
+                  className="omr-eco-cut-line flex items-center justify-center border-y border-dashed border-slate-300 text-[10px] font-bold tracking-widest text-slate-400"
                   style={{ height: '9mm' }}
                 >
                   ✂ ────────── รอยปรุสำหรับตัดแบ่งครึ่งแผ่น (ECO SAVER 2-IN-1) ────────── ✂

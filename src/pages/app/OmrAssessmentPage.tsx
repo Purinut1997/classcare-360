@@ -70,6 +70,7 @@ import {
 import { LiveQuizHostPanel } from '../../components/omr/LiveQuizHostPanel';
 import { OmrScanner, type OmrAssessmentOption } from '../../components/omr/OmrScanner';
 import { OmrItemAnalysis } from '../../components/omr/OmrItemAnalysis';
+import { QuickBlankSheetModal } from '../../components/omr/QuickBlankSheetModal';
 import {
   getExamBankTemplates,
   getOmrActiveDraftStorageKey,
@@ -293,6 +294,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [livePreferredMode, setLivePreferredMode] = useState<OnlineExamMode>('mobile_exam');
   const [isSettingsDrawerOpen, setIsSettingsDrawerOpen] = useState(false);
   const [isCreateExamOpen, setIsCreateExamOpen] = useState(false);
+  const [isQuickBlankPrintOpen, setIsQuickBlankPrintOpen] = useState(false);
   const [examRunMode, setExamRunMode] = useState<'paper' | 'online'>('paper');
   const createExamCloseRef = useRef<HTMLButtonElement>(null);
   const [isSavingToBank, setIsSavingToBank] = useState(false);
@@ -2187,6 +2189,15 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   <span>สร้างชุดข้อสอบใหม่</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setIsQuickBlankPrintOpen(true)}
+                  className="exam-bank-cta-secondary"
+                >
+                  <Printer size={15} aria-hidden="true" />
+                  <span>พิมพ์กระดาษคำตอบด่วน</span>
+                </button>
+
                 {hasActiveExam && !isCurrentExamInBank ? (
                   <button
                     type="button"
@@ -3863,6 +3874,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
           </div>
         </div>
       )}
+
+      <QuickBlankSheetModal
+        isOpen={isQuickBlankPrintOpen}
+        onClose={() => setIsQuickBlankPrintOpen(false)}
+        schoolName={config.schoolName || session?.workspace?.schoolName || session?.workspace?.name}
+      />
     </main>
   );
 }
