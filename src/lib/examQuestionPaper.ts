@@ -214,3 +214,17 @@ export function buildQuestionPaperHtml(
 </body>
 </html>`;
 }
+
+export function openQuestionPaper(
+  config: AnswerSheetConfig,
+  questions: ExamQuestionItem[],
+  includeAnswerKey: boolean,
+): boolean {
+  const printWindow = window.open('', '_blank', 'width=900,height=1040');
+  if (!printWindow) return false;
+
+  printWindow.document.open();
+  printWindow.document.write(buildQuestionPaperHtml(config, questions, includeAnswerKey));
+  printWindow.document.close();
+  return true;
+}

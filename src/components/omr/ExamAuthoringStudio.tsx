@@ -1,4 +1,4 @@
-import { buildQuestionPaperHtml, getExamUnitFromTitle } from '../../lib/examQuestionPaper';
+import { getExamUnitFromTitle, openQuestionPaper } from '../../lib/examQuestionPaper';
 import { parseAiExamQuestions, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -374,17 +374,9 @@ export function ExamAuthoringStudio({
   };
 
   const handlePrintQuestionPaper = (includeAnswerKey: boolean) => {
-    const printWin = window.open('', '_blank', 'width=900,height=1040');
-    if (!printWin) {
-      setAiMessage('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up เพื่อพิมพ์ชุดข้อสอบ');
-      return;
+    if (!openQuestionPaper(config, questions, includeAnswerKey)) {
+      setAiMessage('กรุณาอนุญาตหน้าต่างป๊อปอัปเพื่อพิมพ์ชุดข้อสอบ');
     }
-
-    const html = buildQuestionPaperHtml(config, questions, includeAnswerKey);
-
-    printWin.document.open();
-    printWin.document.write(html);
-    printWin.document.close();
   };
 
   const handleGenerateWithAi = async () => {

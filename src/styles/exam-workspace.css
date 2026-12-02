@@ -208,3 +208,192 @@
     display: none !important;
   }
 }
+
+/* Exam overview and exam-day actions */
+.exam-workspace-root .exam-overview-hero {
+  background: #f5faf6;
+  border-color: #dcebe0;
+  box-shadow: none;
+}
+
+.exam-overview-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.exam-overview-illustration {
+  width: clamp(64px, 14vw, 112px);
+  height: auto;
+}
+
+.exam-overview-button,
+.exam-overview-link {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  color: #1c573d;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: start;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.exam-overview-button {
+  padding: 8px 12px;
+  border: 1px solid #d3e4d8;
+  background: #fff;
+}
+
+.exam-overview-button:hover,
+.exam-overview-button[aria-pressed="true"] {
+  border-color: #a7cfb5;
+  background: #eaf5ef;
+}
+
+.exam-overview-primary {
+  border-color: #226548;
+  background: #226548;
+  color: #fff;
+}
+
+.exam-overview-primary:hover {
+  border-color: #1b533a;
+  background: #1b533a;
+}
+
+.exam-overview-button svg,
+.exam-overview-link svg {
+  flex: 0 0 auto;
+}
+
+.exam-overview-link {
+  padding: 0 4px;
+}
+
+.exam-overview-link:not(:disabled):hover {
+  text-decoration: underline;
+}
+
+.exam-overview-link:disabled {
+  opacity: 0.58;
+}
+
+.exam-overview-button:focus-visible,
+.exam-overview-link:focus-visible,
+.exam-overview-method:focus-visible,
+.exam-pill-tab:focus-visible {
+  outline: 2px solid #2f7d5b;
+  outline-offset: 2px;
+}
+
+.exam-overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #d8e8de;
+}
+
+.exam-overview-metrics > div {
+  min-width: 0;
+  padding-inline: 12px;
+}
+
+.exam-overview-metrics > div:first-child {
+  padding-inline-start: 0;
+}
+
+.exam-overview-metrics > div + div {
+  border-inline-start: 1px solid #d8e8de;
+}
+
+.exam-overview-metrics dt {
+  color: #4c6255;
+  font-size: 0.75rem;
+}
+
+.exam-overview-metrics dd {
+  margin: 2px 0 0;
+  font-size: 1.375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.exam-overview-method {
+  display: flex;
+  min-width: 0;
+  min-height: 64px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #dce8df;
+  border-radius: 14px;
+  background: #fff;
+  text-align: start;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.exam-overview-method:hover {
+  border-color: #a7cfb5;
+  background: #f8fbf9;
+}
+
+.exam-overview-method-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: #eaf5ef;
+  color: #226548;
+}
+
+.exam-overview-method-icon.is-paper {
+  background: #fff3e6;
+  color: #8c531e;
+}
+
+.exam-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 8px;
+  border-top: 1px solid #e0ebe2;
+}
+
+@media (max-width: 600px) {
+  .exam-pill-nav {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 6px;
+    border-radius: 16px;
+    overflow: visible;
+  }
+
+  .exam-pill-tab {
+    justify-content: flex-start;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    text-align: start;
+    white-space: normal;
+  }
+
+  .exam-pill-tab svg {
+    flex-shrink: 0;
+  }
+
+  .exam-overview-metrics > div {
+    padding-inline: 8px;
+  }
+}
