@@ -393,6 +393,10 @@
     flex-shrink: 0;
   }
 
+  .exam-bank-tab {
+    grid-column: 1 / -1;
+  }
+
   .exam-overview-metrics > div {
     padding-inline: 8px;
   }
