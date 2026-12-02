@@ -27,6 +27,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Sparkles,
   X,
   Copy,
   Check as CheckIcon,
@@ -62,7 +63,9 @@ import { AnswerSheetDesigner } from '../../components/omr/AnswerSheetDesigner';
 import { ExamAuthoringStudio, type StudioEditorMode } from '../../components/omr/ExamAuthoringStudio';
 import {
   CuteAllGradedIllustration,
+  CuteEmptyExamShelfIllustration,
   CuteExamNotebookIllustration,
+  CuteInteractiveExamDesk,
 } from '../../components/omr/ExamCuteIllustrations';
 import { LiveQuizHostPanel } from '../../components/omr/LiveQuizHostPanel';
 import { OmrScanner, type OmrAssessmentOption } from '../../components/omr/OmrScanner';
@@ -249,6 +252,18 @@ function hasAuthoredExamQuestions(questions?: ExamQuestionItem[]): boolean {
   });
 }
 
+function getSubjectCardTone(subjectName: string): 'mint' | 'honey' | 'sky' | 'peach' {
+  const s = (subjectName || '').trim();
+  if (/คณิต|คำนวณ|สถิติ/.test(s)) return 'honey';
+  if (/วิทย|คอม|เทค|ai/i.test(s)) return 'sky';
+  if (/ไทย|สังคม|ประวัติ|ศีล/.test(s)) return 'peach';
+  if (/อังกฤษ|ภาษา|english/i.test(s)) return 'mint';
+  const tones = ['mint', 'honey', 'sky', 'peach'] as const;
+  let hash = 0;
+  for (let i = 0; i < s.length; i += 1) hash = (hash + s.charCodeAt(i)) % 997;
+  return tones[hash % tones.length];
+}
+
 type OmrTabKey = 'bank' | 'hub' | 'studio' | 'run' | 'designer' | 'scanner' | 'live' | 'analysis';
 
 export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
@@ -283,6 +298,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [isSavingToBank, setIsSavingToBank] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'saved' | 'saving'>('saved');
   const [bankSearchQuery, setBankSearchQuery] = useState('');
+  const [bankFilterTag, setBankFilterTag] = useState<string>('all');
   const [newExamTitle, setNewExamTitle] = useState('');
   const [newExamSubject, setNewExamSubject] = useState('');
   const [newSubjectSource, setNewSubjectSource] = useState<'schedule' | 'custom'>('schedule');
@@ -471,22 +487,28 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     };
   }, [isCreateExamOpen]);
 
-  const openCreateExamModal = () => {
+  const openCreateExamModal = (preset?: {
+    questionsCount?: number;
+    scoreCategory?: ExamScoreBand;
+    subjectSource?: 'schedule' | 'custom';
+  }) => {
     const targetRoomId = selectedClassroomId || classrooms[0]?.id || '';
     const targetRoom = classrooms.find((c) => c.id === targetRoomId);
     const roomFiltered = filterSubjectsForClassroom(scheduleSubjects, targetRoom);
     const defaultSchedule = roomFiltered.all[0] || scheduleSubjects[0];
     setNewExamTitle('');
-    setNewSubjectSource(scheduleSubjects.length > 0 ? 'schedule' : 'custom');
+    setNewSubjectSource(
+      preset?.subjectSource ?? (scheduleSubjects.length > 0 ? 'schedule' : 'custom'),
+    );
     setNewSelectedScheduleSubject(defaultSchedule?.key || '');
     setNewExamSubject('');
-    setNewScoreCategory('quiz');
+    setNewScoreCategory(preset?.scoreCategory ?? 'quiz');
     setNewTargetClassroomId(targetRoomId);
     setNewCustomClassroomId(selectedClassroomId || '');
     setNewScaledMaxScore(null);
     setNewScaledDraft(null);
     setNewExamCountDraft(null);
-    setNewExamQuestionsCount(20);
+    setNewExamQuestionsCount(preset?.questionsCount ?? 20);
     setNewExamChoicesCount(4);
     setIsCreateExamOpen(true);
   };
@@ -1842,17 +1864,46 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     () => bankTemplates.some((tpl) => tpl.id === config.id),
     [bankTemplates, config.id],
   );
-  const filteredBankTemplates = useMemo(() => {
-    const q = bankSearchQuery.trim().toLowerCase();
+  const examBankWithRooms = useMemo(() => {
     return bankTemplates.map((template) => {
       const roomId = resolveClassroomIdForExam(template, classrooms);
       const roomName = classrooms.find((room) => room.id === roomId)?.name || template.roomName || '';
       return { template, roomName };
-    }).filter(({ template, roomName }) => {
+    });
+  }, [bankTemplates, classrooms]);
+
+  const bankFilterTags = useMemo(() => {
+    const seen = new Set<string>();
+    const tags: string[] = [];
+    examBankWithRooms.forEach(({ template, roomName }) => {
+      const candidates = [template.subjectName?.trim(), roomName ? `ห้อง ${roomName}` : ''];
+      candidates.forEach((tag) => {
+        if (tag && !seen.has(tag) && tags.length < 5) {
+          seen.add(tag);
+          tags.push(tag);
+        }
+      });
+    });
+    return tags;
+  }, [examBankWithRooms]);
+
+  const totalBankQuestions = useMemo(
+    () => bankTemplates.reduce((sum, tpl) => sum + (tpl.totalQuestions || 0), 0),
+    [bankTemplates],
+  );
+
+  const filteredBankTemplates = useMemo(() => {
+    const q = bankSearchQuery.trim().toLowerCase();
+    return examBankWithRooms.filter(({ template, roomName }) => {
+      if (bankFilterTag !== 'all') {
+        const matchesRoomTag = roomName && bankFilterTag === `ห้อง ${roomName}`;
+        const matchesSubjectTag = (template.subjectName || '').trim() === bankFilterTag;
+        if (!matchesRoomTag && !matchesSubjectTag) return false;
+      }
       const searchText = `${template.title} ${template.subjectName} ${template.subjectCode ?? ''} ${roomName} ${template.totalQuestions}`;
       return !q || searchText.toLowerCase().includes(q);
     });
-  }, [bankTemplates, bankSearchQuery, classrooms]);
+  }, [examBankWithRooms, bankFilterTag, bankSearchQuery]);
   const examSetCount = Math.max(1, Object.keys(config.examSets || {}).length);
 
   const activeRoomSubjects = useMemo(() => {
@@ -1906,7 +1957,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   };
 
   const nextAction = !hasActiveExam
-    ? { label: 'สร้างชุดข้อสอบ', run: openCreateExamModal }
+    ? { label: 'สร้างชุดข้อสอบ', run: () => openCreateExamModal() }
     : needsClassroomSelection
       ? { label: 'เลือกห้องเรียน', run: () => openStudio() }
       : !readiness.ready
@@ -2095,26 +2146,173 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       </nav>
 
       {currentTab === 'bank' && (
-        <section className="exam-bank exam-bento-card" aria-labelledby="exam-bank-title">
-          <header className="exam-bank-hero">
-            <div className="min-w-0">
-              <h1 id="exam-bank-title" className="exam-bank-heading font-display">คลังข้อสอบ</h1>
-              <p className="mt-1 text-sm text-[#4c6255]">เลือกชุดข้อสอบเพื่อดูภาพรวม</p>
-              <button type="button" onClick={openCreateExamModal} className="exam-bank-create exam-overview-button exam-overview-primary">
-                <Plus size={16} aria-hidden="true" /> สร้างชุดใหม่
-              </button>
-            </div>
-            <div className="exam-bank-art" aria-hidden="true">
-              <CuteExamNotebookIllustration className="exam-bank-notebook" />
-            </div>
-          </header>
+        <div className="exam-bank-workspace" aria-labelledby="exam-bank-title">
+          {/* 1. Hero Bento Teacher Desk Card */}
+          <section className="exam-bank-hero-card">
+            <div className="min-w-0 space-y-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d6e7db] bg-[#eef7f1] px-3 py-1 text-[11px] font-extrabold text-[#1c573d]">
+                  <FolderOpen size={12} aria-hidden="true" />
+                  <span>คลังข้อสอบ OMR</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void refreshCloudExams()}
+                  disabled={isSyncingCloud}
+                  title="รีเฟรชข้อมูลชุดข้อสอบจากคลาวด์"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#e5dfd2] bg-white/85 px-3 py-1 text-[11px] font-bold text-[#53665b] transition hover:border-[#bfe0cd] hover:bg-white disabled:opacity-60"
+                >
+                  <Cloud size={12} className="text-[#2f7d5b]" aria-hidden="true" />
+                  <RefreshCw size={11} className={isSyncingCloud ? 'exam-bank-syncing text-[#2f7d5b]' : 'hidden'} aria-hidden="true" />
+                  <span>{isSyncingCloud ? 'กำลังซิงก์คลาวด์…' : isCloudSynced ? 'ซิงก์คลาวด์แล้ว' : 'ซิงก์คลาวด์'}</span>
+                </button>
+              </div>
 
-          <div className="exam-bank-content">
-            <div className="flex flex-wrap items-center justify-between gap-x-3">
-              <h2 className="text-sm font-semibold text-[#33483d]">
-                ชุดข้อสอบที่บันทึกไว้ <span className="ml-1 tabular-nums text-[#4c6255]">({bankTemplates.length})</span>
-              </h2>
-              <div className="flex max-w-full flex-wrap items-center gap-x-2">
+              <div>
+                <h1 id="exam-bank-title" className="exam-bank-heading font-display">
+                  คลังข้อสอบของคุณครู
+                </h1>
+                <p className="mt-1 max-w-xl text-sm font-medium leading-relaxed text-[#4f6458]">
+                  จัดเก็บชุดข้อสอบ พิมพ์กระดาษคำตอบ และสแกนตรวจด้วยกล้องได้ครบในโต๊ะเดียว
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => openCreateExamModal()}
+                  className="exam-bank-cta-primary"
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>สร้างชุดข้อสอบใหม่</span>
+                </button>
+
+                {hasActiveExam && !isCurrentExamInBank ? (
+                  <button
+                    type="button"
+                    disabled={isSavingToBank}
+                    onClick={() => void handleSaveCurrentExamToBank()}
+                    className="exam-bank-cta-secondary"
+                  >
+                    <Save size={15} aria-hidden="true" />
+                    <span>{isSavingToBank ? 'กำลังบันทึก…' : 'บันทึกชุดปัจจุบัน'}</span>
+                  </button>
+                ) : hasActiveExam ? (
+                  <button
+                    type="button"
+                    onClick={() => setOmrTab('hub')}
+                    className="exam-bank-cta-secondary"
+                  >
+                    <FileEdit size={15} aria-hidden="true" />
+                    <span>เปิดชุดที่ใช้อยู่</span>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+
+              {/* Compact Desk Counter Pills */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="exam-bank-stat-pill">
+                  <FileText size={13} className="text-[#2f7d5b]" aria-hidden="true" />
+                  <strong className="tabular-nums text-[#1f2924]">{bankTemplates.length}</strong> ชุดในคลัง
+                </span>
+                <span className="exam-bank-stat-pill">
+                  <CheckCircle2 size={13} className="text-[#c7741a]" aria-hidden="true" />
+                  <strong className="tabular-nums text-[#1f2924]">{totalBankQuestions}</strong> ข้อรวมทั้งหมด
+                </span>
+                <span className="exam-bank-stat-pill">
+                  <GraduationCap size={13} className="text-[#2563eb]" aria-hidden="true" />
+                  <strong className="tabular-nums text-[#1f2924]">{classrooms.length}</strong> ห้องเรียน
+                </span>
+              </div>
+            </div>
+
+            <div className="exam-bank-art">
+              <CuteInteractiveExamDesk />
+            </div>
+          </section>
+
+          {/* 2. Quick-Start Bento Recipe Cards (1-Click Preset Templates) */}
+          <div className="exam-bank-recipes" aria-label="ทางลัดเริ่มสร้างชุดข้อสอบ">
+            <button
+              type="button"
+              onClick={() => openCreateExamModal({ questionsCount: 20, scoreCategory: 'quiz' })}
+              className="exam-bank-recipe is-honey"
+            >
+              <span className="exam-recipe-icon">
+                <Zap size={17} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block text-[13.5px] font-extrabold text-[#1f2924]">
+                  ตั้งเฉลยด่วน 20 ข้อ
+                </span>
+                <span className="mt-0.5 block text-xs font-medium text-[#5c6b62]">
+                  มีไฟล์โจทย์แล้ว ตั้งเฉลยไวใน 30 วิ
+                </span>
+              </span>
+              <ChevronRight size={16} className="exam-recipe-arrow" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCreateExamModal({ questionsCount: 30, scoreCategory: 'midterm' })}
+              className="exam-bank-recipe is-mint"
+            >
+              <span className="exam-recipe-icon">
+                <GraduationCap size={17} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block text-[13.5px] font-extrabold text-[#1f2924]">
+                  สอบกลางภาค 30 ข้อ
+                </span>
+                <span className="mt-0.5 block text-xs font-medium text-[#5c6b62]">
+                  ผูกห้องเรียนและเชื่อมช่องคะแนน ปพ.5
+                </span>
+              </span>
+              <ChevronRight size={16} className="exam-recipe-arrow" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCreateExamModal({ questionsCount: 20, subjectSource: 'custom' })}
+              className="exam-bank-recipe is-sky"
+            >
+              <span className="exam-recipe-icon">
+                <Sparkles size={17} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block text-[13.5px] font-extrabold text-[#1f2924]">
+                  ข้อสอบอิสระ / AI ช่วยคิด
+                </span>
+                <span className="mt-0.5 block text-xs font-medium text-[#5c6b62]">
+                  สร้างวิชาเองหรือให้ AI ออกโจทย์พร้อมเฉลย
+                </span>
+              </span>
+              <ChevronRight size={16} className="exam-recipe-arrow" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* 3. Saved Exam Shelf Bento Card */}
+          <section className="exam-bank-shelf exam-bento-card" aria-label="ชุดข้อสอบที่บันทึกไว้">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#f0dfc2] bg-[#fff5e6] text-[#9c5a18]">
+                  <FolderOpen size={17} aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#1f2924]">
+                    ชุดข้อสอบที่บันทึกไว้{' '}
+                    <span className="ml-1 rounded-full bg-[#eef5ef] px-2 py-0.5 text-xs font-extrabold tabular-nums text-[#1c573d]">
+                      {bankTemplates.length}
+                    </span>
+                  </h2>
+                  <p className="text-[11.5px] font-medium text-[#68796f]">
+                    คลิกการ์ดชุดข้อสอบเพื่อดูภาพรวม พิมพ์กระดาษ หรือเริ่มตรวจทันที
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex max-w-full flex-wrap items-center gap-1.5">
                 {hasActiveExam && !isCurrentExamInBank && (
                   <button
                     type="button"
@@ -2122,7 +2320,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                     onClick={() => void handleSaveCurrentExamToBank()}
                     className="exam-overview-link"
                   >
-                    <Save size={16} aria-hidden="true" />
+                    <Save size={15} aria-hidden="true" />
                     <span>{isSavingToBank ? 'กำลังบันทึก…' : 'บันทึกชุดปัจจุบัน'}</span>
                   </button>
                 )}
@@ -2132,87 +2330,168 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   disabled={isSyncingCloud}
                   className="exam-overview-link"
                 >
-                  <RefreshCw size={16} className={isSyncingCloud ? 'exam-bank-syncing' : undefined} aria-hidden="true" />
+                  <RefreshCw size={15} className={isSyncingCloud ? 'exam-bank-syncing' : undefined} aria-hidden="true" />
                   <span>{isSyncingCloud ? 'กำลังรีเฟรช…' : 'รีเฟรช'}</span>
                 </button>
               </div>
             </div>
 
             {bankTemplates.length > 0 && (
-              <label className="exam-bank-search">
-                <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5c7063]" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={bankSearchQuery}
-                  onChange={(event) => setBankSearchQuery(event.target.value)}
-                  aria-label="ค้นหาชุดข้อสอบ"
-                  placeholder="ค้นหาชื่อชุด วิชา หรือห้องเรียน"
-                />
-              </label>
+              <div className="space-y-2.5">
+                <label className="exam-bank-search">
+                  <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5c7063]" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={bankSearchQuery}
+                    onChange={(event) => setBankSearchQuery(event.target.value)}
+                    aria-label="ค้นหาชุดข้อสอบ"
+                    placeholder="ค้นหาชื่อชุด วิชา หรือห้องเรียน..."
+                  />
+                </label>
+
+                {bankFilterTags.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="กรองตามวิชาหรือห้องเรียน">
+                    <button
+                      type="button"
+                      onClick={() => setBankFilterTag('all')}
+                      className={`exam-bank-filter-chip ${bankFilterTag === 'all' ? 'is-active' : ''}`}
+                    >
+                      ทั้งหมด ({bankTemplates.length})
+                    </button>
+                    {bankFilterTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setBankFilterTag((prev) => (prev === tag ? 'all' : tag))}
+                        className={`exam-bank-filter-chip ${bankFilterTag === tag ? 'is-active' : ''}`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
             {filteredBankTemplates.length === 0 ? (
               <div className="exam-bank-empty" role="status">
-                {bankTemplates.length > 0
-                  ? <Search size={20} aria-hidden="true" />
-                  : <FolderOpen size={20} aria-hidden="true" />}
-                <p>
-                  {bankTemplates.length > 0
-                    ? 'ไม่พบชุดข้อสอบที่ตรงกับคำค้นหา'
-                    : isSyncingCloud
-                      ? 'กำลังโหลดคลังข้อสอบ…'
-                      : 'ยังไม่มีชุดข้อสอบในคลัง เลือกสร้างชุดใหม่เพื่อเริ่ม'}
-                </p>
+                <CuteEmptyExamShelfIllustration />
+                <div className="space-y-1">
+                  <p className="text-sm font-extrabold text-[#1f2924]">
+                    {bankTemplates.length > 0
+                      ? 'ไม่พบชุดข้อสอบที่ตรงกับตัวกรอง'
+                      : isSyncingCloud
+                        ? 'กำลังโหลดคลังข้อสอบของคุณครู…'
+                        : 'โต๊ะข้อสอบยังว่างอยู่เลย'}
+                  </p>
+                  <p className="text-xs font-medium text-[#5c6f64]">
+                    {bankTemplates.length > 0
+                      ? 'ลองเปลี่ยนคำค้นหา หรือกดดูชุดข้อสอบทั้งหมดอีกครั้ง'
+                      : 'เริ่มสร้างชุดข้อสอบแรก หรือกดเลือกแม่แบบด่วนด้านบนได้เลย'}
+                  </p>
+                </div>
+                {bankTemplates.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBankSearchQuery('');
+                      setBankFilterTag('all');
+                    }}
+                    className="exam-bank-cta-secondary mt-1"
+                  >
+                    แสดงชุดข้อสอบทั้งหมด
+                  </button>
+                ) : !isSyncingCloud ? (
+                  <button
+                    type="button"
+                    onClick={() => openCreateExamModal()}
+                    className="exam-bank-cta-primary mt-1"
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                    <span>สร้างชุดข้อสอบแรก</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
-              <ul role="list" className="exam-bank-list">
+              <ul role="list" className="exam-bank-grid">
                 {filteredBankTemplates.map(({ template: tpl, roomName }) => {
                   const isCurrent = tpl.id === config.id;
+                  const tone = getSubjectCardTone(tpl.subjectName);
                   return (
-                    <li key={tpl.id} className={`exam-bank-row${isCurrent ? ' is-current' : ''}`}>
-                      <button type="button" onClick={() => openExamOverview(tpl)} className="exam-bank-open">
-                        <span className="exam-bank-file" aria-hidden="true"><FileText size={18} /></span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="min-w-0 break-words font-semibold text-[#1f2924]">{tpl.title}</span>
-                            {isCurrent && <span className="exam-bank-current">กำลังใช้</span>}
-                          </span>
-                          <span className="mt-1 block text-xs leading-relaxed text-[#4c6255]">
-                            {roomName ? `ห้อง ${roomName} · ` : classrooms.length > 0 ? 'ยังไม่เลือกชั้น · ' : ''}
-                            {tpl.subjectName} · {tpl.totalQuestions} ข้อ · {tpl.totalScore} คะแนน
-                          </span>
-                        </span>
-                        <span className="exam-bank-open-label">
-                          <span className="hidden md:inline">เปิดชุด</span>
-                          <ChevronRight size={16} aria-hidden="true" />
-                        </span>
-                      </button>
-                      <div className="exam-bank-row-actions">
+                    <li
+                      key={tpl.id}
+                      className={`exam-bank-card is-tone-${tone}${isCurrent ? ' is-current' : ''}`}
+                    >
+                      <span className="exam-bank-card-tab" aria-hidden="true" />
+                      <div className="exam-bank-card-body">
                         <button
                           type="button"
-                          onClick={() => void handleDuplicateTemplate(tpl)}
-                          title="ทำสำเนาชุดข้อสอบนี้"
-                          aria-label={`ทำสำเนา ${tpl.title}`}
+                          onClick={() => openExamOverview(tpl)}
+                          className="exam-bank-card-open"
                         >
-                          <Copy size={16} aria-hidden="true" />
+                          <span className="exam-bank-file" aria-hidden="true">
+                            <FileText size={18} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="min-w-0 break-words text-sm font-extrabold text-[#1f2924]">
+                                {tpl.title}
+                              </span>
+                              {isCurrent && <span className="exam-bank-current">กำลังใช้</span>}
+                            </span>
+
+                            <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-[#4c6255]">
+                              {roomName ? (
+                                <span className="rounded-full bg-[#f3f6f1] px-2 py-0.5 text-[#2d4a3a]">
+                                  ห้อง {roomName}
+                                </span>
+                              ) : classrooms.length > 0 ? (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">
+                                  ยังไม่เลือกชั้น
+                                </span>
+                              ) : null}
+                              <span className="truncate text-[#54685c]">{tpl.subjectName}</span>
+                            </span>
+
+                            <span className="mt-2 flex items-center justify-between gap-2 text-xs font-semibold text-[#5a6d62]">
+                              <span>
+                                {tpl.totalQuestions} ข้อ · เต็ม {tpl.totalScore} คะแนน
+                              </span>
+                              <span className="exam-bank-open-label">
+                                <span>เปิดชุด</span>
+                                <ChevronRight size={15} aria-hidden="true" />
+                              </span>
+                            </span>
+                          </span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
-                          title="ลบชุดข้อสอบนี้ออกจากคลังถาวร"
-                          aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
-                          className="exam-bank-delete"
-                        >
-                          <Trash2 size={16} aria-hidden="true" />
-                        </button>
+
+                        <div className="exam-bank-card-actions">
+                          <button
+                            type="button"
+                            onClick={() => void handleDuplicateTemplate(tpl)}
+                            title="ทำสำเนาชุดข้อสอบนี้"
+                            aria-label={`ทำสำเนา ${tpl.title}`}
+                          >
+                            <Copy size={15} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTemplateFromBank(tpl.id, tpl.title)}
+                            title="ลบชุดข้อสอบนี้ออกจากคลังถาวร"
+                            aria-label={`ลบชุดข้อสอบ ${tpl.title}`}
+                            className="exam-bank-delete"
+                          >
+                            <Trash2 size={15} aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
                     </li>
                   );
                 })}
               </ul>
             )}
-          </div>
-        </section>
+          </section>
+        </div>
       )}
 
       {currentTab === 'hub' && (
@@ -2333,7 +2612,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             <h2 className="text-lg font-semibold">เลือกชุดข้อสอบก่อนจัดสอบ</h2>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setOmrTab('bank')} className="exam-overview-button">เปิดคลังข้อสอบ</button>
-              <button type="button" onClick={openCreateExamModal} className="exam-overview-button exam-overview-primary">สร้างชุดใหม่</button>
+              <button type="button" onClick={() => openCreateExamModal()} className="exam-overview-button exam-overview-primary">สร้างชุดใหม่</button>
             </div>
           </section>
         ) : needsClassroomSelection ? renderClassroomRequiredGate('run') : (
