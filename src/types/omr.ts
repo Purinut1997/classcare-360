@@ -23,6 +23,13 @@ export interface ExamQuestionItem {
   acceptedTextAnswers?: string[];
   points: number;
   explanation?: string;
+  imageFileId?: string;
+  imageUrl?: string;
+  imageWidthPercent?: number;
+  imageCaption?: string;
+  imageStorageProvider?: 'google_drive' | 'supabase' | 'local';
+  imageFileName?: string;
+  imageSizeBytes?: number;
 }
 
 export interface ExamPaperDetails {

@@ -1952,7 +1952,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   };
 
   const printQuestionPaper = (includeAnswerKey: boolean) => {
-    if (!openQuestionPaper(config, paperQuestions, includeAnswerKey)) {
+    if (!openQuestionPaper(config, paperQuestions, includeAnswerKey, session?.workspace?.id)) {
       setToastMessage('กรุณาอนุญาตหน้าต่างป๊อปอัปเพื่อพิมพ์ชุดข้อสอบ');
       setTimeout(() => setToastMessage(null), 3500);
     }

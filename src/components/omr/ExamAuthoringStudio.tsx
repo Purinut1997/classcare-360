@@ -6,11 +6,14 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Cloud,
   Copy,
   Eye,
   FileText,
   Gift,
+  ImagePlus,
   KeyRound,
+  Loader2,
   Plus,
   Printer,
   Settings2,
@@ -21,6 +24,11 @@ import {
 } from 'lucide-react';
 import { getEffectiveAiConfig } from '../../lib/aiSettings';
 import { callGeminiPrompt } from '../../lib/geminiClient';
+import {
+  resolveQuestionImageUrl,
+  uploadExamQuestionImage,
+} from '../../lib/examQuestionImages';
+import { formatFileBytes } from '../../lib/imageOptimizer';
 import {
   buildDefaultQuestionsFromOmrConfig,
   getChoiceDisplayLabel,
@@ -135,8 +143,11 @@ export function ExamAuthoringStudio({
   const [quickPasteText, setQuickPasteText] = useState('');
   const [pointDrafts, setPointDrafts] = useState<Record<string, string>>({});
   const [scaledDraft, setScaledDraft] = useState<string | null>(null);
+  const [resolvedImageUrls, setResolvedImageUrls] = useState<Record<string, string>>({});
+  const [uploadingImageQuestionId, setUploadingImageQuestionId] = useState<string | null>(null);
 
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const imageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   useEffect(() => {
     setEditorMode(initialMode);
@@ -150,6 +161,55 @@ export function ExamAuthoringStudio({
     () => buildDefaultQuestionsFromOmrConfig(config),
     [config],
   );
+
+  const imageLookupSignature = useMemo(
+    () =>
+      questions
+        .filter((q) => Boolean(q.imageFileId) && !q.imageUrl)
+        .map((q) => `${q.id}::${q.imageFileId}`)
+        .join('|'),
+    [questions],
+  );
+
+  useEffect(() => {
+    const workspaceId = session?.workspace?.id;
+    if (!imageLookupSignature || !workspaceId) return;
+    let isCancelled = false;
+
+    const pairs = imageLookupSignature
+      .split('|')
+      .map((entry) => {
+        const sepIdx = entry.indexOf('::');
+        if (sepIdx <= 0) return null;
+        return {
+          questionId: entry.slice(0, sepIdx),
+          fileId: entry.slice(sepIdx + 2),
+        };
+      })
+      .filter((item): item is { questionId: string; fileId: string } => Boolean(item));
+
+    Promise.all(
+      pairs.map(async ({ questionId, fileId }) => {
+        const url = await resolveQuestionImageUrl(workspaceId, { imageFileId: fileId });
+        return url ? ([questionId, url] as const) : null;
+      }),
+    )
+      .then((resolvedPairs) => {
+        if (isCancelled) return;
+        const updates: Record<string, string> = {};
+        resolvedPairs.forEach((pair) => {
+          if (pair) updates[pair[0]] = pair[1];
+        });
+        if (Object.keys(updates).length > 0) {
+          setResolvedImageUrls((prev) => ({ ...prev, ...updates }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [imageLookupSignature, session?.workspace?.id]);
 
   const commitQuestions = (nextItems: ExamQuestionItem[], configPatch?: Partial<AnswerSheetConfig>) => {
     const bonusIdSet = new Set(
@@ -331,6 +391,58 @@ export function ExamAuthoringStudio({
     commitQuestions(questions.map((q) => (q.id === id ? { ...q, ...patch } : q)));
   };
 
+  const handleAttachQuestionImage = async (question: ExamQuestionItem, file: File) => {
+    if (!file) return;
+    setUploadingImageQuestionId(question.id);
+    try {
+      const result = await uploadExamQuestionImage({
+        file,
+        examId: config.id,
+        questionNumber: question.number,
+        session,
+      });
+      setResolvedImageUrls((prev) => ({ ...prev, [question.id]: result.previewUrl }));
+      handleUpdateQuestion(question.id, result.patch);
+
+      const sizeText = formatFileBytes(result.optimizedBytes);
+      const savedText = result.savedPercent > 0 ? ` ประหยัดพื้นที่ ${result.savedPercent}%` : '';
+      if (result.storageProvider === 'google_drive') {
+        setAiMessage(
+          `บันทึกรูปข้อ ${question.number} (.webp ${sizeText}${savedText}) ลง Google Drive สำเร็จ`,
+        );
+      } else if (result.storageProvider === 'supabase') {
+        setAiMessage(
+          `บันทึกรูปข้อ ${question.number} (.webp ${sizeText}${savedText}) บนคลาวด์สำรองแล้ว (เชื่อมต่อ Google Drive ในตั้งค่าโรงเรียนเพื่อเก็บลง Drive อัตโนมัติ)`,
+        );
+      } else {
+        setAiMessage(`แนบรูปข้อ ${question.number} (.webp ${sizeText}${savedText}) สำเร็จ`);
+      }
+    } catch (err) {
+      setAiMessage(
+        err instanceof Error ? err.message : 'ไม่สามารถแนบหรือแปลงไฟล์ภาพ .webp ได้',
+      );
+    } finally {
+      setUploadingImageQuestionId(null);
+    }
+  };
+
+  const handleRemoveQuestionImage = (questionId: string) => {
+    setResolvedImageUrls((prev) => {
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+    handleUpdateQuestion(questionId, {
+      imageFileId: undefined,
+      imageUrl: undefined,
+      imageWidthPercent: undefined,
+      imageCaption: undefined,
+      imageStorageProvider: undefined,
+      imageFileName: undefined,
+      imageSizeBytes: undefined,
+    });
+  };
+
   const handleApplyQuickPaste = () => {
     const parsed = parseQuickPasteAnswerKeys(
       quickPasteText,
@@ -374,7 +486,7 @@ export function ExamAuthoringStudio({
   };
 
   const handlePrintQuestionPaper = (includeAnswerKey: boolean) => {
-    if (!openQuestionPaper(config, questions, includeAnswerKey)) {
+    if (!openQuestionPaper(config, questions, includeAnswerKey, session?.workspace?.id)) {
       setAiMessage('กรุณาอนุญาตหน้าต่างป๊อปอัปเพื่อพิมพ์ชุดข้อสอบ');
     }
   };
@@ -1308,7 +1420,42 @@ export function ExamAuthoringStudio({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        ref={(el) => {
+                          imageInputRefs.current[q.id] = el;
+                        }}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const pickedFile = e.target.files?.[0];
+                          e.target.value = '';
+                          if (pickedFile) {
+                            void handleAttachQuestionImage(q, pickedFile);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingImageQuestionId === q.id}
+                        onClick={() => imageInputRefs.current[q.id]?.click()}
+                        title="แนบภาพประกอบข้อสอบ (แปลง .webp อัตโนมัติและเก็บขึ้น Google Drive)"
+                        className="inline-flex h-7 items-center gap-1 rounded-full border border-[#d6e7db] bg-[#f4faf6] px-2.5 text-[11px] font-bold text-[#1c573d] transition hover:bg-[#eaf5ef] disabled:opacity-50"
+                      >
+                        {uploadingImageQuestionId === q.id ? (
+                          <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <ImagePlus size={12} aria-hidden="true" />
+                        )}
+                        <span>
+                          {uploadingImageQuestionId === q.id
+                            ? 'กำลังอัปโหลด...'
+                            : q.imageFileId || q.imageUrl
+                              ? 'เปลี่ยนภาพ'
+                              : 'แนบภาพ'}
+                        </span>
+                      </button>
                       <label className="inline-flex items-center gap-1 rounded-full border border-[#e5e8e1] bg-[#fafbf9] px-2.5 py-1 text-[11px] font-bold text-[#5c6861]">
                         <span>คะแนน</span>
                         <input
@@ -1358,14 +1505,147 @@ export function ExamAuthoringStudio({
                     </div>
                   </div>
 
-                  {/* Question Prompt */}
+                  {/* Question Prompt (supports Ctrl+V / Cmd+V pasted image) */}
                   <input
                     type="text"
                     value={q.prompt}
                     onChange={(e) => handleUpdateQuestion(q.id, { prompt: e.target.value })}
-                    placeholder={`พิมพ์คำถามข้อที่ ${q.number}...`}
+                    onPaste={(e) => {
+                      const imgItem = Array.from(e.clipboardData?.items || []).find((item) =>
+                        item.type.startsWith('image/'),
+                      );
+                      const pastedFile = imgItem?.getAsFile();
+                      if (pastedFile) {
+                        e.preventDefault();
+                        void handleAttachQuestionImage(q, pastedFile);
+                      }
+                    }}
+                    placeholder={`พิมพ์คำถามข้อที่ ${q.number}... (หรือวางภาพ Ctrl+V)`}
                     className="mt-2.5 h-10 w-full rounded-2xl border border-[#e5e8e1] bg-[#fafbf9] px-3.5 text-sm font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
                   />
+
+                  {/* Question Image Attachment Preview & Print-Size Controls */}
+                  {uploadingImageQuestionId === q.id && !q.imageFileId && !q.imageUrl ? (
+                    <div className="mt-2.5 flex items-center gap-2 rounded-2xl border border-[#d6e7db] bg-[#f4faf6] px-3.5 py-3 text-xs font-bold text-[#1c573d]">
+                      <Loader2 size={15} className="animate-spin shrink-0" aria-hidden="true" />
+                      <span>กำลังบีบอัดเป็นไฟล์ .webp และบันทึกลง Google Drive…</span>
+                    </div>
+                  ) : null}
+
+                  {(q.imageFileId || q.imageUrl) && (() => {
+                    const previewSrc = resolvedImageUrls[q.id] || q.imageUrl || '';
+                    const widthPct = Math.max(25, Math.min(100, Math.round(q.imageWidthPercent ?? 65)));
+                    return (
+                      <div className="mt-2.5 space-y-2.5 rounded-2xl border border-[#dce6dc] bg-[#f9fbf8] p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-extrabold ${
+                                q.imageStorageProvider === 'google_drive'
+                                  ? 'bg-[#eaf5ef] text-[#1c573d]'
+                                  : 'bg-[#f1f4f0] text-[#4c5751]'
+                              }`}
+                            >
+                              <Cloud size={11} aria-hidden="true" />
+                              {q.imageStorageProvider === 'google_drive'
+                                ? 'Google Drive'
+                                : q.imageStorageProvider === 'supabase'
+                                  ? 'คลาวด์สำรอง'
+                                  : 'ในเครื่อง'}
+                            </span>
+                            <span className="rounded-full bg-white px-2 py-0.5 font-bold text-[#5c6861] ring-1 ring-[#e5e8e1]">
+                              .webp{q.imageSizeBytes ? ` · ${formatFileBytes(q.imageSizeBytes)}` : ''}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveQuestionImage(q.id)}
+                            className="inline-flex h-7 items-center gap-1 rounded-full border border-rose-200 bg-white px-2.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50"
+                          >
+                            <Trash2 size={11} aria-hidden="true" />
+                            <span>ลบภาพ</span>
+                          </button>
+                        </div>
+
+                        {/* Paper-Proportional Live Preview */}
+                        <div className="rounded-xl border border-[#e3e9e0] bg-white p-3">
+                          {previewSrc ? (
+                            <img
+                              src={previewSrc}
+                              alt={`ภาพประกอบข้อ ${q.number}`}
+                              style={{ width: `${widthPct}%` }}
+                              className="block max-h-[340px] max-w-full rounded border border-[#e7ece5] object-contain"
+                            />
+                          ) : (
+                            <div className="flex h-24 items-center justify-center gap-2 text-xs font-semibold text-[#6e7b73]">
+                              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                              <span>กำลังโหลดภาพจาก Google Drive…</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Print Size Presets, Fine Slider & Optional Caption */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-extrabold text-[#4c5751]">ขนาดเวลาพิมพ์:</span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {(
+                              [
+                                { label: 'เล็ก 35%', value: 35 },
+                                { label: 'กลาง 60%', value: 60 },
+                                { label: 'ใหญ่ 80%', value: 80 },
+                                { label: 'เต็ม 100%', value: 100 },
+                              ] as const
+                            ).map((preset) => (
+                              <button
+                                key={preset.value}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateQuestion(q.id, { imageWidthPercent: preset.value })
+                                }
+                                className={`h-7 rounded-full px-2.5 text-[11px] font-extrabold transition ${
+                                  widthPct === preset.value
+                                    ? 'bg-[#2f7d5b] text-white'
+                                    : 'bg-white text-[#4c5751] ring-1 ring-[#dce3d7] hover:bg-[#eaf5ef]'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex min-w-[140px] flex-1 items-center gap-2">
+                            <input
+                              type="range"
+                              min={25}
+                              max={100}
+                              step={5}
+                              aria-label={`ปรับขนาดภาพประกอบข้อ ${q.number}`}
+                              value={widthPct}
+                              onChange={(e) =>
+                                handleUpdateQuestion(q.id, {
+                                  imageWidthPercent: Number(e.target.value),
+                                })
+                              }
+                              className="h-1.5 flex-1 cursor-pointer accent-[#2f7d5b]"
+                            />
+                            <span className="w-10 text-right text-[11px] font-extrabold tabular-nums text-[#1c573d]">
+                              {widthPct}%
+                            </span>
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={q.imageCaption || ''}
+                          onChange={(e) =>
+                            handleUpdateQuestion(q.id, { imageCaption: e.target.value })
+                          }
+                          placeholder="คำอธิบายใต้ภาพ (ไม่บังคับ) เช่น รูปที่ 1 แสดงวงจรไฟฟ้า"
+                          className="h-8 w-full rounded-xl border border-[#dce5db] bg-white px-3 text-xs font-medium text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                        />
+                      </div>
+                    );
+                  })()}
 
                   {/* Choices (Single or Multiple) */}
                   {(q.type === 'single_choice' || q.type === 'multiple_choice') && (

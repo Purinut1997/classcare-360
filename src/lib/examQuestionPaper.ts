@@ -1,4 +1,5 @@
 import type { AnswerSheetConfig, ExamQuestionItem } from '../types/omr';
+import { resolveQuestionImagesForPrint } from './examQuestionImages';
 import { computeEffectiveExamScore, roundScoreTo2Decimals } from './examReadiness';
 import { getChoiceDisplayLabel, normalizeChoiceKey } from './hybridExamService';
 
@@ -11,6 +12,22 @@ function escapePrintHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function sanitizePrintImageSrc(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('https://')
+  ) {
+    return trimmed
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+  return '';
+}
+
 export function getExamUnitFromTitle(title: string): string {
   const unit = title?.match(/หน่วย(?:การเรียนรู้)?(?:ที่)?\s*([0-9๐-๙]+)(?=$|[^0-9๐-๙])/);
   return unit ? `หน่วยที่ ${unit[1]}` : '';
@@ -20,6 +37,7 @@ export function buildQuestionPaperHtml(
   config: AnswerSheetConfig,
   questions: ExamQuestionItem[],
   includeAnswerKey: boolean,
+  resolvedImages?: Record<string, string>,
 ): string {
   const schoolName = escapePrintHtml(config.schoolName || 'โรงเรียน ClassCare 360');
   const title = escapePrintHtml(config.title?.trim() || 'แบบทดสอบ');
@@ -77,11 +95,21 @@ export function buildQuestionPaperHtml(
               }</div>`
             : `<div class="lines"><div class="answer-line"></div><div class="answer-line"></div></div>`;
 
+      const imgSrc = sanitizePrintImageSrc(resolvedImages?.[q.id] || q.imageUrl);
+      const widthPct = Math.max(25, Math.min(100, Math.round(q.imageWidthPercent ?? 65)));
+      const captionText = q.imageCaption?.trim() || '';
+      const figureHtml = imgSrc
+        ? `<figure class="q-figure"><img src="${imgSrc}" style="width:${widthPct}%" alt="ภาพประกอบข้อ ${escapePrintHtml(String(q.number))}" />${
+            captionText ? `<figcaption>${escapePrintHtml(captionText)}</figcaption>` : ''
+          }</figure>`
+        : '';
+
       return `<div class="q-item">
         <div class="q-head">
           <span class="q-num">${escapePrintHtml(String(q.number))}.</span>
           <span class="q-prompt">${promptText}<span class="q-pts">(${Number.isFinite(q.points) && q.points >= 0 ? q.points : 1} คะแนน${isBonus && includeAnswerKey ? ' · แจกฟรี' : ''})</span></span>
         </div>
+        ${figureHtml}
         ${choicesHtml}
       </div>`;
     })
@@ -153,6 +181,11 @@ export function buildQuestionPaperHtml(
   .q-head { display: grid; grid-template-columns: 7mm minmax(0, 1fr); break-after: avoid; font-weight: 700; }
   .q-prompt { white-space: pre-line; }
   .q-pts { font-weight: 400; font-size: 10pt; white-space: nowrap; margin-left: 1.5mm; }
+  .q-figure { margin: 2mm 0 2.5mm 7mm; break-inside: avoid; page-break-inside: avoid; }
+  .q-figure img { display: block; max-width: 100%; max-height: 92mm; height: auto; object-fit: contain; border-radius: 3px; border: 0.4pt solid #dce3dc; background: #fff; }
+  .question-list--two .q-figure { margin-left: 0; }
+  .question-list--two .q-figure img { max-height: 58mm; }
+  .q-figure figcaption { margin-top: 1mm; font-size: 9.5pt; color: #475569; }
   .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5mm 5mm; margin: 1mm 0 0 7mm; }
   .question-list--two .choices { column-gap: 3mm; }
   .question-list--two .choices--compact { grid-template-columns: repeat(auto-fit, minmax(14mm, 1fr)); column-gap: 2mm; }
@@ -219,12 +252,40 @@ export function openQuestionPaper(
   config: AnswerSheetConfig,
   questions: ExamQuestionItem[],
   includeAnswerKey: boolean,
+  workspaceId?: string | null,
 ): boolean {
   const printWindow = window.open('', '_blank', 'width=900,height=1040');
   if (!printWindow) return false;
 
+  const hasCloudImages = questions.some((q) => Boolean(q.imageFileId));
+  if (!hasCloudImages) {
+    printWindow.document.open();
+    printWindow.document.write(buildQuestionPaperHtml(config, questions, includeAnswerKey));
+    printWindow.document.close();
+    return true;
+  }
+
   printWindow.document.open();
-  printWindow.document.write(buildQuestionPaperHtml(config, questions, includeAnswerKey));
+  printWindow.document.write(
+    `<!doctype html><html lang="th"><head><meta charset="utf-8" /><title>กำลังเตรียมพิมพ์ชุดข้อสอบ...</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:'Sarabun',sans-serif;background:#f4f7f5;color:#1f2924;}.box{padding:24px 32px;border-radius:16px;background:#fff;border:1px solid #dce5dc;text-align:center;font-weight:700;}</style></head><body><div class="box">กำลังโหลดภาพประกอบข้อสอบ (.webp) สำหรับพิมพ์…</div></body></html>`,
+  );
   printWindow.document.close();
+
+  void resolveQuestionImagesForPrint(workspaceId, questions)
+    .then((resolvedImages) => {
+      if (printWindow.closed) return;
+      printWindow.document.open();
+      printWindow.document.write(
+        buildQuestionPaperHtml(config, questions, includeAnswerKey, resolvedImages),
+      );
+      printWindow.document.close();
+    })
+    .catch(() => {
+      if (printWindow.closed) return;
+      printWindow.document.open();
+      printWindow.document.write(buildQuestionPaperHtml(config, questions, includeAnswerKey));
+      printWindow.document.close();
+    });
+
   return true;
 }

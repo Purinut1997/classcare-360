@@ -78,6 +78,14 @@ export const IMAGE_WEBP_PRESETS = {
     preserveTransparency: true,
     fallbackName: 'school-logo',
   },
+  /** Exam question figures, geometry diagrams, charts & illustrations (crisp A4 print detail in compact .webp) */
+  exam_figure: {
+    maxEdge: 1400,
+    quality: 0.88,
+    squareCrop: false,
+    preserveTransparency: false,
+    fallbackName: 'exam-figure',
+  },
 } as const satisfies Record<string, WebpOptimizeOptions>;
 
 export function formatFileBytes(bytes: number | null | undefined): string {
