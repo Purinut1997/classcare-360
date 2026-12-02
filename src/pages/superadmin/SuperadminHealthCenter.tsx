@@ -15,7 +15,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { ContextLink } from '../../components/navigation/ContextLink';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 
 export interface SystemDiagnosticsData {
@@ -333,13 +333,13 @@ export function SuperadminHealthCenter({
             ) : null}
           </div>
 
-          <Link
+          <ContextLink
             className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-black text-slate-700 hover:bg-slate-100"
             to="/app/dashboard?view=setup"
           >
             <span>เปิดหน้า System Readiness แบบละเอียด</span>
             <ArrowRight size={14} />
-          </Link>
+          </ContextLink>
         </div>
       </div>
     </section>

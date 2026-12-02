@@ -34,6 +34,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate required backup secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SUPABASE_DB_URL:?Set GitHub secret SUPABASE_DB_URL (use the Supabase session pooler URL)}"
+          : "${SUPABASE_URL:?Set GitHub secret SUPABASE_URL}"
+          : "${SUPABASE_SERVICE_ROLE_KEY:?Set GitHub secret SUPABASE_SERVICE_ROLE_KEY}"
+          : "${R2_ACCOUNT_ID:?Set GitHub secret R2_ACCOUNT_ID}"
+          : "${R2_BUCKET:?Set GitHub secret R2_BUCKET}"
+          : "${R2_ACCESS_KEY_ID:?Set bucket-scoped R2 credentials}"
+          : "${R2_SECRET_ACCESS_KEY:?Set bucket-scoped R2 credentials}"
+          : "${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to the public age key}"
+
       - uses: supabase/setup-cli@v3
         with:
           version: v2.stable
@@ -47,19 +60,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          : "${SUPABASE_DB_URL:?Set GitHub secret SUPABASE_DB_URL (use the Supabase session pooler URL)}"
-          : "${SUPABASE_URL:?Set GitHub secret SUPABASE_URL}"
-          : "${SUPABASE_SERVICE_ROLE_KEY:?Set GitHub secret SUPABASE_SERVICE_ROLE_KEY}"
-          : "${R2_ACCOUNT_ID:?Set GitHub secret R2_ACCOUNT_ID}"
-          : "${R2_BUCKET:?Set GitHub secret R2_BUCKET}"
-          : "${R2_ACCESS_KEY_ID:?Set bucket-scoped R2 credentials}"
-          : "${R2_SECRET_ACCESS_KEY:?Set bucket-scoped R2 credentials}"
-          : "${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to the public age key}"
+
 
           backup_id="$(date -u +%Y%m%dT%H%M%SZ)"
           work_dir="$RUNNER_TEMP/classcare-backup-$backup_id"
           archive="$RUNNER_TEMP/classcare-$backup_id.tar.gz"
           encrypted="$archive.age"
+          # Remove plaintext snapshots on every exit, including a failed upload.
+          trap 'rm -rf -- "$work_dir" "$archive" "$encrypted" "$encrypted.sha256"' EXIT
           mkdir -m 700 -p "$work_dir"
 
           supabase db dump --remote="$SUPABASE_DB_URL" -f "$work_dir/roles.sql" --role-only

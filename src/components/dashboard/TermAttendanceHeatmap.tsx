@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { ContextLink } from '../navigation/ContextLink';
 import { CalendarDays, ChevronRight } from 'lucide-react';
 
 export interface TermHeatmapDayItem {
@@ -206,13 +206,13 @@ export function TermAttendanceHeatmap({ days, selectedDate, classroomName }: Ter
           </p>
         </div>
 
-        <Link
+        <ContextLink
           to="/app/dashboard?view=reports&reportView=attendance"
           className="inline-flex items-center gap-1 text-xs font-bold text-[#2f7d5b] hover:underline"
         >
           <span>สถิติการเข้าเรียน</span>
           <ChevronRight size={14} aria-hidden="true" />
-        </Link>
+        </ContextLink>
       </div>
 
       {/* Metric Filter Pills */}

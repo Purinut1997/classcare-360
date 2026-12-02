@@ -28,6 +28,8 @@ import {
   HYBRID_EXAM_CHANNEL_NAME,
   buildDefaultQuestionsFromOmrConfig,
   createOnlineExamSession,
+  issueExamEntryCodes,
+  type ExamEntryCode,
   fetchOnlineExamSubmissions,
   getChoiceDisplayLabel,
   getLiveQuizPublicState,
@@ -92,6 +94,8 @@ export function LiveQuizHostPanel({
   embeddedInUnifiedShell = false,
 }: LiveQuizHostPanelProps) {
   const [launchMode, setLaunchMode] = useState<OnlineExamMode>(preferredMode);
+  const [entryCodes, setEntryCodes] = useState<ExamEntryCode[]>([]);
+  const [isIssuingCodes, setIsIssuingCodes] = useState(false);
   const [activeSession, setActiveSession] = useState<OnlineExamSessionRecord | null>(null);
   const [isLocalFallback, setIsLocalFallback] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
@@ -290,7 +294,7 @@ export function LiveQuizHostPanel({
     }
 
     const matched = submissions
-      .filter((s) => Boolean(s.student_id))
+      .filter((s) => Boolean(s.student_id) && (activeSession.mode === 'live_quiz' || Boolean(s.submitted_at)))
       .map((s) => ({
         studentId: s.student_id!,
         score: computeEffectiveExamScore(
@@ -313,7 +317,7 @@ export function LiveQuizHostPanel({
     try {
       const ok = await onBatchSaveScores(matched, targetAssessmentId);
       if (ok) {
-        const syncedIds = submissions.filter((s) => Boolean(s.student_id)).map((s) => s.id);
+        const syncedIds = submissions.filter((s) => Boolean(s.student_id) && (activeSession.mode === 'live_quiz' || Boolean(s.submitted_at))).map((s) => s.id);
         await markSubmissionsSynced({
           workspaceId: session?.workspace?.id || '',
           sessionId: activeSession.id,
@@ -322,7 +326,7 @@ export function LiveQuizHostPanel({
           isLocalFallback,
         });
         setSubmissions((prev) =>
-          prev.map((s) => (s.student_id ? { ...s, synced_to_gradebook: true } : s)),
+          prev.map((s) => (syncedIds.includes(s.id) ? { ...s, synced_to_gradebook: true } : s)),
         );
         setToastMsg(`บันทึกคะแนนนักเรียน ${matched.length} คนลงสมุดคะแนนเรียบร้อยแล้ว!`);
       }
@@ -523,6 +527,17 @@ export function LiveQuizHostPanel({
           </button>
         </div>
       </div>
+
+      {activeSession && (activeSession.security_version || 1) >= 2 && <details className="exam-bento-card p-4">
+        <summary className="cursor-pointer font-semibold">รหัสเข้าสอบรายคน · แจกเป็นรายบุคคล</summary>
+        <p className="my-2 text-xs text-slate-600">PIN เป็นรหัสห้อง นักเรียนต้องใช้รหัสส่วนตัวอีกชั้น ห้ามส่งตารางรหัสทั้งห้องในกลุ่มสาธารณะ การออกใหม่จะเปลี่ยนเฉพาะรหัสที่ยังไม่ถูกใช้</p>
+        <button type="button" disabled={isIssuingCodes} className="rounded-xl bg-emerald-800 px-4 py-2 text-sm text-white" onClick={async () => {
+          setIsIssuingCodes(true);
+          try { setEntryCodes(await issueExamEntryCodes(activeSession.id)); } catch (error) { setToastMsg(error instanceof Error ? error.message : 'สร้างรหัสไม่สำเร็จ'); }
+          finally { setIsIssuingCodes(false); }
+        }}>{isIssuingCodes ? 'กำลังสร้าง…' : 'สร้าง / ออกรหัสส่วนตัวใหม่'}</button>
+        {entryCodes.length > 0 && <div className="mt-3 max-h-80 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">นักเรียน</th><th className="p-2">รหัสส่วนตัว</th></tr></thead><tbody>{entryCodes.map((entry) => <tr key={entry.student_id}><td className="p-2">{entry.student_code} · {entry.name}</td><td className="p-2 font-mono">{entry.entry_code || 'เข้าร่วมแล้ว'}</td></tr>)}</tbody></table></div>}
+      </details>}
 
       {toastMsg ? (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-900">

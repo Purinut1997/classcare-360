@@ -302,12 +302,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   // Default Initial Exam Configuration with LocalStorage Persistence
   const [config, setConfig] = useState<AnswerSheetConfig>(() => {
     try {
-      let savedDraft = localStorage.getItem(draftStorageKey);
-      if (!savedDraft && session?.profile?.id && session.workspace?.schoolName) {
-        const legacyRaw = localStorage.getItem(getOmrActiveDraftStorageKey());
-        const legacy = legacyRaw ? JSON.parse(legacyRaw) : null;
-        if (legacy?.teacherId === session.profile.id && legacy.schoolName === session.workspace.schoolName) savedDraft = legacyRaw;
-      }
+      const savedDraft = localStorage.getItem(draftStorageKey);
       if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
         if (parsed && typeof parsed.totalQuestions === 'number' && parsed.answerKeys) {
@@ -383,6 +378,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const hasMountedAutoSaveRef = useRef(false);
   const saveSeqRef = useRef(0);
   const [isCloudSynced, setIsCloudSynced] = useState(false);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
 
   // Automatically save any answer key or config updates to localStorage, Exam Bank & Cloud
@@ -429,7 +425,11 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
         }
       } else if (session?.profile?.id && isSupabaseReady) {
         saveCloudActiveDraft(config, session)
-          .catch(() => {})
+          .then(() => { setCloudSyncError(null); setIsCloudSynced(true); })
+          .catch((error) => {
+            setIsCloudSynced(false);
+            setCloudSyncError(error instanceof Error ? error.message : 'ซิงก์คลาวด์ไม่สำเร็จ ร่างในเครื่องยังอยู่');
+          })
           .finally(() => {
             if (seq === saveSeqRef.current) setAutoSaveStatus('saved');
           });
@@ -589,7 +589,10 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       }
 
       setIsCloudSynced(true);
+      setCloudSyncError(null);
     } catch (err) {
+      setIsCloudSynced(false);
+      setCloudSyncError(err instanceof Error ? err.message : 'ซิงก์คลาวด์ไม่สำเร็จ ร่างในเครื่องยังอยู่');
       console.warn('OMR cloud sync warning:', err);
     } finally {
       setIsSyncingCloud(false);
@@ -2335,6 +2338,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
               </div>
             </section>
           </div>
+
+          {cloudSyncError && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{cloudSyncError}</p>}
 
           {/* ROW 2: 4 Pastel Quick-Action Bento Cards (Same visual rhythm as TodayBentoDashboard!) */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">

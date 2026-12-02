@@ -95,6 +95,22 @@ const requiredMigrations = [
   '0087_dedupe_opening_balance_transactions.sql',
   '0088_superadmin_user_management.sql',
   '0089_superadmin_update_email_rpc.sql',
+  '0090_fix_superadmin_users_directory_and_hardening.sql',
+  '0091_superadmin_control_center_suite.sql',
+  '0092_module_maintenance_control.sql',
+  '0093_plan_access_matrix.sql',
+  '0094_ensure_storage_buckets_webp.sql',
+  '0095_allow_active_payment_qr_file_read.sql',
+  '0096_portal_full_experience_and_leave_requests.sql',
+  '0097_hybrid_exam_sessions_and_live_quiz.sql',
+  '0098_google_drive_byos_and_student_avatars.sql',
+  '0099_security_hardening_and_rls_lockdown.sql',
+  '0100_deep_defense_ai_vault_and_public_rate_limits.sql',
+  '0101_hybrid_exam_bonus_parity.sql',
+  '0102_omr_exam_bank_scaling_and_online_parity.sql',
+  '0103_atomic_savings_posting.sql',
+  '0104_secure_online_exam_participants.sql',
+  '0105_workspace_teacher_exam_drafts.sql',
 ];
 
 const requiredFunctions = [
@@ -102,6 +118,7 @@ const requiredFunctions = [
   'approve-payment-request',
   'dispatch-notification',
   'manage-telegram-account',
+  'scheduled-automation-cron',
   'superadmin-manage-users',
 ];
 

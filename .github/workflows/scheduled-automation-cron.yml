@@ -27,7 +27,14 @@ jobs:
     name: Invoke scheduled-automation-cron Edge Function
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - name: Determine scheduled job type
         id: resolve_job
         run: |
@@ -43,25 +50,5 @@ jobs:
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: |
-          set -euo pipefail
-          : "${SUPABASE_PROJECT_REF:?Add the SUPABASE_PROJECT_REF repository variable}"
-          : "${CRON_SECRET:?Add the CRON_SECRET repository secret}"
-
-          endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/scheduled-automation-cron"
-          # First evaluate early warning rules across all active workspaces
-          curl --fail-with-body -sS -X POST "$endpoint" \
-            -H "Content-Type: application/json" \
-            -H "x-cron-secret: ${CRON_SECRET}" \
-            -d '{"job":"early_warning"}'
-          echo ""
-
-          # Next run selected digest (or both on manual 'all')
-          selected_job="${{ steps.resolve_job.outputs.job }}"
-          if [ "$selected_job" != "early_warning" ]; then
-            curl --fail-with-body -sS -X POST "$endpoint" \
-              -H "Content-Type: application/json" \
-              -H "x-cron-secret: ${CRON_SECRET}" \
-              -d "{\"job\":\"${selected_job}\"}"
-            echo ""
-          fi
+          CRON_JOB: ${{ steps.resolve_job.outputs.job }}
+        run: node scripts/invoke-scheduled-cron.mjs
