@@ -1575,7 +1575,7 @@ export function ExamAuthoringStudio({
                               src={previewSrc}
                               alt={`ภาพประกอบข้อ ${q.number}`}
                               style={{ width: `${widthPct}%` }}
-                              className="block max-h-[340px] max-w-full rounded border border-[#e7ece5] object-contain"
+                              className="mx-auto block max-h-[340px] max-w-full rounded border border-[#e7ece5] object-contain"
                             />
                           ) : (
                             <div className="flex h-24 items-center justify-center gap-2 text-xs font-semibold text-[#6e7b73]">

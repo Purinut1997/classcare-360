@@ -181,11 +181,10 @@ export function buildQuestionPaperHtml(
   .q-head { display: grid; grid-template-columns: 7mm minmax(0, 1fr); break-after: avoid; font-weight: 700; }
   .q-prompt { white-space: pre-line; }
   .q-pts { font-weight: 400; font-size: 10pt; white-space: nowrap; margin-left: 1.5mm; }
-  .q-figure { margin: 2mm 0 2.5mm 7mm; break-inside: avoid; page-break-inside: avoid; }
-  .q-figure img { display: block; max-width: 100%; max-height: 92mm; height: auto; object-fit: contain; border-radius: 3px; border: 0.4pt solid #dce3dc; background: #fff; }
-  .question-list--two .q-figure { margin-left: 0; }
+  .q-figure { margin: 2mm 0 2.5mm; text-align: center; break-inside: avoid; page-break-inside: avoid; }
+  .q-figure img { display: block; margin: 0 auto; max-width: 100%; max-height: 92mm; height: auto; object-fit: contain; border-radius: 3px; border: 0.4pt solid #dce3dc; background: #fff; }
   .question-list--two .q-figure img { max-height: 58mm; }
-  .q-figure figcaption { margin-top: 1mm; font-size: 9.5pt; color: #475569; }
+  .q-figure figcaption { margin-top: 1mm; font-size: 9.5pt; color: #475569; text-align: center; }
   .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5mm 5mm; margin: 1mm 0 0 7mm; }
   .question-list--two .choices { column-gap: 3mm; }
   .question-list--two .choices--compact { grid-template-columns: repeat(auto-fit, minmax(14mm, 1fr)); column-gap: 2mm; }
