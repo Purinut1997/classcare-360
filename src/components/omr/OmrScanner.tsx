@@ -90,6 +90,7 @@ interface OmrScannerProps {
   activeClassroomId?: string | null;
   onSelectClassroom?: (classroomId: string) => void;
   studentsInActiveRoom?: StudentRosterItem[];
+  allWorkspaceStudents?: Array<StudentRosterItem & { classroom_id?: string | null }>;
   onCommitScoreEntry?: (studentId: string, score: number, assessmentId?: string) => Promise<boolean | void> | void;
   onEditConfig?: () => void;
   workspaceName?: string;
@@ -123,6 +124,7 @@ export function OmrScanner({
   activeClassroomId,
   onSelectClassroom,
   studentsInActiveRoom = [],
+  allWorkspaceStudents = [],
   onCommitScoreEntry,
   onEditConfig,
   savedTemplates = [],
@@ -175,6 +177,7 @@ export function OmrScanner({
   const setSessionResults = onResultsChange ?? setInternalResults;
 
   const [activeReviewResult, setActiveReviewResult] = useState<ScannedExamResult | null>(null);
+  const [allowMismatchOverride, setAllowMismatchOverride] = useState(false);
   const [activeDisplayHud, setActiveDisplayHud] = useState<ScannedExamResult | null>(null);
   const [selectedStudentForReview, setSelectedStudentForReview] = useState<string>('');
   const [instantSuccessBanner, setInstantSuccessBanner] = useState<string | null>(null);
@@ -256,6 +259,12 @@ export function OmrScanner({
 
   const activeAssessmentId =
     selectedAssessmentId !== undefined ? selectedAssessmentId : config.assessmentId ?? null;
+  const activeClassroomName =
+    classrooms.find((c) => c.id === activeClassroomId)?.name ||
+    config.roomName ||
+    (config.isUniversalRoom ? 'รวมทุกห้อง' : 'ยังไม่ระบุห้อง');
+  const activeUnit = (config.paperDetails?.unit || '').trim();
+  const linkedAssessmentGlobal = assessments.find((a) => a.id === activeAssessmentId) || null;
 
   const upsertScanResult = useCallback(
     (incoming: ScannedExamResult) => {
@@ -339,6 +348,7 @@ export function OmrScanner({
       }
       setAiFallbackMessage(null);
       setIsZoomingOverlay(false);
+      setAllowMismatchOverride(false);
       setSelectedStudentForReview(flaggedDuplicateResult.studentId || '');
       setActiveReviewResult(flaggedDuplicateResult);
     },
@@ -365,6 +375,11 @@ export function OmrScanner({
         recordingMode,
         targetStudentList: studentsInActiveRoom,
         orientation: scanOrientation,
+        activeClassroomId,
+        activeClassroomName,
+        allClassrooms: classrooms,
+        allWorkspaceStudents,
+        savedTemplates,
       });
 
       await handleScanResultObtained(result);
@@ -373,7 +388,20 @@ export function OmrScanner({
     } finally {
       setIsProcessing(false);
     }
-  }, [isProcessing, config, studentMode, recordingMode, studentsInActiveRoom, scanOrientation, handleScanResultObtained]);
+  }, [
+    isProcessing,
+    config,
+    studentMode,
+    recordingMode,
+    studentsInActiveRoom,
+    scanOrientation,
+    activeClassroomId,
+    activeClassroomName,
+    classrooms,
+    allWorkspaceStudents,
+    savedTemplates,
+    handleScanResultObtained,
+  ]);
 
   // Live 4-Corner Fiducial Overlay & Stability Auto-Capture Loop
   useEffect(() => {
@@ -507,6 +535,11 @@ export function OmrScanner({
                 recordingMode,
                 targetStudentList: studentsInActiveRoom,
                 orientation: scanOrientation,
+                activeClassroomId,
+                activeClassroomName,
+                allClassrooms: classrooms,
+                allWorkspaceStudents,
+                savedTemplates,
               });
               await handleScanResultObtained(res);
               URL.revokeObjectURL(objectUrl);
@@ -581,6 +614,11 @@ export function OmrScanner({
         recordingMode,
         targetStudentList: studentsInActiveRoom,
         orientation: scanOrientation,
+        activeClassroomId,
+        activeClassroomName,
+        allClassrooms: classrooms,
+        allWorkspaceStudents,
+        savedTemplates,
       });
 
       await handleScanResultObtained({ ...result, isSimulation: true, status: 'pending_review', flags: [...result.flags, 'ตัวอย่างทดสอบเท่านั้น จะไม่บันทึกลงสมุดคะแนน'] });
@@ -594,6 +632,9 @@ export function OmrScanner({
   // 5. Review & Confirm Submission
   const handleConfirmReview = async () => {
     if (!activeReviewResult) return;
+    if (activeReviewResult.sheetIdentity?.hasIdentityMismatch && !allowMismatchOverride) {
+      return;
+    }
 
     const finalStudentId = selectedStudentForReview || activeReviewResult.studentId;
     let resolvedStudentName = activeReviewResult.studentName;
@@ -614,6 +655,7 @@ export function OmrScanner({
       didSaveToGradebook = outcome !== false;
     }
 
+    const mismatchSet = new Set(activeReviewResult.sheetIdentity?.mismatchReasons || []);
     const updatedResult: ScannedExamResult = {
       ...activeReviewResult,
       studentId: finalStudentId,
@@ -621,7 +663,17 @@ export function OmrScanner({
       status: 'confirmed',
       isSavedToGradebook: didSaveToGradebook,
       savedAssessmentId: didSaveToGradebook ? activeAssessmentId : null,
-      flags: activeReviewResult.flags.filter((f) => !f.includes('สแกนซ้ำ')),
+      sheetIdentity:
+        activeReviewResult.sheetIdentity && allowMismatchOverride
+          ? {
+              ...activeReviewResult.sheetIdentity,
+              hasIdentityMismatch: false,
+              mismatchReasons: [],
+            }
+          : activeReviewResult.sheetIdentity,
+      flags: activeReviewResult.flags.filter(
+        (f) => !f.includes('สแกนซ้ำ') && !(allowMismatchOverride && mismatchSet.has(f)),
+      ),
     };
 
     if (soundEnabled) omrAudio.playSuccess();
@@ -897,6 +949,38 @@ export function OmrScanner({
         </div>
       </div>
       )}
+
+      {/* Active Grading Target Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#dce6dc] bg-[#f8fbf8] px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-black text-[#1c573d]">กำลังตรวจและบันทึกคะแนนเข้า:</span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-extrabold text-[#1f2924] ring-1 ring-[#dce3d7]">
+            ห้อง {activeClassroomName}
+          </span>
+          <span className="font-bold text-[#3f4b44]">
+            วิชา {config.subjectName || 'ยังไม่ระบุวิชา'}
+          </span>
+          <span className="text-[#8a978f]">·</span>
+          <span className="font-bold text-[#1f2924]">
+            {config.title || 'แบบทดสอบ'}
+            {activeUnit ? ` (${activeUnit})` : ''} · ชุด {config.examSet || '01'} · {config.totalQuestions} ข้อ
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 text-[11px] font-bold">
+          <span className="text-[#5c6861]">ปลายทาง ปพ.5:</span>
+          <span
+            className={`rounded-full px-2.5 py-0.5 font-extrabold ${
+              linkedAssessmentGlobal
+                ? 'bg-[#eaf5ef] text-[#1c573d]'
+                : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+            }`}
+          >
+            {linkedAssessmentGlobal
+              ? `${linkedAssessmentGlobal.title} (เต็ม ${linkedAssessmentGlobal.max_score})`
+              : 'ยังไม่ผูกช่องคะแนน'}
+          </span>
+        </div>
+      </div>
 
       {/* Gradebook Assessment Linking & Batch Sync Bar */}
       {recordingMode !== 'display_only' && (
@@ -1610,10 +1694,17 @@ export function OmrScanner({
                           {item.studentName}
                         </span>
                         {item.isSimulation ? (<span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-600">ตัวอย่างทดสอบ</span>) : item.isSavedToGradebook ? (
-                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black text-emerald-800">
+                          <span
+                            title={
+                              item.savedAssessmentId
+                                ? assessments.find((a) => a.id === item.savedAssessmentId)?.title
+                                : undefined
+                            }
+                            className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black text-emerald-800"
+                          >
                             ลง ปพ.5 แล้ว
                           </span>
-                        ) : item.studentId && recordingMode !== 'display_only' ? (
+                        ) : item.studentId && !item.sheetIdentity?.hasIdentityMismatch && recordingMode !== 'display_only' ? (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-800">
                             รอส่ง ปพ.5
                           </span>
@@ -1625,6 +1716,24 @@ export function OmrScanner({
                         <span>ผิด {item.incorrectCount}</span>
                         <span>•</span>
                         <span className="font-mono font-bold text-emerald-600">{item.percentage}%</span>
+                        {item.sheetIdentity?.classroomMismatch ? (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-black text-rose-800 border border-rose-300">
+                            ผิดห้อง ({item.sheetIdentity.detectedStudentClassroomName || item.sheetIdentity.detectedClassroomName || 'ห้องอื่น'})
+                          </span>
+                        ) : (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800 border border-emerald-200">
+                            ห้อง {item.sheetIdentity?.targetClassroomName || activeClassroomName}
+                          </span>
+                        )}
+                        {(item.sheetIdentity?.examMismatch || item.sheetIdentity?.questionCountMismatch) ? (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-black text-rose-800 border border-rose-300">
+                            ผิดชุดข้อสอบ!
+                          </span>
+                        ) : item.sheetIdentity?.targetUnit ? (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[9px] font-bold text-slate-700 border border-slate-200">
+                            {item.sheetIdentity.targetUnit}
+                          </span>
+                        ) : null}
                         {item.detectedExamSet && (
                           <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[9px] font-bold text-indigo-700 border border-indigo-200">
                             ชุด {item.detectedExamSet}
@@ -1681,6 +1790,7 @@ export function OmrScanner({
                         onClick={() => {
                           setAiFallbackMessage(null);
                           setIsZoomingOverlay(false);
+                          setAllowMismatchOverride(false);
                           setSelectedStudentForReview(item.studentId || '');
                           setActiveReviewResult(item);
                         }}
@@ -1728,7 +1838,133 @@ export function OmrScanner({
             </div>
 
             {/* Body Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {/* Mismatch Alert Card (cross-exam or cross-classroom guard) */}
+              {activeReviewResult.sheetIdentity?.hasIdentityMismatch && (() => {
+                const identity = activeReviewResult.sheetIdentity!;
+                const matchedTpl =
+                  identity.examMismatch && identity.detectedExamId
+                    ? savedTemplates.find((t) => t.id === identity.detectedExamId)
+                    : undefined;
+                const switchRoomId =
+                  identity.detectedStudentClassroomId || identity.detectedClassroomId || null;
+                const matchedRoom =
+                  identity.classroomMismatch && switchRoomId
+                    ? classrooms.find((c) => c.id === switchRoomId)
+                    : undefined;
+
+                return (
+                  <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle size={18} className="mt-0.5 shrink-0 text-rose-600" aria-hidden="true" />
+                      <div className="space-y-1">
+                        <h4 className="text-xs font-black text-rose-900">
+                          ตรวจพบกระดาษคำตอบไม่ตรงกับชุดข้อสอบหรือห้องที่เปิดตรวจ!
+                        </h4>
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px] font-bold text-rose-800">
+                          {identity.mismatchReasons.map((reason, idx) => (
+                            <li key={idx}>{reason}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {(matchedTpl && onSelectExamTemplate) || (matchedRoom && onSelectClassroom) ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {matchedTpl && onSelectExamTemplate ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectExamTemplate(matchedTpl);
+                              setActiveReviewResult(null);
+                              setAllowMismatchOverride(false);
+                            }}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-rose-700 px-3 text-[11px] font-black text-white shadow-xs hover:bg-rose-800"
+                          >
+                            <span>สลับไปเปิดข้อสอบ: {matchedTpl.title}</span>
+                          </button>
+                        ) : null}
+                        {matchedRoom && onSelectClassroom ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectClassroom(matchedRoom.id);
+                              setActiveReviewResult(null);
+                              setAllowMismatchOverride(false);
+                            }}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3 text-[11px] font-black text-rose-800 hover:bg-rose-100"
+                          >
+                            <span>สลับไปห้อง {matchedRoom.name}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-rose-200 bg-white/80 px-3 py-2 text-[11px] font-bold text-rose-900">
+                      <input
+                        type="checkbox"
+                        checked={allowMismatchOverride}
+                        onChange={(e) => setAllowMismatchOverride(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-rose-600"
+                      />
+                      <span>ฉันตรวจสอบแล้ว ยืนยันที่จะบันทึกกระดาษใบนี้เข้าห้อง/ข้อสอบปัจจุบัน</span>
+                    </label>
+                  </div>
+                );
+              })()}
+
+              {/* 4-Part Context Summary Grid */}
+              {(() => {
+                const identity = activeReviewResult.sheetIdentity;
+                const roomNameLabel = identity?.targetClassroomName || activeClassroomName;
+                const unitLabel = identity?.targetUnit || activeUnit;
+                const subjectLabel = identity?.targetSubjectName || config.subjectName || '-';
+                const setLabel = activeReviewResult.detectedExamSet || config.examSet || '01';
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 rounded-2xl border border-[#dce6dc] bg-[#f8fbf8] p-3 text-[11px]">
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] font-bold text-[#66736b] block">ห้องเรียนปลายทาง</span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="font-black text-[#1f2924]">{roomNameLabel}</span>
+                        {identity?.classroomMismatch ? (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-black text-rose-800">
+                            ไม่ตรงกับ QR
+                          </span>
+                        ) : identity?.sheetKind === 'universal_blank' ? (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-700">
+                            กระดาษอเนกประสงค์
+                          </span>
+                        ) : identity?.qrDetected ? (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-black text-emerald-800">
+                            QR ยืนยันตรงห้อง
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] font-bold text-[#66736b] block">วิชา &amp; หน่วย</span>
+                      <span className="font-black text-[#1f2924] block truncate">
+                        {subjectLabel}{unitLabel ? ` · ${unitLabel}` : ''}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] font-bold text-[#66736b] block">ข้อสอบ &amp; ชุด</span>
+                      <span className="font-black text-[#1f2924] block truncate">
+                        {config.title || '-'} · ชุด {setLabel} ({config.totalQuestions} ข้อ)
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] font-bold text-[#66736b] block">ปลายทาง ปพ.5</span>
+                      <span className={`font-black block truncate ${linkedAssessmentGlobal ? 'text-[#1c573d]' : 'text-amber-700'}`}>
+                        {linkedAssessmentGlobal
+                          ? `${linkedAssessmentGlobal.title} (เต็ม ${linkedAssessmentGlobal.max_score})`
+                          : 'ยังไม่ผูกช่องคะแนน (เก็บในประวัติเท่านั้น)'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Score & Student Match Banner */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-2xl bg-cyan-50/60 border border-cyan-100 p-4">
                 <div>
@@ -2029,9 +2265,18 @@ export function OmrScanner({
                     <button
                       type="button"
                       onClick={handleConfirmReview}
-                      disabled={!activeReviewResult.isSimulation && !examReadiness.ready}
-                      title={!examReadiness.ready ? examReadiness.issues.join(" · ") : undefined}
-                      className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-6 py-2.5 text-xs font-black text-white hover:bg-slate-800 shadow-sm"
+                      disabled={
+                        (!activeReviewResult.isSimulation && !examReadiness.ready) ||
+                        (Boolean(activeReviewResult.sheetIdentity?.hasIdentityMismatch) && !allowMismatchOverride)
+                      }
+                      title={
+                        activeReviewResult.sheetIdentity?.hasIdentityMismatch && !allowMismatchOverride
+                          ? activeReviewResult.sheetIdentity.mismatchReasons.join(' · ')
+                          : !examReadiness.ready
+                            ? examReadiness.issues.join(' · ')
+                            : undefined
+                      }
+                      className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-6 py-2.5 text-xs font-black text-white hover:bg-slate-800 shadow-sm disabled:opacity-45"
                     >
                       <Check size={14} />
                       {activeReviewResult.isSimulation

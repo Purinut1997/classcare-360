@@ -11,6 +11,7 @@ import type {
 } from '../types/omr';
 import { getCanonicalDimensions, getOmrSheetGeometry, getUnifiedSheetGeometry } from './omrGeometry';
 import { computeEffectiveExamScore } from './examReadiness';
+import { buildOmrQrPayload, evaluateScannedSheetIdentity } from './omrSheetIdentity';
 import {
   computeRowLocalAlignments,
   decodeSheetQr,
@@ -325,6 +326,24 @@ export async function analyzeAnswerSheetImage(
       last_name: string;
     }>;
     orientation?: OmrScanOrientation;
+    activeClassroomId?: string | null;
+    activeClassroomName?: string | null;
+    allClassrooms?: Array<{ id: string; name: string }>;
+    allWorkspaceStudents?: Array<{
+      id: string;
+      student_code: string;
+      first_name: string;
+      last_name: string;
+      classroom_id?: string | null;
+    }>;
+    savedTemplates?: Array<{
+      id: string;
+      title: string;
+      subjectName?: string;
+      roomName?: string;
+      classroomId?: string | null;
+      paperDetails?: { unit?: string };
+    }>;
   }
 ): Promise<ScannedExamResult> {
   const studentMode = options?.studentMode || 'classroom';
@@ -471,6 +490,31 @@ export async function analyzeAnswerSheetImage(
     studentName = `${matched.first_name} ${matched.last_name}`.trim();
   }
 
+  // Evaluate QR sheet identity & cross-room / cross-exam guards
+  const { identity: sheetIdentity, otherRoomStudent } = evaluateScannedSheetIdentity({
+    config,
+    qrParsed,
+    detectedExamSet: effectiveExamSet,
+    activeClassroomId: options?.activeClassroomId,
+    activeClassroomName: options?.activeClassroomName,
+    allClassrooms: options?.allClassrooms,
+    allWorkspaceStudents: options?.allWorkspaceStudents,
+    savedTemplates: options?.savedTemplates,
+    matchedStudentInActiveRoom: Boolean(studentId),
+  });
+
+  if (otherRoomStudent) {
+    studentId = null;
+    studentName = `${otherRoomStudent.name} (ห้อง ${otherRoomStudent.classroomName})`;
+  } else if (sheetIdentity.classroomMismatch) {
+    studentId = null;
+    if (studentRollNumber !== null) {
+      studentName = `เลขที่ ${String(studentRollNumber).padStart(2, '0')} (${sheetIdentity.detectedClassroomName || 'ห้องอื่น'})`;
+    } else {
+      studentName = `กระดาษจากห้อง ${sheetIdentity.detectedClassroomName || 'อื่น'}`;
+    }
+  }
+
   // Step 5: Per-row crumple/fold micro-alignment + Row-normalized adaptive contrast sampling
   const rowAlignments =
     imgData.length > 0 && perspectiveCorrected
@@ -570,14 +614,14 @@ export async function analyzeAnswerSheetImage(
       ? Math.round((marginConfidenceSum / geometry.answerRows.length) * (perspectiveCorrected ? 1 : 0.85) * 100) / 100
       : 0.9;
 
-  const flags: string[] = [];
+  const flags: string[] = [...sheetIdentity.mismatchReasons];
   if (!perspectiveCorrected) {
     flags.push('ตรวจจับมุมกระดาษ 4 มุมไม่ครบ ระบบอ่านจากกรอบตรง (แนะนำให้วางกระดาษให้เห็นเป้า 4 มุมชัดเจน หรือกดให้ AI Vision ช่วยอ่านซ้ำ)');
   }
   if (detectedExamSet && detectedExamSet !== (config.examSet || '01')) {
     flags.push(`ตรวจพบชุดข้อสอบอัตโนมัติ: ชุด ${detectedExamSet}`);
   }
-  if (!studentId && studentMode === 'classroom') {
+  if (!studentId && studentMode === 'classroom' && !sheetIdentity.classroomMismatch) {
     flags.push('ยังไม่สามารถจับคู่นักเรียนอัตโนมัติ กรุณาตรวจสอบเลขที่/รหัสหรือเลือกชื่อนักเรียน');
   }
   if (multipleCount > 0) flags.push(`พบการฝนเกิน 1 ตัวเลือก ${multipleCount} ข้อ`);
@@ -631,6 +675,7 @@ export async function analyzeAnswerSheetImage(
     crumpleAlignedRows,
     cornerQualityScore: warpResult.quadDetection.qualityScore,
     usedAiFallback: false,
+    sheetIdentity,
   };
 }
 
@@ -770,13 +815,10 @@ export function generateSyntheticFilledSheet(
 
   // QR Code
   if (config.showQrCode !== false) {
-    const qrPayload = JSON.stringify({
-      app: 'CC360',
-      id: config.id,
-      set: examSet,
-      tq: config.totalQuestions,
-      roll: rollNumber,
-      ...(options?.studentId ? { sid: options.studentId } : {}),
+    const qrPayload = buildOmrQrPayload(config, {
+      examSet,
+      studentId: options?.studentId,
+      rollNumber,
     });
     drawQrSyncOnCanvas(ctx, qrPayload, qrBox.x, qrBox.y, qrBox.width);
   }

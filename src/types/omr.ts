@@ -131,6 +131,34 @@ export interface ScannedAnswerDetail {
   flag?: 'multiple' | 'blank' | 'faint' | 'ok' | 'bonus';
 }
 
+export interface ScannedSheetIdentity {
+  sheetKind: 'exam_linked' | 'universal_blank';
+  qrDetected: boolean;
+  detectedExamId?: string | null;
+  detectedExamTitle?: string | null;
+  detectedUnit?: string | null;
+  detectedSubjectName?: string | null;
+  detectedExamSet?: string | null;
+  detectedTotalQuestions?: number | null;
+  detectedClassroomId?: string | null;
+  detectedClassroomName?: string | null;
+  detectedStudentClassroomId?: string | null;
+  detectedStudentClassroomName?: string | null;
+  detectedOtherRoomStudentName?: string | null;
+  isUniversalRoomSheet?: boolean;
+  examMismatch: boolean;
+  questionCountMismatch: boolean;
+  classroomMismatch: boolean;
+  hasIdentityMismatch: boolean;
+  mismatchReasons: string[];
+  targetExamId: string;
+  targetExamTitle: string;
+  targetUnit: string;
+  targetSubjectName: string;
+  targetClassroomId: string | null;
+  targetClassroomName: string;
+}
+
 export interface ScannedExamResult {
   id: string;
   scannedAt: string;
@@ -165,6 +193,7 @@ export interface ScannedExamResult {
   usedAiFallback?: boolean;
   isSimulation?: boolean; // Synthetic test sheets must never be written to the gradebook.
   savedAssessmentId?: string | null;
+  sheetIdentity?: ScannedSheetIdentity;
 }
 
 export interface ItemAnalysisStat {

@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import type { AnswerSheetConfig, AnswerSheetThemeColor } from '../../types/omr';
 import { CHOICE_KEYS_ABCD, getChoiceLabel } from '../../lib/omrEngine';
 import { getUnifiedSheetGeometry } from '../../lib/omrGeometry';
+import { buildOmrQrPayload } from '../../lib/omrSheetIdentity';
 
 export interface PrintableStudentTarget {
   id: string;
@@ -88,21 +89,13 @@ function SingleAnswerSheetSvg({
 
   const qrPath = useMemo(() => {
     if (config.showQrCode === false) return '';
-    const payload = JSON.stringify({
-      app: 'CC360',
-      id: config.id || 'draft',
-      set: examSet,
-      tq: config.totalQuestions,
-      ...(prefilledStudent
-        ? {
-            sid: prefilledStudent.id,
-            ...(rollNum !== null ? { roll: rollNum } : {}),
-            ...(prefilledStudent.student_code ? { code: prefilledStudent.student_code } : {}),
-          }
-        : {}),
+    const payload = buildOmrQrPayload(config, {
+      examSet,
+      studentId: prefilledStudent?.id,
+      rollNumber: rollNum,
     });
     return buildQrSvgPath(payload, geometry.qrBox.x, geometry.qrBox.y, geometry.qrBox.width).d;
-  }, [config.showQrCode, config.id, config.totalQuestions, examSet, prefilledStudent, rollNum, geometry.qrBox]);
+  }, [config, examSet, prefilledStudent?.id, rollNum, geometry.qrBox]);
 
   // Partition answerRows by column for drawing column boxes & headers
   const columnGroups = useMemo(() => {
@@ -121,6 +114,11 @@ function SingleAnswerSheetSvg({
   const gridLeft = 44;
   const colWidth = 912 / geometry.answerCols;
   const isBlank = Boolean(config.blankHeader);
+  const unitLabel = !isBlank && config.paperDetails?.unit?.trim()
+    ? config.paperDetails.unit.trim()
+    : '';
+  const unitPart =
+    unitLabel && !(config.title || '').includes(unitLabel) ? ` • ${unitLabel}` : '';
   const effectiveSchool = isBlank
     ? (config.schoolName || '').trim()
     : config.schoolName || schoolName || 'ClassCare 360 School';
@@ -209,8 +207,8 @@ function SingleAnswerSheetSvg({
         {truncateText(
           isBlank
             ? 'วิชา .....................................  เรื่อง ...................................'
-            : `วิชา: ${config.subjectName || '-'} • ${
-                config.isUniversalRoom ? 'รวมทุกห้อง' : config.roomName || 'ห้องเรียน'
+            : `วิชา: ${config.subjectName || '-'}${unitPart} • ${
+                config.isUniversalRoom && !prefilledStudent ? 'รวมทุกห้อง' : config.roomName || 'ห้องเรียน'
               } (เทอม ${config.term || '1'}/${config.academicYear || '2568'})`,
           isHalf ? 46 : 52,
         )}

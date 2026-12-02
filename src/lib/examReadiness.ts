@@ -130,7 +130,7 @@ export function getExamReadiness(config: AnswerSheetConfig) {
 }
 
 export function canAutoSaveOmrResult(result: ScannedExamResult, hasAssessment: boolean, ready: boolean) {
-  return Number.isFinite(result.totalScore) && Number.isFinite(result.maxScore) && result.maxScore > 0 && result.totalScore >= 0 && result.totalScore <= result.maxScore && !result.isSimulation && ready && hasAssessment && Boolean(result.studentId) && result.status !== 'flagged' && result.flags.length === 0 && Number.isFinite(result.confidence) && result.confidence >= .8;
+  return Number.isFinite(result.totalScore) && Number.isFinite(result.maxScore) && result.maxScore > 0 && result.totalScore >= 0 && result.totalScore <= result.maxScore && !result.isSimulation && ready && hasAssessment && Boolean(result.studentId) && !result.sheetIdentity?.hasIdentityMismatch && result.status !== 'flagged' && result.flags.length === 0 && Number.isFinite(result.confidence) && result.confidence >= .8;
 }
 
 /** Reject incomplete AI output instead of silently inventing questions or answers. */

@@ -1187,6 +1187,12 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
     const studentName = student ? `${student.first_name} ${student.last_name}` : studentId;
     const effectiveAssessmentId = assessmentId || validSelectedAssessmentId || null;
 
+    if (selectedClassroomId && student?.classroom_id && student.classroom_id !== selectedClassroomId) {
+      setToastMessage(`ไม่สามารถบันทึกคะแนนได้: ${studentName} ไม่ได้อยู่ในห้องเรียนที่เลือกอยู่`);
+      setTimeout(() => setToastMessage(null), 4000);
+      return false;
+    }
+
     if (!session || !session.workspace?.id || isDemoSession(session) || !isSupabaseReady || !supabase) {
       setToastMessage(
         `บันทึกคะแนน ${studentName} (${roundedScore}/${config.totalScore} คะแนน) เรียบร้อยแล้ว`
@@ -1266,6 +1272,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       if (
         r.studentId &&
         (!selectedClassroomId || activeRoomStudentIds.has(r.studentId)) &&
+        !r.sheetIdentity?.hasIdentityMismatch &&
         !r.isSimulation &&
         r.status === 'confirmed' &&
         !latestByStudent.has(r.studentId)
@@ -2783,6 +2790,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                   activeClassroomId={selectedClassroomId}
                   onSelectClassroom={handleSelectClassroom}
                   studentsInActiveRoom={activeStudents}
+                  allWorkspaceStudents={students}
                   onCommitScoreEntry={handleCommitScoreEntry}
                   onEditConfig={() => {
                     setStudioInitialMode('quick_key');
