@@ -1,3 +1,4 @@
+import { postSavingsEntries, type SavingsPostEntry } from '../../lib/savingsPosting';
 import { useLocalDraft } from '../../hooks/useLocalDraft';
 import { DraftRecoveryNotice } from '../../components/shared/DraftRecoveryNotice';
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
@@ -291,6 +292,22 @@ export function SavingsPage({ session }: SavingsPageProps) {
     if (allowed.has(draft.selectedStudentId)) setSelectedStudentId(draft.selectedStudentId);
   }, !isLoading && Boolean(classroomId));
 
+  async function postEntries(entries: SavingsPostEntry[]) {
+    if (!session.workspace) throw new Error('กรุณาเลือกโรงเรียนก่อน');
+    const result = await postSavingsEntries<SavingsAccountRow, SavingsTransactionRow>(session.workspace.id, session.profile.id, entries);
+    setAccounts((current) => {
+      const merged = new Map(current.map((account) => [account.id, account]));
+      result.accounts.forEach((account) => merged.set(account.id, account));
+      return [...merged.values()];
+    });
+    setTransactions((current) => {
+      const merged = new Map(current.map((tx) => [tx.id, tx]));
+      result.transactions.forEach((tx) => merged.set(tx.id, tx));
+      return [...merged.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    });
+    return result;
+  }
+
   const accountByStudent = useMemo(() => new Map(accounts.map((account) => [account.student_id, account])), [accounts]);
 
   const filteredStudents = useMemo(() => {
@@ -320,6 +337,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
     () =>
       transactions.filter(
         (transaction) =>
+          !transaction.metadata?.voided_at &&
           transaction.metadata?.correction_role !== 'reversal' &&
           (!transaction.metadata?.correction_id || !transactions.some((t) => t.id === transaction.metadata?.correction_id)),
       ),
@@ -494,67 +512,10 @@ export function SavingsPage({ session }: SavingsPageProps) {
 
       const nextClassrooms = (classroomRows || []) as ClassroomRow[];
       const nextStudents = (studentRows || []) as StudentRow[];
-      let nextAccounts = (accountRows || []) as SavingsAccountRow[];
+      const nextAccounts = (accountRows || []) as SavingsAccountRow[];
       const nextTransactions = (transactionRows || []) as SavingsTransactionRow[];
 
-      // Auto-heal accounts whose DB balance dropped their opening_balance (strictly guarded when full history is loaded)
-      if (nextTransactions.length < 2000 && nextAccounts.length > 0) {
-        const studentById = new Map(nextStudents.map((s) => [s.id, s]));
-        const txIdSet = new Set(nextTransactions.map((t) => t.id));
-        const repairs: Array<{ accountId: string; repairedBalance: number }> = [];
-
-        nextAccounts.forEach((acc) => {
-          const st = studentById.get(acc.student_id);
-          const opening = Number(acc.metadata?.opening_balance || 0);
-          const rawBal = Number(acc.balance || 0);
-          if (!st || opening <= 0 || rawBal >= opening) return;
-
-          let regularNet = 0;
-          let regularWithdrawals = 0;
-          nextTransactions.forEach((tx) => {
-            if (tx.student_id !== acc.student_id) return;
-            if (tx.metadata?.correction_role === 'reversal') return;
-            if (tx.metadata?.correction_id && txIdSet.has(String(tx.metadata.correction_id))) return;
-            const isOp =
-              tx.transaction_type === 'adjustment' ||
-              Boolean(tx.metadata?.is_opening_balance) ||
-              (typeof tx.note === 'string' && (tx.note.includes('ยอดยกมา') || tx.note.includes('เปิดบัญชีต้นงวด')));
-            if (isOp) return;
-
-            const amt = Number(tx.amount || 0);
-            if (tx.transaction_type === 'withdrawal') {
-              regularWithdrawals += amt;
-              regularNet -= amt;
-            } else if (tx.transaction_type === 'deposit') {
-              regularNet += amt;
-            }
-          });
-
-          const expectedBalance = Math.max(0, opening + regularNet);
-          if (regularWithdrawals === 0 && Math.abs(rawBal + opening - expectedBalance) < 0.01) {
-            repairs.push({ accountId: acc.id, repairedBalance: expectedBalance });
-          }
-        });
-
-        if (repairs.length > 0 && supabase && session.workspace) {
-          const client = supabase;
-          const wsId = session.workspace.id;
-          const repairMap = new Map(repairs.map((r) => [r.accountId, r.repairedBalance]));
-          nextAccounts = nextAccounts.map((acc) =>
-            repairMap.has(acc.id) ? { ...acc, balance: repairMap.get(acc.id)! } : acc,
-          );
-          await Promise.all(
-            repairs.map(({ accountId, repairedBalance }) =>
-              client
-                .from('savings_accounts')
-                .update({ balance: repairedBalance })
-                .eq('id', accountId)
-                .eq('workspace_id', wsId),
-            ),
-          );
-        }
-      }
-
+      // Reading a page must never rewrite balances from a partial client-side ledger.
       if (!isMounted) return;
 
       const initialScope = getTeacherClassroomScope(session, nextClassrooms);
@@ -612,7 +573,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
       return;
     }
 
-    if (!supabase || !session.workspace || isDemoSession(session)) {
+    if (isDemoSession(session)) {
       const accountId = currentAccount?.id || `demo-saving-account-${Date.now()}`;
       const transaction: SavingsTransactionRow = {
         account_id: accountId,
@@ -643,71 +604,12 @@ export function SavingsPage({ session }: SavingsPageProps) {
       return;
     }
 
-    const { data: accountData, error: accountError } = await supabase
-      .from('savings_accounts')
-      .upsert(
-        {
-          balance: nextBalance,
-          status: 'active',
-          student_id: selectedStudent.id,
-          workspace_id: session.workspace.id,
-        },
-        { onConflict: 'workspace_id,student_id' },
-      )
-      .select('id,student_id,balance,status')
-      .single();
-
-    if (accountError) {
-      setNotice(accountError.message);
-      setIsSubmitting(false);
-      return;
-    }
-
-    const account = accountData as SavingsAccountRow;
-    const { data: transactionData, error: transactionError } = await supabase
-      .from('savings_transactions')
-      .insert({
-        account_id: account.id,
-        amount,
-        note: form.note.trim() || null,
-        recorded_by: session.profile.id,
-        student_id: selectedStudent.id,
-        transaction_date: form.transactionDate,
-        transaction_type: form.transactionType,
-        workspace_id: session.workspace.id,
-      })
-      .select('id,workspace_id,account_id,student_id,transaction_type,amount,transaction_date,note,recorded_by,created_at')
-      .single();
-
-    if (transactionError) {
-      setNotice(transactionError.message);
-      setIsSubmitting(false);
-      return;
-    }
-
-    setAccounts((current) => {
-      const hasAccount = current.some((item) => item.id === account.id);
-      if (!hasAccount) return [...current, account];
-      return current.map((item) => (item.id === account.id ? account : item));
-    });
-    const transaction = transactionData as SavingsTransactionRow;
-    await writeAuditLog(session, {
-      action: 'savings_transaction.created',
-      entityId: transaction.id,
-      entityTable: 'savings_transactions',
-      metadata: {
-        amount: transaction.amount,
-        balance_after: account.balance,
-        student_id: transaction.student_id,
-        transaction_type: transaction.transaction_type,
-      },
-      riskLevel: transaction.transaction_type === 'withdrawal' ? 'normal' : 'low',
-      source: 'savings_center',
-    });
-    setTransactions((current) => [transaction, ...current]);
-    savingsDraft.clear();
-    setNotice('บันทึกเงินออมแล้ว');
-    setIsSubmitting(false);
+    try {
+      const posting = await postEntries([{ student_id: selectedStudent.id, amount, transaction_type: form.transactionType === 'adjustment' ? 'opening' : form.transactionType, transaction_date: form.transactionDate, note: form.note.trim() || null }]);
+      savingsDraft.clear();
+      setNotice(posting.replayed ? 'รายการก่อนหน้านี้บันทึกไว้แล้ว ระบบไม่ได้เพิ่มรายการซ้ำ กรุณาตรวจยอดก่อนทำรายการใหม่' : 'บันทึกเงินออมแล้ว');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'บันทึกไม่สำเร็จ'); }
+    finally { setIsSubmitting(false); }
   }
 
   async function handleCorrectSavingsTransaction(event: FormEvent<HTMLFormElement>) {
@@ -853,7 +755,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
     let totalDeposited = 0;
 
     try {
-      if (!supabase || !session.workspace || isDemoSession(session)) {
+      if (isDemoSession(session)) {
         const newTransactions: SavingsTransactionRow[] = [];
         setAccounts((current) => {
           const updated = [...current];
@@ -900,68 +802,11 @@ export function SavingsPage({ session }: SavingsPageProps) {
         return;
       }
 
-      // Supabase
-      const newTransactions: SavingsTransactionRow[] = [];
-      const updatedAccounts: SavingsAccountRow[] = [];
-
-      for (const stId of studentIdsToSave) {
-        const amount = draftDeposits[stId] || 0;
-        totalDeposited += amount;
-        const currentAcc = accountByStudent.get(stId);
-        const nextBalance = (currentAcc?.balance || 0) + amount;
-
-        const { data: accData, error: accError } = await supabase
-          .from('savings_accounts')
-          .upsert(
-            {
-              balance: nextBalance,
-              status: 'active',
-              student_id: stId,
-              workspace_id: session.workspace.id,
-              metadata: currentAcc?.metadata || null,
-            },
-            { onConflict: 'workspace_id,student_id' }
-          )
-          .select('id,student_id,balance,status,metadata')
-          .single();
-
-        if (accError) throw accError;
-        const savedAcc = accData as SavingsAccountRow;
-        updatedAccounts.push(savedAcc);
-
-        const { data: txData, error: txError } = await supabase
-          .from('savings_transactions')
-          .insert({
-            account_id: savedAcc.id,
-            amount,
-            note: 'ฝากประจำวัน (บันทึกด่วน)',
-            recorded_by: session.profile.id,
-            student_id: stId,
-            transaction_date: today,
-            transaction_type: 'deposit',
-            workspace_id: session.workspace.id,
-          })
-          .select('id,workspace_id,account_id,student_id,transaction_type,amount,transaction_date,note,recorded_by,created_at')
-          .single();
-
-        if (txError) throw txError;
-        newTransactions.push(txData as SavingsTransactionRow);
-      }
-
-      setAccounts((current) => {
-        const next = [...current];
-        updatedAccounts.forEach((acc) => {
-          const idx = next.findIndex((a) => a.id === acc.id);
-          if (idx >= 0) next[idx] = acc;
-          else next.push(acc);
-        });
-        return next;
-      });
-
-      setTransactions((current) => [...newTransactions, ...current]);
+      const posting = await postEntries(studentIdsToSave.map((studentId) => ({ student_id: studentId, amount: draftDeposits[studentId], transaction_type: 'deposit', transaction_date: today, note: 'ฝากประจำวัน (บันทึกด่วน)' })));
+      totalDeposited = studentIdsToSave.reduce((sum, id) => sum + draftDeposits[id], 0);
       setDraftDeposits({});
-        savingsDraft.clear();
-      setNotice(`บันทึกเงินออมประจำวันสำเร็จ (${studentIdsToSave.length} คน รวม ${formatBaht(totalDeposited)} ฿)`);
+      savingsDraft.clear();
+      setNotice(posting.replayed ? 'รายการก่อนหน้านี้บันทึกไว้แล้ว ระบบไม่ได้เพิ่มรายการซ้ำ กรุณาตรวจยอดก่อนทำรายการใหม่' : `บันทึกเงินออมประจำวันสำเร็จ (${studentIdsToSave.length} คน รวม ${formatBaht(totalDeposited)} ฿)`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setNotice(`บันทึกเงินออมไม่สำเร็จ: ${msg}`);
@@ -989,7 +834,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
     setNotice(null);
 
     try {
-      if (!supabase || !session.workspace || isDemoSession(session)) {
+      if (isDemoSession(session)) {
         const accountId = currentAccount?.id || `demo-saving-account-${sheetStudent.id}`;
         const transaction: SavingsTransactionRow = {
           account_id: accountId,
@@ -1000,7 +845,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
           recorded_by: session.profile.id,
           student_id: sheetStudent.id,
           transaction_date: getTodayDate(),
-          transaction_type: sheetForm.transactionType,
+          transaction_type: sheetForm.transactionType === 'withdrawal' ? 'withdrawal' : 'deposit',
           workspace_id: session.workspace?.id || 'demo-workspace',
         };
         setAccounts((current) => {
@@ -1016,51 +861,9 @@ export function SavingsPage({ session }: SavingsPageProps) {
         return;
       }
 
-      const { data: accountData, error: accountError } = await supabase
-        .from('savings_accounts')
-        .upsert(
-          {
-            balance: nextBalance,
-            status: 'active',
-            student_id: sheetStudent.id,
-            workspace_id: session.workspace.id,
-          },
-          { onConflict: 'workspace_id,student_id' }
-        )
-        .select('id,student_id,balance,status')
-        .single();
-      if (accountError) throw accountError;
-
-      const account = accountData as SavingsAccountRow;
-      const { data: transactionData, error: transactionError } = await supabase
-        .from('savings_transactions')
-        .insert({
-          account_id: account.id,
-          amount,
-          note: sheetForm.note.trim() || null,
-          recorded_by: session.profile.id,
-          student_id: sheetStudent.id,
-          transaction_date: getTodayDate(),
-          transaction_type: sheetForm.transactionType,
-          workspace_id: session.workspace.id,
-        })
-        .select('id,workspace_id,account_id,student_id,transaction_type,amount,transaction_date,note,recorded_by,created_at')
-        .single();
-      if (transactionError) throw transactionError;
-
-      const savedTransaction = transactionData as SavingsTransactionRow;
-      setAccounts((current) => {
-        const idx = current.findIndex((a) => a.id === account.id);
-        if (idx >= 0) {
-          const next = [...current];
-          next[idx] = account;
-          return next;
-        }
-        return [...current, account];
-      });
-      setTransactions((current) => [savedTransaction, ...current]);
+      const posting = await postEntries([{ student_id: sheetStudent.id, amount, transaction_type: sheetForm.transactionType === 'withdrawal' ? 'withdrawal' : 'deposit', transaction_date: getTodayDate(), note: sheetForm.note.trim() || null }]);
       setSheetStudent(null);
-      setNotice(`บันทึก${sheetForm.transactionType === 'withdrawal' ? 'ถอนเงิน' : 'ฝากเงิน'}ให้น้อง${sheetStudent.nickname || sheetStudent.first_name}สำเร็จ`);
+      setNotice(posting.replayed ? 'รายการก่อนหน้านี้บันทึกไว้แล้ว ระบบไม่ได้เพิ่มรายการซ้ำ กรุณาตรวจยอดก่อนทำรายการใหม่' : `บันทึก${sheetForm.transactionType === 'withdrawal' ? 'ถอนเงิน' : 'ฝากเงิน'}ให้น้อง${sheetStudent.nickname || sheetStudent.first_name}สำเร็จ`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setNotice(`เกิดข้อผิดพลาด: ${msg}`);
@@ -1186,82 +989,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
         return;
       }
 
-      for (const u of updates) {
-        const currentAcc = accountByStudent.get(u.studentId);
-        const oldOpening = Number(currentAcc?.metadata?.opening_balance || 0);
-        const studentActiveTxs = activeTransactions.filter((tx) => tx.student_id === u.studentId);
-        const hasExistingOpeningTx = studentActiveTxs.some((tx) => isOpeningTx(tx));
-        const regularNet = studentActiveTxs
-          .filter((tx) => !isOpeningTx(tx))
-          .reduce((sum, tx) => sum + (tx.transaction_type === 'withdrawal' ? -Number(tx.amount || 0) : Number(tx.amount || 0)), 0);
-
-        const nextBalance =
-          transactions.length < 2000
-            ? Math.max(0, u.openingAmount + regularNet)
-            : Math.max(0, (currentAcc?.balance || 0) - oldOpening + u.openingAmount);
-
-        if (
-          currentAcc &&
-          oldOpening === u.openingAmount &&
-          Math.abs(Number(currentAcc.balance || 0) - nextBalance) < 0.01 &&
-          hasExistingOpeningTx
-        ) {
-          continue;
-        }
-
-        const { data: savedAcc, error: accErr } = await supabase
-          .from('savings_accounts')
-          .upsert(
-            {
-              balance: nextBalance,
-              status: 'active',
-              student_id: u.studentId,
-              workspace_id: session.workspace.id,
-              metadata: {
-                opening_balance: u.openingAmount,
-                source_grade: batchSourceGrade,
-                opening_date: batchOpeningDate,
-              },
-            },
-            { onConflict: 'workspace_id,student_id' }
-          )
-          .select('id,student_id,balance,status,metadata')
-          .single();
-
-        if (accErr) throw accErr;
-
-        // Only insert an opening balance adjustment entry once (never duplicate on re-save)
-        if (u.openingAmount > 0 && !hasExistingOpeningTx) {
-          const { data: savedTx, error: txErr } = await supabase
-            .from('savings_transactions')
-            .insert({
-              account_id: savedAcc.id,
-              amount: u.openingAmount,
-              note: `ยอดยกมาจากชั้น ${batchSourceGrade || 'ก่อนหน้า'} (เปิดบัญชีต้นงวด)`,
-              recorded_by: session.profile.id,
-              student_id: u.studentId,
-              transaction_date: batchOpeningDate,
-              transaction_type: 'adjustment',
-              workspace_id: session.workspace.id,
-              metadata: {
-                is_opening_balance: true,
-                source_grade: batchSourceGrade,
-              },
-            })
-            .select('id,workspace_id,account_id,student_id,transaction_type,amount,transaction_date,note,recorded_by,created_at,metadata')
-            .single();
-
-          if (!txErr && savedTx) {
-            setTransactions((curr) => [savedTx as SavingsTransactionRow, ...curr]);
-          }
-        }
-
-        setAccounts((curr) => {
-          const hasAcc = curr.some((a) => a.id === savedAcc.id);
-          if (!hasAcc) return [...curr, savedAcc as SavingsAccountRow];
-          return curr.map((a) => (a.id === savedAcc.id ? (savedAcc as SavingsAccountRow) : a));
-        });
-      }
+      const posting = await postEntries(updates.map((entry) => ({ student_id: entry.studentId, amount: entry.openingAmount, transaction_type: 'opening', transaction_date: batchOpeningDate, source_grade: batchSourceGrade, note: `ยอดยกมาจากชั้น ${batchSourceGrade || 'ก่อนหน้า'}` })));
 
       await writeAuditLog(session, {
         action: 'savings_batch_opening_balance.saved',
@@ -1278,7 +1006,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
       });
 
       const totalSum = updates.reduce((s, u) => s + u.openingAmount, 0);
-      setNotice(`บันทึกยอดยกมาสำเร็จ (${updates.length} คน รวมทั้งสิ้น ${formatBaht(totalSum)} ฿)`);
+      setNotice(posting.replayed ? 'รายการก่อนหน้านี้บันทึกไว้แล้ว ระบบไม่ได้เพิ่มรายการซ้ำ กรุณาตรวจยอดก่อนทำรายการใหม่' : `บันทึกยอดยกมาสำเร็จ (${updates.length} คน รวมทั้งสิ้น ${formatBaht(totalSum)} ฿)`);
       setIsBatchOpeningModalOpen(false);
     } catch (err: any) {
       setNotice(err?.message || 'บันทึกยอดยกมาไม่สำเร็จ');

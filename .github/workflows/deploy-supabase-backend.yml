@@ -77,7 +77,6 @@ jobs:
           supabase functions deploy google-drive-bridge --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
 
       - name: Deploy core & admin edge functions
-        continue-on-error: true
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}

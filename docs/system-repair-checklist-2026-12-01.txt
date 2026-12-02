@@ -1,0 +1,125 @@
+ClassCare 360 — แผนแก้ไขและเช็คลิสต์
+เริ่ม 1 ธันวาคม 2569 / ปรับปรุง 2 ธันวาคม 2569
+ขอบเขต: ปัญหา 8 กลุ่มจาก audit ของ commit 3fba83b
+สัญลักษณ์: [x] แก้ในโค้ด/ผ่านการตรวจที่ระบุ  [ ] ยังไม่ผ่าน/ยังไม่ได้ทำ
+สถานะรวม: ชุดแก้ไขผ่าน build และ regression tests; จัดส่งผ่าน branch codex/system-safety-repairs และ Draft PR
+ยังไม่ติดตั้งฐานจริง และยังไม่ merge เข้า main: ต้องติดตั้ง backend ก่อน frontend
+
+ลำดับการทำงาน
+1. ป้องกันความผิดพลาดของยอดเงินและการปลอมตัวเข้าสอบก่อน (ข้อ 1–2)
+2. แยกร่างและรักษาบริบทการนำทาง (ข้อ 3–4)
+3. เพิ่มการทดสอบและทำให้ CI แสดงข้อผิดพลาดตามจริง (ข้อ 5–6)
+4. ตั้งค่า Backup/Cron, ทดสอบกู้คืน แล้วจึงติดตั้งและทดสอบระบบจริง (ข้อ 7–8)
+
+1. เงินออม — โค้ดและการทดสอบจำลองผ่าน; การติดตั้งจริงยังค้าง
+[x] RPC post_savings_entries บันทึกยอดและธุรกรรมใน transaction เดียว
+[x] ใช้ยอดล่าสุดจากฐานข้อมูลและ FOR UPDATE; ล็อกนักเรียนตามลำดับเดียวกัน
+[x] ตรวจ workspace, capability และสิทธิ์ของนักเรียนแต่ละคน
+[x] คำขอเดิมหลัง timeout ใช้ UUID เดิม ไม่ฝากซ้ำ; payload ไม่ตรงถูกปฏิเสธ
+[x] รายคน รายห้อง และยอดยกมาใช้ RPC เดียว; ไม่มี fallback ไปเขียนสองคำขอ
+[x] ถอนเกินยอด ข้ามโรงเรียน และรายการผิดหนึ่งรายการทำให้ rollback ทั้งชุด
+[x] ยกเลิก auto-heal ที่เขียนทับยอดเพียงเปิดหน้าเว็บ
+[x] การเชื่อมต่อขาดในบัญชีจริงไม่สลับไปบันทึกเงินแบบ demo
+[x] ทดสอบฝาก ถอน ยอดยกมา 10→5→0 สิทธิ์ว่าง และการ retry หลัง timeout
+[ ] ทดสอบหลาย connection พร้อมกันบน PostgreSQL/Supabase staging (PGlite ใช้ connection เดียว)
+[ ] ติดตั้ง 0103 แล้วทดสอบบัญชีครูหลายสิทธิ์และการล็อกงวดจริง
+[ ] หลังผู้ใช้เปลี่ยนเป็นเวอร์ชันใหม่ครบ จัดรอบ contract ปิดช่องเขียน balance โดยตรงจาก client เก่า
+    ขณะนี้ client เก่ายังเขียนแบบเดิมได้เพื่อรักษา backward compatibility
+
+2. สอบออนไลน์ — โค้ดและการทดสอบจำลองผ่าน; rollout ยังค้าง
+[x] รอบใหม่ที่เปิดด้วย client ใหม่ระบุ security_version=2
+[x] ครูออก/หมุนรหัสเข้าร่วมรายคน; แจกเป็นรายบุคคล ไม่เผยแพร่พร้อม PIN ในกลุ่ม
+[x] PIN อย่างเดียวไม่สามารถเขียนคำตอบในรอบ version 2
+[x] ใช้ participant token และชื่อ/นักเรียนจากฐานจริง; ไม่เชื่อ student_id/name ที่ส่งเอง
+[x] ตรวจโรงเรียน ห้อง สถานะนักเรียน สถานะรอบ และเวลาหมดอายุ
+[x] คำนวณคะแนนบนเซิร์ฟเวอร์ ไม่รับ live_points จาก browser
+    แต้ม version 2 = คะแนนที่ตรวจได้ × 1,000; ไม่มีโบนัสความเร็วที่คำนวณใน browser
+[x] ล็อกคำตอบควิซที่ส่งแล้วและปิดการส่งข้อที่ยังไม่เปิด/เฉลยแล้ว
+[x] สอบมือถือส่งจริงครั้งเดียว; retry คำตอบเดิมคืนผลเดิม แก้คำตอบหลังส่งไม่ได้
+[x] ป้องกันการขอคะแนนแบบยังไม่ finalize รวมถึงพารามิเตอร์ null
+[x] รหัสนักเรียนซ้ำ/ว่างไม่ทำให้คำตอบของคนละคนทับกัน
+[x] ซ่อน roster ของรอบใหม่ และไม่ให้ public live RPC อ่านผลสอบมือถือ
+[x] ฟังก์ชันตรวจคะแนนภายในไม่เปิด execute ให้ anon/authenticated
+[x] แสดงข้อผิดพลาดส่งคำตอบบนหน้าสอบ แทนการเงียบ/เก็บผลจริงปลอมไว้ในเครื่อง
+[x] ลงสมุดคะแนนมือถือเฉพาะรายการส่งแล้ว และทำเครื่องหมาย sync เฉพาะ ID ที่บันทึกสำเร็จ
+[ ] ทดสอบครู–นักเรียนผ่าน browser จริง รวมการออกโค้ด เข้าใหม่ ส่ง และลงสมุดคะแนน
+[ ] ตรวจรอบ version 1 ที่ยังเปิดก่อน rollout และแจ้งครูให้เปิดรอบใหม่
+    รักษา RPC เก่าและ default=1 ให้ client เดิมใช้ระยะเปลี่ยนผ่าน
+    รอบเก่าใช้ได้ไม่เกิน 24 ชั่วโมงนับจากสร้าง และไม่เกิน deadline 24 ชั่วโมงหลังติดตั้ง migration
+    client เก่าจึงสร้างรอบ legacy ใช้ต่อไปไม่สิ้นสุดไม่ได้ แต่ยังยืนยันตัวตนด้วย PIN/ชื่อแบบเดิมในช่วงผ่อนผัน
+[ ] หลัง rollout ครบ เปลี่ยน default=2 และถอดทางเก่าใน migration แยก
+
+3. ร่างข้อสอบคลาวด์
+[x] เพิ่ม teacher_exam_drafts แยก workspace_id + profile_id พร้อม RLS เจ้าของและ capability
+[x] ทดสอบครูอีกคน/โรงเรียนอีกแห่งมองไม่เห็นร่างในฐานจำลอง
+[x] ไม่อ่าน/เขียน profiles.metadata.omr_active_draft ที่ไม่ระบุ workspace อีก
+[x] ไม่ย้ายร่างเก่าโดยเทียบเพียงชื่อโรงเรียน; เก็บร่างเก่าไว้โดยไม่แก้ทับ
+[x] local draft ใช้ key เดียวกับ editor ที่ระบุโรงเรียนและครู; remount editor เมื่อเปลี่ยนโรงเรียน/บัญชี ป้องกันร่างเก่าติดไปบริบทใหม่
+[x] คลาวด์ล้มเหลวแสดงสถานะเตือนและรักษาร่างในเครื่อง
+[ ] ทดสอบสองอุปกรณ์และการสลับโรงเรียนในบัญชีจริง
+    การเขียนพร้อมกันหลายอุปกรณ์ยังเป็น last-write-wins ไม่ใช่ระบบรวมการแก้ไข
+
+4. ลิงก์และความเสถียรหน้าเอกสาร
+[x] TermAttendanceHeatmap และ SuperadminHealthCenter ใช้ ContextLink
+[x] Navigation regression ผ่าน 60 source files
+[x] ย้าย Hooks ปพ.5 และ ปพ.6 ไว้ก่อน early return ป้องกัน hook order เปลี่ยนเมื่อโหลดนักเรียน
+[ ] ตรวจหน้าเอกสารกับข้อมูลจริงและการเปลี่ยนห้องใน browser
+
+5. การทดสอบ
+[x] เปลี่ยน guard regex ข้อสอบที่แพ้การจัดบรรทัดเป็น parse AST และทดสอบพฤติกรรมเงื่อนไขจริง
+[x] npm run check:exam-workflow
+[x] npm run check:classroom-workflow
+[x] npm run check:database-safety (frontend retry + PostgreSQL fixture migrations 0103–0105)
+[x] npm run check:cron (mock HTTP/provider errors; ไม่ส่ง Telegram จริง)
+[x] CI=true npm run check:deploy: 133/133 checks; เป็นการตรวจไฟล์/การตั้งค่า ไม่ใช่ยืนยัน schema บน production
+[x] npm run build: TypeScript + Vite ผ่าน
+[x] ตรวจ YAML ของทุก workflow และ git diff --check ผ่าน
+
+6. CI และ lint
+[x] แยก matrix lint/build/tests/readiness, fail-fast=false ให้เห็นผลทุกชุด
+[x] เอา continue-on-error ออกจากขั้น deploy core functions เพื่อไม่รายงานสำเร็จเมื่อติดตั้งไม่ครบ
+[x] แก้ rules-of-hooks 4 errors จากสองหน้าเอกสาร
+[ ] npm run lint ทั้งระบบยังไม่ผ่าน: 276 errors, 36 warnings (เดิม 280 errors)
+    รายการละเอียด: docs/system-lint-backlog-2026-12-02.txt
+    168 unused-vars / 86 explicit-any / 15 empty blocks / 4 prefer-const /
+    2 useless escapes / 1 empty-object-type
+    ไม่ปิดกฎหรือซ่อนข้อผิดพลาดเพื่อทำ CI ให้เขียว
+[ ] รัน CI บน GitHub หลัง push และแก้ lint backlog ตามไฟล์ พร้อม build/tests ต่อชุด
+
+7. Backup / Cron — โค้ดตรวจข้อผิดพลาดดีขึ้น แต่ระบบจริงยังไม่พร้อม
+[x] ตรวจชื่อ GitHub secrets ล่าสุด 2 ธันวาคม 2569 โดยไม่อ่าน/แสดงค่าความลับ
+[x] Backup ตรวจ secrets ก่อนติดตั้งเครื่องมือ และล้าง plaintext snapshot ด้วย EXIT trap แม้ upload ล้มเหลว
+[x] Cron runner ถือว่า digestsFailed > 0 เป็นงานล้มเหลว แม้ HTTP 200 และไม่พิมพ์ credential/เนื้อหารายงาน
+[x] ทดสอบ cron runner กรณี key หาย HTTP 403 provider ล้มเหลว และส่งสำเร็จด้วย mock
+[ ] เติม GitHub secrets ที่ยังไม่มี:
+    - SUPABASE_DB_URL (session pooler URL ของฐานต้นทาง)
+    - SUPABASE_URL
+    - R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+    - BACKUP_AGE_RECIPIENT (public encryption recipient)
+    - CRON_SECRET (ต้องตรงกับค่าใน Supabase function secrets)
+    SUPABASE_SERVICE_ROLE_KEY และ SUPABASE_DB_PASSWORD มีชื่ออยู่แล้ว; ไม่ได้เปลี่ยนค่า
+[ ] รัน Backup สำเร็จ ตรวจ archive + checksum บน private R2
+[ ] สร้าง recovery project แยก แล้วตั้ง SUPABASE_RECOVERY_DB_URL, SUPABASE_RECOVERY_URL,
+    SUPABASE_RECOVERY_SERVICE_ROLE_KEY และ BACKUP_AGE_IDENTITY ใน environment ที่จำกัดสิทธิ์
+[ ] ทดลอง restore ลง recovery project เท่านั้น ตรวจจำนวนข้อมูล ความสัมพันธ์ RLS และไฟล์ Storage
+[ ] ตั้ง CRON_SECRET ฝั่ง GitHub/Supabase ให้ตรง และ deploy scheduled-automation-cron
+[ ] ทดลองเฉพาะโรงเรียน/ห้องทดสอบที่เลือกและตรวจ delivery log; ไม่สั่งส่งทุกโรงเรียนระหว่างตรวจ
+    ขณะนี้ยังไม่มีหลักฐานว่า Backup/Cron สำเร็จจริง จึงยังรับรองการสำรองอัตโนมัติไม่ได้
+
+8. ขั้นตอนก่อนติดตั้งจริง (ห้ามสลับลำดับ)
+[ ] ทำข้อ 6–7 ที่จำเป็นให้ผ่านและยืนยัน backup ที่กู้คืนได้ก่อน
+[ ] ตรวจ pending migration history ไม่ให้ replay migration ข้อมูลเก่าที่เคยรันแล้ว
+[ ] ติดตั้ง migrations 0103, 0104, 0105 ฝั่ง backend ก่อน frontend (Expand)
+[ ] ทดสอบสิทธิ์ teacher_owner, teacher_member, viewer, guardian/student กับสองโรงเรียนบน staging
+[ ] ทดสอบหลาย connection: ฝาก/ถอนพร้อมกันและเปิดข้อ/ส่งคำตอบพร้อมกัน
+[ ] เผยแพร่ frontend หลัง backend พร้อม และเปิดรอบสอบใหม่ทดสอบแบบ version 2
+[ ] ติดตาม error/delivery logs และทดสอบ smoke โดยไม่สร้างรายการเงินจริง/คำตอบปลอมในห้องจริง
+[ ] ระบุ commit ที่ deploy จริงและตรวจว่าเว็บใช้ commit นั้น
+
+Rollback / ข้อควรระวัง
+- migrations เพิ่มตาราง/คอลัมน์เท่านั้น ไม่มี DROP/RENAME ข้อมูลโรงเรียน
+- ไม่ลบตาราง/คอลัมน์ใหม่เมื่อย้อน frontend; เก็บธุรกรรมและ audit ไว้
+- เมื่อ frontend ใหม่ยังไม่พบ RPC เงินออม ระบบหยุดบันทึกพร้อมข้อความชัดเจน ไม่ fallback ไปเขียนสองคำขอ
+- ร่างคลาวด์ไม่พร้อมยังใช้ร่างในเครื่อง; ไม่ดึงร่างที่ไม่รู้โรงเรียนมาปน
+- อย่าย้อน frontend เก่าหลังเปิดรอบสอบ version 2 โดยไม่มีหน้าครูที่จัดการ personal codes
+- ไม่เปลี่ยนรหัสฐานข้อมูล ไม่ทำ seed ไม่กู้คืนทับ production และไม่แตะไฟล์ globals-MacBook Air ของผู้ใช้

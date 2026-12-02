@@ -15,7 +15,9 @@
     "check:navigation": "node scripts/check-navigation-context.mjs",
     "check:supabase": "node scripts/check-supabase-connection.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "check:database-safety": "node scripts/check-savings-posting.mjs && node scripts/check-savings-database.mjs && node scripts/check-exam-database.mjs",
+    "check:cron": "node scripts/check-cron-runner.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",
@@ -44,6 +46,7 @@
     "globals": "^15.14.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
-    "typescript-eslint": "^8.18.1"
+    "typescript-eslint": "^8.18.1",
+    "@electric-sql/pglite": "0.6.1"
   }
 }

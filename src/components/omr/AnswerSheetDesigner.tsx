@@ -544,6 +544,7 @@ export function AnswerSheetDesigner({
       ...config,
       id: template.id,
       title: template.title,
+      paperDetails: template.paperDetails,
       subjectName: template.subjectName,
       subjectCode: template.subjectCode,
       subjectSource: template.subjectSource,

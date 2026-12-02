@@ -27,8 +27,31 @@ assert.throws(()=>parseAiExamQuestions([generated],2));
 // Integration guards: simulated sheets cannot pass the review or batch gradebook paths.
 const scanner=fs.readFileSync('src/components/omr/OmrScanner.tsx','utf8');
 const page=fs.readFileSync('src/pages/app/OmrAssessmentPage.tsx','utf8');
-assert.match(scanner,/onCommitScoreEntry && !activeReviewResult.isSimulation/);
-assert.match(page,/r.studentId && !r.isSimulation && r.status === 'confirmed'/);
+// Parse and execute the actual guards so whitespace and extra room checks remain valid.
+function guard(source, includes, bindings) {
+  const file = ts.createSourceFile('component.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let condition;
+  function visit(node) {
+    if (ts.isIfStatement(node) && includes.every((part) => node.expression.getText(file).includes(part))) condition = node.expression.getText(file);
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  assert.ok(condition, `Missing integration guard: ${includes.join(', ')}`);
+  return Function(...Object.keys(bindings), `return Boolean(${condition})`)(...Object.values(bindings));
+}
+for (const isSimulation of [true, false]) {
+  assert.equal(guard(scanner, ['onCommitScoreEntry', '!activeReviewResult.isSimulation'], {
+    finalStudentId: 's1', onCommitScoreEntry: () => {}, activeReviewResult: { isSimulation },
+  }), !isSimulation);
+  assert.equal(guard(page, ['!r.isSimulation', 'latestByStudent.has'], {
+    r: { studentId: 's1', isSimulation, status: 'confirmed' }, selectedClassroomId: 'room1',
+    activeRoomStudentIds: new Set(['s1']), latestByStudent: new Map(),
+  }), !isSimulation);
+}
+assert.equal(guard(page, ['!r.isSimulation', 'latestByStudent.has'], {
+  r: { studentId: 'other-room', status: 'confirmed' }, selectedClassroomId: 'room1',
+  activeRoomStudentIds: new Set(['s1']), latestByStudent: new Map(),
+}), false);
 assert.match(scanner,/Boolean\(r.isSimulation\) === Boolean\(incoming.isSimulation\)/);
 assert.match(page,/questions: template.questions \|\| \[\]/);
 console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, and simulation gradebook isolation');

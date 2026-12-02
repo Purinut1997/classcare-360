@@ -1,0 +1,375 @@
+ClassCare 360 — lint backlog 2 ธันวาคม 2569
+ผลจาก npm run lint: 276 errors / 36 warnings
+ยังไม่ปิดกฎ lint; CI จะคงสถานะไม่ผ่านจนแก้ครบ
+
+src/components/academic/AcademicSubjectsModal.tsx
+  322:19 [no-empty] Empty block statement.
+  361:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  394:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  482:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  503:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  552:35 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  601:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  1029:98 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/components/academic/OfficialAcademicDocumentsModal.tsx
+  2:23 [@typescript-eslint/no-unused-vars] 'Link' is defined but never used.
+  4:3 [@typescript-eslint/no-unused-vars] 'FileText' is defined but never used.
+  8:3 [@typescript-eslint/no-unused-vars] 'Download' is defined but never used.
+  11:3 [@typescript-eslint/no-unused-vars] 'Calendar' is defined but never used.
+  15:3 [@typescript-eslint/no-unused-vars] 'Copy' is defined but never used.
+  25:3 [@typescript-eslint/no-unused-vars] 'Check' is defined but never used.
+  42:10 [@typescript-eslint/no-unused-vars] 'P5_MASTER_DATA' is defined but never used.
+  66:3 [@typescript-eslint/no-unused-vars] 'term' is assigned a value but never used.
+  68:3 [@typescript-eslint/no-unused-vars] 'initialStudentId' is defined but never used.
+  101:44 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  104:10 [@typescript-eslint/no-unused-vars] 'certType' is assigned a value but never used.
+  104:20 [@typescript-eslint/no-unused-vars] 'setCertType' is assigned a value but never used.
+  106:22 [@typescript-eslint/no-unused-vars] 'setCertNumber' is assigned a value but never used.
+  107:23 [@typescript-eslint/no-unused-vars] 'setCertPurpose' is assigned a value but never used.
+  145:44 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  265:50 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  353:14 [@typescript-eslint/no-unused-vars] 'err' is defined but never used.
+  413:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/components/academic/TermClosingWizardModal.tsx
+  4:3 [@typescript-eslint/no-unused-vars] 'Unlock' is defined but never used.
+  8:3 [@typescript-eslint/no-unused-vars] 'ArrowRight' is defined but never used.
+  10:3 [@typescript-eslint/no-unused-vars] 'GraduationCap' is defined but never used.
+  11:3 [@typescript-eslint/no-unused-vars] 'Users' is defined but never used.
+  13:3 [@typescript-eslint/no-unused-vars] 'RefreshCw' is defined but never used.
+  14:3 [@typescript-eslint/no-unused-vars] 'Sparkles' is defined but never used.
+  15:3 [@typescript-eslint/no-unused-vars] 'Calendar' is defined but never used.
+  17:3 [@typescript-eslint/no-unused-vars] 'Printer' is defined but never used.
+  18:3 [@typescript-eslint/no-unused-vars] 'FileCheck' is defined but never used.
+  26:3 [@typescript-eslint/no-unused-vars] 'NEXT_GRADE_LEVEL_MAP' is defined but never used.
+  301:46 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  791:71 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  801:75 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/components/academic/UniversalPhorPhor5Viewer.tsx
+  58:21 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/components/academic/UniversalPhorPhor6Viewer.tsx
+  1:35 [@typescript-eslint/no-unused-vars] 'useMemo' is defined but never used.
+  2:85 [@typescript-eslint/no-unused-vars] 'Heart' is defined but never used.
+  2:92 [@typescript-eslint/no-unused-vars] 'Clock' is defined but never used.
+  2:99 [@typescript-eslint/no-unused-vars] 'Award' is defined but never used.
+  2:106 [@typescript-eslint/no-unused-vars] 'Users' is defined but never used.
+  8:3 [@typescript-eslint/no-unused-vars] 'calculateOBECGrade' is defined but never used.
+  52:10 [@typescript-eslint/no-unused-vars] 'isBatchPrintMode' is assigned a value but never used.
+  52:28 [@typescript-eslint/no-unused-vars] 'setIsBatchPrintMode' is assigned a value but never used.
+
+src/components/attendance/AttendanceOcrModal.tsx
+  119:70 [@typescript-eslint/no-unused-vars] 'idx' is defined but never used.
+
+src/components/dashboard/ClassroomAnalyticsCharts.tsx
+  2:3 [@typescript-eslint/no-unused-vars] 'Activity' is defined but never used.
+  3:3 [@typescript-eslint/no-unused-vars] 'AlertTriangle' is defined but never used.
+  10:3 [@typescript-eslint/no-unused-vars] 'Scale' is defined but never used.
+  15:3 [@typescript-eslint/no-unused-vars] 'Utensils' is defined but never used.
+  16:3 [@typescript-eslint/no-unused-vars] 'Zap' is defined but never used.
+
+src/components/dashboard/DailyStatsSummary.tsx
+  650:9 [@typescript-eslint/no-unused-vars] 'absentToday' is assigned a value but never used.
+
+src/components/dashboard/DashboardMiniCalendar.tsx
+  362:19 [@typescript-eslint/no-unused-vars] 'isSpanMiddle' is assigned a value but never used.
+
+src/components/dashboard/EasyShortcutHub.tsx
+  150:18 [@typescript-eslint/no-unused-vars] '_classroomName' is assigned a value but never used.
+  151:15 [@typescript-eslint/no-unused-vars] '_isHomeroom' is assigned a value but never used.
+  152:12 [@typescript-eslint/no-unused-vars] '_session' is defined but never used.
+
+src/components/dashboard/OnboardingRoadmapCard.tsx
+  10:3 [@typescript-eslint/no-unused-vars] 'FileText' is defined but never used.
+
+src/components/duty/DailyInspectionModal.tsx
+  3:3 [@typescript-eslint/no-unused-vars] 'AlertCircle' is defined but never used.
+  11:3 [@typescript-eslint/no-unused-vars] 'UserCheck' is defined but never used.
+  12:3 [@typescript-eslint/no-unused-vars] 'Users' is defined but never used.
+  203:48 [@typescript-eslint/no-unused-vars] 'idx' is defined but never used.
+
+src/components/duty/DutyPosterModal.tsx
+  42:3 [@typescript-eslint/no-unused-vars] 'students' is defined but never used.
+
+src/components/duty/DutyScheduleView.tsx
+  1:10 [@typescript-eslint/no-unused-vars] 'useMemo' is defined but never used.
+  4:3 [@typescript-eslint/no-unused-vars] 'CalendarDays' is defined but never used.
+  14:3 [@typescript-eslint/no-unused-vars] 'RotateCcw' is defined but never used.
+  18:3 [@typescript-eslint/no-unused-vars] 'UserPlus' is defined but never used.
+  50:3 [@typescript-eslint/no-unused-vars] 'tasks' is defined but never used.
+
+src/components/schedule/ScheduleOcrModal.tsx
+  17:3 [@typescript-eslint/no-unused-vars] 'ZoomIn' is defined but never used.
+
+src/components/scores/RubricAndQuizModal.tsx
+  15:3 [@typescript-eslint/no-unused-vars] 'HelpCircle' is defined but never used.
+  40:8 [@typescript-eslint/no-unused-vars] 'ExamIndicatorQuota' is defined but never used.
+  102:22 [@typescript-eslint/no-unused-vars] 'setExamTopics' is assigned a value but never used.
+
+src/components/scores/ScoreOcrModal.tsx
+  7:3 [@typescript-eslint/no-unused-vars] 'CheckCircle2' is defined but never used.
+  21:8 [@typescript-eslint/no-unused-vars] 'ParsedScoreStudent' is defined but never used.
+
+src/components/support/SupportChat.tsx
+  10:3 [@typescript-eslint/no-unused-vars] 'AlertCircle' is defined but never used.
+  11:3 [@typescript-eslint/no-unused-vars] 'ArrowLeft' is defined but never used.
+  17:3 [@typescript-eslint/no-unused-vars] 'CheckCircle2' is defined but never used.
+  19:3 [@typescript-eslint/no-unused-vars] 'Clock3' is defined but never used.
+  28:3 [@typescript-eslint/no-unused-vars] 'MessageSquare' is defined but never used.
+  55:8 [@typescript-eslint/no-unused-vars] 'PromptChip' is defined but never used.
+  200:13 [no-empty] Empty block statement.
+  208:13 [no-empty] Empty block statement.
+  223:13 [no-empty] Empty block statement.
+  231:13 [no-empty] Empty block statement.
+  381:20 [@typescript-eslint/no-unused-vars] 'setPriority' is assigned a value but never used.
+  673:17 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  697:64 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  724:54 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  759:17 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/components/system/NexusAuroraLoader.tsx
+  443:13 [no-empty] Empty block statement.
+
+src/components/workspace/WorkspaceAiSettingsCard.tsx
+  21:3 [@typescript-eslint/no-unused-vars] 'AVAILABLE_GEMINI_MODELS' is defined but never used.
+  92:17 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  112:17 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/data/p5MasterTemplate.ts
+  937:15 [no-empty] Empty block statement.
+  1199:128 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  1256:21 [no-empty] Empty block statement.
+  1259:21 [no-empty] Empty block statement.
+  1289:21 [no-empty] Empty block statement.
+  1342:25 [no-empty] Empty block statement.
+  1390:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/lib/academicPrintService.ts
+  75:17 [no-empty] Empty block statement.
+  209:17 [no-empty] Empty block statement.
+
+src/lib/aiVisionService.ts
+  3:41 [@typescript-eslint/no-unused-vars] 'OBEC_CURRICULUM_DATABASE' is defined but never used.
+  840:31 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  993:20 [@typescript-eslint/no-unused-vars] 'gradeLevel' is assigned a value but never used.
+  993:111 [@typescript-eslint/no-unused-vars] 'bloom' is assigned a value but never used.
+  1732:20 [@typescript-eslint/no-unused-vars] 'gradeLevel' is assigned a value but never used.
+  1878:5 [@typescript-eslint/no-unused-vars] 'topicsCovered' is assigned a value but never used.
+  2082:11 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  2116:33 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  2123:35 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  2239:35 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  2330:34 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  2527:36 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/lib/excelReport.ts
+  19:9 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  34:57 [no-useless-escape] Unnecessary escape character: \/.
+  56:45 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  63:64 [no-useless-escape] Unnecessary escape character: \[.
+  196:13 [@typescript-eslint/no-unused-vars] 'sigRow' is assigned a value but never used.
+
+src/lib/geminiClient.ts
+  246:9 [@typescript-eslint/no-unused-vars] 'isAuto' is assigned a value but never used.
+  248:7 [prefer-const] 'endpoint' is never reassigned. Use 'const' instead.
+  319:11 [prefer-const] 'fallbackCandidates' is never reassigned. Use 'const' instead.
+  450:7 [prefer-const] 'endpoint' is never reassigned. Use 'const' instead.
+  567:7 [prefer-const] 'endpoint' is never reassigned. Use 'const' instead.
+  672:15 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  789:17 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/lib/obecAcademicEngine.ts
+  427:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  460:55 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  489:39 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  528:67 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  531:61 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  534:41 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  534:67 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  537:53 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  538:25 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  549:23 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  551:53 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  560:42 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  568:44 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  608:50 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  621:54 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  623:33 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  683:64 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  695:44 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  696:49 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  744:49 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  758:33 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  759:33 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  888:44 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  891:45 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  893:33 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  894:33 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/lib/scheduleSettings.ts
+  415:32 [@typescript-eslint/no-unused-vars] '_subject' is assigned a value but never used.
+
+src/lib/schoolContextService.ts
+  8:8 [@typescript-eslint/no-unused-vars] 'ScheduleSettings' is defined but never used.
+  371:57 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  377:47 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  379:11 [@typescript-eslint/no-unused-vars] 'dutyAssignments' is assigned a value but never used.
+  481:28 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  501:49 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  540:57 [@typescript-eslint/no-unused-vars] 'idx' is defined but never used.
+  554:56 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  620:43 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  632:46 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  647:51 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  671:41 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  841:42 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  864:47 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  872:46 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/lib/teacherClassrooms.ts
+  52:11 [no-empty] Empty block statement.
+
+src/lib/thaiHolidays.ts
+  18:9 [@typescript-eslint/no-unused-vars] 'pad' is assigned a value but never used.
+
+src/pages/app/AcademicHubPage.tsx
+  3:3 [@typescript-eslint/no-unused-vars] 'AlertTriangle' is defined but never used.
+  6:3 [@typescript-eslint/no-unused-vars] 'CalendarCheck' is defined but never used.
+  8:3 [@typescript-eslint/no-unused-vars] 'ChevronRight' is defined but never used.
+  10:3 [@typescript-eslint/no-unused-vars] 'Database' is defined but never used.
+  12:3 [@typescript-eslint/no-unused-vars] 'ExternalLink' is defined but never used.
+  13:3 [@typescript-eslint/no-unused-vars] 'FileCheck' is defined but never used.
+  16:3 [@typescript-eslint/no-unused-vars] 'Filter' is defined but never used.
+  18:3 [@typescript-eslint/no-unused-vars] 'HelpCircle' is defined but never used.
+  24:3 [@typescript-eslint/no-unused-vars] 'Sparkles' is defined but never used.
+  33:3 [@typescript-eslint/no-unused-vars] 'P5_MASTER_DATA' is defined but never used.
+  36:3 [@typescript-eslint/no-unused-vars] 'syncP5MasterDataToWorkspace' is defined but never used.
+  83:24 [@typescript-eslint/no-unused-vars] 'setSelectedYear' is assigned a value but never used.
+  301:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  316:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/pages/app/AttendancePage.tsx
+  30:3 [@typescript-eslint/no-unused-vars] 'Smile' is defined but never used.
+  67:80 [@typescript-eslint/no-unused-vars] 'autoRealignAllStudentsToCorrectRooms' is defined but never used.
+  228:7 [@typescript-eslint/no-unused-vars] 'NOTE_ROTATIONS' is assigned a value but never used.
+  562:23 [@typescript-eslint/no-unused-vars] 'setScopeFilter' is assigned a value but never used.
+
+src/pages/app/AutomationCenterPage.tsx
+  4:22 [@typescript-eslint/no-unused-vars] 'Play' is defined but never used.
+  5:44 [@typescript-eslint/no-unused-vars] 'Filter' is defined but never used.
+  6:48 [@typescript-eslint/no-unused-vars] 'Activity' is defined but never used.
+  7:3 [@typescript-eslint/no-unused-vars] 'ExternalLink' is defined but never used.
+  7:17 [@typescript-eslint/no-unused-vars] 'Calendar' is defined but never used.
+  7:27 [@typescript-eslint/no-unused-vars] 'Check' is defined but never used.
+
+src/pages/app/BehaviorPage.tsx
+  210:23 [@typescript-eslint/no-unused-vars] 'setScopeFilter' is assigned a value but never used.
+
+src/pages/app/ClassroomOperationsPage.tsx
+  4:3 [@typescript-eslint/no-unused-vars] 'AlertCircle' is defined but never used.
+  7:3 [@typescript-eslint/no-unused-vars] 'Building2' is defined but never used.
+  13:3 [@typescript-eslint/no-unused-vars] 'ChevronRight' is defined but never used.
+  578:12 [@typescript-eslint/no-unused-vars] 'openPrintDialog' is defined but never used.
+  1518:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  1609:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  1704:9 [@typescript-eslint/no-unused-vars] 'modeTab' is assigned a value but never used.
+  2653:10 [@typescript-eslint/no-unused-vars] 'dutyStatusStyle' is defined but never used.
+  2662:10 [@typescript-eslint/no-unused-vars] 'dutyStatusLabel' is defined but never used.
+  2665:10 [@typescript-eslint/no-unused-vars] 'DutySummary' is defined but never used.
+  3107:3 [@typescript-eslint/no-unused-vars] 'onPrepare' is defined but never used.
+  3110:3 [@typescript-eslint/no-unused-vars] 'studentCount' is defined but never used.
+  3112:3 [@typescript-eslint/no-unused-vars] 'transitions' is defined but never used.
+  3113:3 [@typescript-eslint/no-unused-vars] 'onTransition' is defined but never used.
+  3207:32 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/pages/app/DesirableCharacteristicsPage.tsx
+  10:3 [@typescript-eslint/no-unused-vars] 'Filter' is defined but never used.
+  12:3 [@typescript-eslint/no-unused-vars] 'HelpCircle' is defined but never used.
+  16:3 [@typescript-eslint/no-unused-vars] 'Printer' is defined but never used.
+  19:3 [@typescript-eslint/no-unused-vars] 'Search' is defined but never used.
+  22:3 [@typescript-eslint/no-unused-vars] 'UserCheck' is defined but never used.
+  31:10 [@typescript-eslint/no-unused-vars] 'getClassroomScopeBadge' is defined but never used.
+  131:23 [@typescript-eslint/no-unused-vars] 'setSearchQuery' is assigned a value but never used.
+  132:22 [@typescript-eslint/no-unused-vars] 'setFilterMode' is assigned a value but never used.
+  273:46 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  727:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  843:35 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  907:9 [@typescript-eslint/no-unused-vars] 'hasDirtyRecords' is assigned a value but never used.
+  1042:60 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/pages/app/ImportExportPage.tsx
+  8:3 [@typescript-eslint/no-unused-vars] 'Check' is defined but never used.
+  18:3 [@typescript-eslint/no-unused-vars] 'Info' is defined but never used.
+  39:32 [@typescript-eslint/no-unused-vars] 'getWorkspaceLimitErrorMessage' is defined but never used.
+  490:9 [@typescript-eslint/no-unused-vars] 'selectedStudentsCanDelete' is assigned a value but never used.
+  2927:54 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/pages/app/NotificationsPage.tsx
+  60:11 [@typescript-eslint/no-empty-object-type] An interface declaring no members is equivalent to its supertype.
+
+src/pages/app/ReportsPage.tsx
+  18:3 [@typescript-eslint/no-unused-vars] 'LayoutList' is defined but never used.
+  26:3 [@typescript-eslint/no-unused-vars] 'Sparkles' is defined but never used.
+  46:3 [@typescript-eslint/no-unused-vars] 'formatThaiOfficialDate' is defined but never used.
+  177:20 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  372:7 [@typescript-eslint/no-unused-vars] 'statusLabels' is assigned a value but never used.
+  765:10 [@typescript-eslint/no-unused-vars] 'formatBaht' is defined but never used.
+
+src/pages/app/SavingsPage.tsx
+  251:28 [@typescript-eslint/no-unused-vars] 'setBatchSourceGrade' is assigned a value but never used.
+  252:28 [@typescript-eslint/no-unused-vars] 'setBatchOpeningDate' is assigned a value but never used.
+  254:10 [@typescript-eslint/no-unused-vars] 'batchPasteInput' is assigned a value but never used.
+  910:12 [@typescript-eslint/no-unused-vars] 'handlePasteExcel' is defined but never used.
+  1011:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+  1871:73 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/pages/app/SchedulePage.tsx
+  50:3 [@typescript-eslint/no-unused-vars] 'thaiDayStyles' is defined but never used.
+  146:10 [@typescript-eslint/no-unused-vars] 'notice' is assigned a value but never used.
+
+src/pages/app/SchoolCalendarPage.tsx
+  409:24 [@typescript-eslint/no-unused-vars] 'setAiCustomYear' is assigned a value but never used.
+  756:17 [no-empty] Empty block statement.
+  982:9 [@typescript-eslint/no-unused-vars] 'handleImportOfficialHolidays' is assigned a value but never used.
+
+src/pages/app/ScoresPage.tsx
+  16:3 [@typescript-eslint/no-unused-vars] 'ChevronRight' is defined but never used.
+  22:3 [@typescript-eslint/no-unused-vars] 'Gauge' is defined but never used.
+  24:3 [@typescript-eslint/no-unused-vars] 'HelpCircle' is defined but never used.
+  34:3 [@typescript-eslint/no-unused-vars] 'ShieldCheck' is defined but never used.
+  94:80 [@typescript-eslint/no-unused-vars] 'autoRealignAllStudentsToCorrectRooms' is defined but never used.
+  508:35 [@typescript-eslint/no-unused-vars] 'setCorrectedAssessmentDate' is assigned a value but never used.
+  1228:9 [@typescript-eslint/no-unused-vars] 'currentContext' is assigned a value but never used.
+  1236:9 [@typescript-eslint/no-unused-vars] 'lowScoreStudents' is assigned a value but never used.
+  1254:9 [@typescript-eslint/no-unused-vars] 'overallStats' is assigned a value but never used.
+  2842:18 [@typescript-eslint/no-unused-vars] 'handleCorrectAssessmentDate' is defined but never used.
+
+src/pages/app/StudentHealthPage.tsx
+  9:3 [@typescript-eslint/no-unused-vars] 'Ruler' is defined but never used.
+  213:23 [@typescript-eslint/no-unused-vars] 'setScopeFilter' is assigned a value but never used.
+
+src/pages/app/StudentsPage.tsx
+  1128:9 [@typescript-eslint/no-unused-vars] 'navigate' is assigned a value but never used.
+  1300:9 [@typescript-eslint/no-unused-vars] 'careStudents' is assigned a value but never used.
+  1493:9 [@typescript-eslint/no-unused-vars] 'autoRealignRef' is assigned a value but never used.
+  1554:19 [@typescript-eslint/no-explicit-any] Unexpected any. Specify a different type.
+
+src/pages/auth/LoginPage.tsx
+  15:3 [@typescript-eslint/no-unused-vars] 'School' is defined but never used.
+
+src/pages/marketing/LandingPage.tsx
+  4:3 [@typescript-eslint/no-unused-vars] 'Award' is defined but never used.
+  6:3 [@typescript-eslint/no-unused-vars] 'BookOpenCheck' is defined but never used.
+  8:3 [@typescript-eslint/no-unused-vars] 'CalendarRange' is defined but never used.
+  13:3 [@typescript-eslint/no-unused-vars] 'ExternalLink' is defined but never used.
+  17:3 [@typescript-eslint/no-unused-vars] 'Layers' is defined but never used.
+  19:3 [@typescript-eslint/no-unused-vars] 'Lock' is defined but never used.
+  23:3 [@typescript-eslint/no-unused-vars] 'Star' is defined but never used.
+  25:3 [@typescript-eslint/no-unused-vars] 'TrendingUp' is defined but never used.
+  26:3 [@typescript-eslint/no-unused-vars] 'UserCheck' is defined but never used.
+  27:3 [@typescript-eslint/no-unused-vars] 'Users' is defined but never used.
+
+supabase/functions/dispatch-notification/index.ts
+  171:10 [@typescript-eslint/no-unused-vars] 'toBase64' is defined but never used.

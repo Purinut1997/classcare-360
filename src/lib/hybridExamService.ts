@@ -32,6 +32,7 @@ export interface OnlineExamPayload {
 }
 
 export interface OnlineExamSessionRecord {
+  security_version?: number;
   id: string;
   workspace_id: string;
   classroom_id: string | null;
@@ -79,6 +80,7 @@ export interface JoinExamResult {
   session?: {
     id: string;
     pin_code: string;
+    security_version?: number;
     mode: OnlineExamMode;
     status: OnlineExamStatus;
     current_question_index: number;
@@ -563,6 +565,7 @@ export async function createOnlineExamSession(params: {
   timeLimitMinutes?: number;
   showScoreImmediately?: boolean;
 }): Promise<{ session: OnlineExamSessionRecord | null; error?: string; isLocalFallback?: boolean }> {
+  if (!params.isDemo && !params.classroomId) return { session: null, error: 'กรุณาเลือกห้องเรียนก่อนเปิดสอบ เพื่อออกโค้ดส่วนตัวให้นักเรียน' };
   const pinCode = generateSixDigitPin();
   const { examPayload, answerKeyPayload } = buildPublicAndKeyPayloads(params.config, params.questions);
   const nowIso = new Date().toISOString();
@@ -599,6 +602,7 @@ export async function createOnlineExamSession(params: {
     const { data, error } = await supabase
       .from('online_exam_sessions')
       .insert({
+        security_version: 2,
         workspace_id: params.workspaceId,
         classroom_id: params.classroomId || null,
         assessment_id: params.assessmentId || null,
@@ -615,32 +619,15 @@ export async function createOnlineExamSession(params: {
         created_by: params.createdBy || null,
       })
       .select(
-        'id, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, created_at',
+        'id, security_version, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, created_at',
       )
       .single();
 
-    if (error || !data) {
-      if (shouldFallbackToLocal(error)) {
-        const sessions = readLocalSessions();
-        sessions[pinCode] = localFallbackSession;
-        writeLocalSessions(sessions);
-        broadcastExamEvent(pinCode);
-        return { session: localFallbackSession, isLocalFallback: true };
-      }
-      return { session: null, error: error?.message || 'ไม่สามารถสร้างห้องสอบได้' };
-    }
+    if (error || !data) return { session: null, error: 'ยังเปิดห้องสอบจริงไม่ได้ กรุณาตรวจการติดตั้งฐานข้อมูลและลองใหม่' };
 
     return { session: data as OnlineExamSessionRecord };
   } catch (err) {
-    const sessions = readLocalSessions();
-    sessions[pinCode] = localFallbackSession;
-    writeLocalSessions(sessions);
-    broadcastExamEvent(pinCode);
-    return {
-      session: localFallbackSession,
-      isLocalFallback: true,
-      error: err instanceof Error ? err.message : undefined,
-    };
+    return { session: null, error: err instanceof Error ? err.message : 'เชื่อมต่อห้องสอบไม่ได้' };
   }
 }
 
@@ -748,7 +735,7 @@ export async function joinOnlineExamByPin(pin: string): Promise<JoinExamResult> 
   const localSessions = readLocalSessions();
   const localSess = localSessions[cleanPin];
 
-  if (supabase) {
+  if (supabase && !localSess) {
     try {
       const { data, error } = await supabase.rpc('join_online_exam_by_pin', { p_pin: cleanPin });
       if (!error && data && typeof data === 'object') {
@@ -811,38 +798,21 @@ export async function submitOnlineExamAttempt(params: {
   const localSess = localSessions[cleanPin];
 
   if (supabase && !localSess) {
-    try {
-      const { data, error } = await supabase.rpc('submit_online_exam_attempt', {
-        p_pin: cleanPin,
-        p_student_name: params.studentName.trim(),
-        p_student_code: params.studentCode || null,
-        p_student_id: params.studentId || null,
-        p_nickname: params.nickname || null,
-        p_answers: params.answers,
-        p_flagged: params.flaggedQuestions,
-        p_live_points: params.livePoints || 0,
-        p_finalize: params.finalize ?? true,
-      });
-      if (!error && data && typeof data === 'object') {
-        const res = data as {
-          submission_id: string;
-          score: number | null;
-          max_score: number;
-          live_points: number;
-          leaderboard: LiveQuizLeaderboardEntry[];
-        };
-        broadcastExamEvent(cleanPin);
-        return {
-          submissionId: res.submission_id,
-          score: res.score,
-          maxScore: Number(res.max_score || 0),
-          livePoints: Number(res.live_points || 0),
-          leaderboard: res.leaderboard || [],
-        };
-      }
-    } catch {
-      // Fallback below
-    }
+    const participant = readExamParticipant(cleanPin);
+    const rpc = participant ? 'submit_online_exam_attempt_v2' : 'submit_online_exam_attempt';
+    const args = participant ? {
+      p_pin: cleanPin, p_participant_token: participant.token, p_answers: params.answers,
+      p_flagged: params.flaggedQuestions, p_nickname: params.nickname || null, p_finalize: params.finalize ?? true,
+    } : {
+      p_pin: cleanPin, p_student_name: params.studentName.trim(), p_student_code: params.studentCode || null,
+      p_student_id: params.studentId || null, p_nickname: params.nickname || null, p_answers: params.answers,
+      p_flagged: params.flaggedQuestions, p_live_points: 0, p_finalize: params.finalize ?? true,
+    };
+    const { data, error } = await supabase.rpc(rpc, args);
+    if (error || !data) throw new Error(error?.message?.includes('personal_code') || error?.message?.includes('token') ? 'กรุณาใช้รหัสเข้าสอบส่วนตัวที่ครูแจก แล้วเข้าร่วมห้องใหม่' : 'ยังส่งคำตอบไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตและลองใหม่ คำตอบยังอยู่ในหน้านี้');
+    const res = data as { submission_id: string; score: number | null; max_score: number; live_points: number; leaderboard?: LiveQuizLeaderboardEntry[] };
+    broadcastExamEvent(cleanPin);
+    return { submissionId: res.submission_id, score: res.score, maxScore: Number(res.max_score || 0), livePoints: Number(res.live_points || 0), leaderboard: res.leaderboard || [] };
   }
 
   // Local grading fallback (also active in demo/local preview sessions)
@@ -992,4 +962,24 @@ export async function getLiveQuizPublicState(pin: string): Promise<LiveQuizPubli
     revealed_correct: revealedCorrect,
     leaderboard,
   };
+}
+
+
+export interface ExamParticipant { token: string; student_id: string; student_name: string; student_code: string }
+export interface ExamEntryCode { student_id: string; name: string; student_code: string; entry_code: string | null; claimed: boolean }
+export function readExamParticipant(pin: string): ExamParticipant | null {
+  try { return JSON.parse(sessionStorage.getItem(`classcare:exam-participant:${pin}`) || 'null') as ExamParticipant | null; } catch { return null; }
+}
+export async function claimExamParticipant(pin: string, code: string): Promise<ExamParticipant> {
+  if (!supabase) throw new Error('ยังเชื่อมต่อห้องสอบไม่ได้');
+  const { data, error } = await supabase.rpc('claim_online_exam_participant', { p_pin: pin, p_entry_code: code });
+  if (error || !data?.token) throw new Error('รหัสส่วนตัวไม่ถูกต้อง หรือรอบสอบปิดแล้ว กรุณาติดต่อครู');
+  sessionStorage.setItem(`classcare:exam-participant:${pin}`, JSON.stringify(data));
+  return data as ExamParticipant;
+}
+export async function issueExamEntryCodes(sessionId: string): Promise<ExamEntryCode[]> {
+  if (!supabase) throw new Error('ยังเชื่อมต่อห้องสอบไม่ได้');
+  const { data, error } = await supabase.rpc('issue_online_exam_codes', { target_session_id: sessionId });
+  if (error || !Array.isArray(data)) throw new Error('สร้างรหัสส่วนตัวยังไม่สำเร็จ กรุณาตรวจสิทธิ์และการติดตั้งฐานข้อมูล');
+  return data as ExamEntryCode[];
 }

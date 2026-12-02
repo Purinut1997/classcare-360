@@ -44,6 +44,8 @@ export const UniversalPhorPhor6Viewer: React.FC<UniversalPhorPhor6ViewerProps> =
   students,
   studentReports,
 }) => {
+  const printSheetRef = useRef<HTMLDivElement>(null);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [selectedStudentIndex, setSelectedStudentIndex] = useState<number>(0);
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [activeSubTab, setActiveSubTab] = useState<'p1_cover' | 'p2_health_attendance' | 'p3_academic_results' | 'all_pages'>('all_pages');
@@ -255,8 +257,6 @@ export const UniversalPhorPhor6Viewer: React.FC<UniversalPhorPhor6ViewerProps> =
     });
   };
 
-  const printSheetRef = useRef<HTMLDivElement>(null);
-  const [isPrinting, setIsPrinting] = useState(false);
 
   const handlePrint = async () => {
     if (!printSheetRef.current) {

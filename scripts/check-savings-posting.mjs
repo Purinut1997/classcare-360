@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ts from 'typescript';
+const cache = new Map();
+globalThis.localStorage = { getItem: (key) => cache.get(key) ?? null, setItem: (key, value) => cache.set(key, value), removeItem: (key) => cache.delete(key) };
+const calls = [];
+let response = { data: null, error: { code: 'NETWORK', message: 'timeout' } };
+globalThis.savingsTestClient = { rpc: async (name, args) => { calls.push({ name, args }); return response; } };
+const source = fs.readFileSync(new URL('../src/lib/savingsPosting.ts', import.meta.url), 'utf8')
+  .replace("import { supabase } from './supabaseClient';", 'const supabase = globalThis.savingsTestClient;');
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { postSavingsEntries } = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+const entries = [{student_id:'student-1',amount:20,transaction_type:'deposit',transaction_date:'2026-12-02'}];
+await assert.rejects(()=>postSavingsEntries('school-1','teacher-1',entries));
+const first = calls[0].args.request_id;
+response = { data: { accounts: [], transactions: [] }, error: null };
+await postSavingsEntries('school-1','teacher-1',entries);
+assert.equal(calls[1].args.request_id, first, 'Timeout retry must retain the committed request ID');
+await postSavingsEntries('school-1','teacher-1',entries);
+assert.notEqual(calls[2].args.request_id, first, 'A new confirmed user action must use a fresh request ID');
+response = { data: null, error: { code:'PGRST202',message:'RPC missing' } };
+await assert.rejects(()=>postSavingsEntries('school-1','teacher-1',entries),/รออัปเดตฐานข้อมูล/);
+const before = calls.length;
+await assert.rejects(()=>postSavingsEntries('school-1','teacher-1',[{...entries[0],amount:NaN}]));
+assert.equal(calls.length,before);
+assert.ok(calls.every((call)=>call.name==='post_savings_entries'), 'Never fall back to split balance/transaction writes');
+console.log('PASS: savings timeout recovery, distinct next intent, migration failure, invalid input and fail-closed RPC');

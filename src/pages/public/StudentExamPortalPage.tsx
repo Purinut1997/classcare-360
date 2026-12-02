@@ -17,6 +17,7 @@ import {
 import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
+  claimExamParticipant,
   generateCuteThaiNickname,
   getChoiceDisplayLabel,
   getLiveQuizPublicState,
@@ -49,6 +50,8 @@ export function StudentExamPortalPage() {
   const [manualCode, setManualCode] = useState('');
   const [nickname, setNickname] = useState(() => generateCuteThaiNickname());
   const [studentSearch, setStudentSearch] = useState('');
+  const [personalCode, setPersonalCode] = useState('');
+  const [isClaiming, setIsClaiming] = useState(false);
   const [hasEnteredRoom, setHasEnteredRoom] = useState(false);
 
   // Mobile Exam state
@@ -126,21 +129,19 @@ export function StudentExamPortalPage() {
   }, [joinData?.students, studentSearch]);
 
   const handleEnterExamRoom = async () => {
-    if (!effectiveStudentName || !activePin || !joinData?.session) return;
-    if (joinData.session.mode === 'live_quiz') {
-      await submitOnlineExamAttempt({
-        pin: activePin,
-        studentName: effectiveStudentName,
-        studentCode: effectiveStudentCode || null,
-        studentId: selectedRosterStudent?.id || null,
-        nickname,
-        answers: {},
-        flaggedQuestions: [],
-        livePoints: 0,
-        finalize: false,
-      });
-    }
-    setHasEnteredRoom(true);
+    if (!activePin || !joinData?.session) return;
+    setIsClaiming(true); setJoinError(null);
+    try {
+      let identity = { studentName: effectiveStudentName, studentCode: effectiveStudentCode || null, studentId: selectedRosterStudent?.id || null };
+      if ((joinData.session.security_version || 1) >= 2) {
+        const participant = await claimExamParticipant(activePin, personalCode.trim());
+        identity = { studentName: participant.student_name, studentCode: participant.student_code, studentId: participant.student_id };
+        setManualName(participant.student_name); setManualCode(participant.student_code); setSelectedStudentId('');
+      } else if (!identity.studentName) return;
+      if (joinData.session.mode === 'live_quiz') await submitOnlineExamAttempt({ pin: activePin, ...identity, nickname, answers: {}, flaggedQuestions: [], finalize: false });
+      setHasEnteredRoom(true);
+    } catch (error) { setJoinError(error instanceof Error ? error.message : 'ยังเข้าร่วมสอบไม่ได้'); }
+    finally { setIsClaiming(false); }
   };
 
   // Live Quiz Polling + Sync
@@ -223,7 +224,7 @@ export function StudentExamPortalPage() {
 
     setLastQuestionResult(isCorrect ? 'correct' : 'wrong');
 
-    if (isCorrect) {
+    if (isCorrect && (joinData.session.security_version || 1) < 2) {
       const answeredAt = answerSubmittedAtRef.current[qNumKey] || Date.now();
       const elapsed = Math.max(0, answeredAt - questionShownAtRef.current);
       const earned = Math.max(550, Math.round(1000 - Math.min(1, elapsed / 25000) * 450));
@@ -240,7 +241,7 @@ export function StudentExamPortalPage() {
         flaggedQuestions: flagged,
         livePoints: nextPoints,
         finalize: false,
-      });
+      }).catch((error) => setJoinError(error instanceof Error ? error.message : 'ส่งคำตอบไม่สำเร็จ'));
     }
   }, [
     activePin,
@@ -272,6 +273,8 @@ export function StudentExamPortalPage() {
         score: res.score,
         maxScore: res.maxScore,
       });
+    } catch (error) {
+      setJoinError(error instanceof Error ? error.message : 'ส่งคำตอบไม่สำเร็จ กรุณาลองใหม่');
     } finally {
       setIsSubmitting(false);
     }
@@ -390,7 +393,10 @@ export function StudentExamPortalPage() {
             </div>
           ) : null}
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          {(sess.security_version || 1) >= 2 ? <label className="grid gap-2 text-sm font-semibold">รหัสเข้าสอบส่วนตัวจากครู
+            <input autoComplete="off" value={personalCode} onChange={(event) => setPersonalCode(event.target.value)} placeholder="รหัส 12 ตัวอักษร" className="h-11 rounded-xl border border-[#dce3d7] px-3 font-mono uppercase" />
+            <span className="text-xs font-normal text-slate-500">ใช้รหัสของตนเอง ระบบจะระบุชื่อและห้องให้ ไม่ใช้ PIN ห้องแทนรหัสส่วนตัว</span>
+          </label> : <div className="grid gap-2.5 sm:grid-cols-2">
             <input
               type="text"
               value={manualName}
@@ -408,7 +414,7 @@ export function StudentExamPortalPage() {
               placeholder="เลขที่ / รหัส (ถ้ามี)"
               className="h-11 rounded-xl border border-[#dce3d7] bg-[#fafbf8] px-3 text-sm font-bold text-[#1f2924] outline-none focus:border-[#2f7d5b]"
             />
-          </div>
+          </div>}
 
           {sess.mode === 'live_quiz' && (
             <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3">
@@ -431,13 +437,14 @@ export function StudentExamPortalPage() {
             </div>
           )}
 
+          {joinError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{joinError}</p>}
           <button
             type="button"
-            disabled={!effectiveStudentName}
+            disabled={isClaiming || ((sess.security_version || 1) >= 2 ? !personalCode.trim() : !effectiveStudentName)}
             onClick={() => void handleEnterExamRoom()}
             className="h-12 w-full rounded-2xl bg-[#1c342b] text-sm font-black text-white shadow-sm transition hover:bg-[#2f7d5b] disabled:opacity-40"
           >
-            {sess.mode === 'live_quiz' ? 'เข้าร่วมควิซสดเลย!' : 'เริ่มทำแบบทดสอบ'}
+            {isClaiming ? 'กำลังยืนยันผู้เข้าสอบ…' : sess.mode === 'live_quiz' ? 'เข้าร่วมควิซสด' : 'เริ่มทำแบบทดสอบ'}
           </button>
         </div>
       </main>
@@ -461,6 +468,21 @@ export function StudentExamPortalPage() {
         </header>
 
         <div className="mx-auto my-auto w-full max-w-md space-y-5 py-6">
+          {joinError && (
+            <div role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
+              <p>{joinError}</p>
+              <button type="button" disabled={isSubmitting} className="mt-2 rounded-lg bg-white px-3 py-2 font-bold disabled:opacity-50" onClick={async () => {
+                setIsSubmitting(true);
+                try {
+                  const result = await submitOnlineExamAttempt({pin: activePin, studentName: effectiveStudentName,
+                    studentCode: effectiveStudentCode || null, studentId: selectedRosterStudent?.id || null,
+                    nickname, answers, flaggedQuestions: flagged, finalize: false});
+                  setLivePoints(result.livePoints); setJoinError(null);
+                } catch (error) { setJoinError(error instanceof Error ? error.message : 'ส่งคำตอบไม่สำเร็จ'); }
+                finally { setIsSubmitting(false); }
+              }}>{isSubmitting ? 'กำลังส่ง...' : 'ลองส่งคำตอบเดิมอีกครั้ง'}</button>
+            </div>
+          )}
           {(!liveState || liveState.status === 'lobby') && (
             <div className="rounded-3xl bg-white/10 p-8 text-center">
               <Sparkles size={40} className="mx-auto text-amber-300" />
@@ -505,7 +527,7 @@ export function StudentExamPortalPage() {
                             flaggedQuestions: flagged,
                             livePoints,
                             finalize: false,
-                          });
+                          }).then((result) => setLivePoints(result.livePoints)).catch((error) => setJoinError(error instanceof Error ? error.message : 'ส่งคำตอบไม่สำเร็จ'));
                         }}
                         className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left font-black shadow-lg transition ${
                           QUIZ_BTN_STYLES[cIdx % QUIZ_BTN_STYLES.length]
@@ -540,7 +562,7 @@ export function StudentExamPortalPage() {
                       flaggedQuestions: flagged,
                       livePoints,
                       finalize: false,
-                    });
+                    }).then((result) => setLivePoints(result.livePoints)).catch((error) => setJoinError(error instanceof Error ? error.message : 'ส่งคำตอบไม่สำเร็จ'));
                   }}
                 >
                   <input
@@ -709,6 +731,7 @@ export function StudentExamPortalPage() {
         </div>
       </header>
 
+      {joinError && <p role="alert" className="mx-auto mt-3 w-full max-w-2xl rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{joinError}</p>}
       {/* Active Question Card */}
       {activeQ ? (
         <div className="mx-auto w-full max-w-2xl flex-1 p-4 space-y-4">

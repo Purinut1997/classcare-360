@@ -201,6 +201,7 @@ interface DbExamTemplateRow {
   id: string;
   title: string;
   subject_name?: string | null;
+  paper_details?: ExamBankTemplate['paperDetails'] | null;
   subject_code?: string | null;
   subject_source?: ExamBankTemplate['subjectSource'] | null;
   score_category?: ExamBankTemplate['scoreCategory'] | null;
@@ -258,6 +259,7 @@ function mergeTemplateRecords(primary: ExamBankTemplate, secondary: ExamBankTemp
 
   return {
     ...newer,
+    paperDetails: newer.paperDetails ?? older.paperDetails,
     questions: newer.questions?.length
       ? newer.questions
       : olderQuestionsMatchCount
@@ -284,6 +286,7 @@ function mapDbRowToTemplate(row: DbExamTemplateRow): ExamBankTemplate {
   return {
     id: row.id,
     title: row.title,
+    paperDetails: row.paper_details ?? undefined,
     subjectName: row.subject_name || 'วิชาทั่วไป',
     subjectCode: row.subject_code || undefined,
     subjectSource: row.subject_source || undefined,
@@ -450,6 +453,7 @@ export async function saveCloudExamTemplate(
   const newTemplate: ExamBankTemplate = {
     id: templateId,
     title: overrides?.title || config.title || 'ชุดข้อสอบบันทึกใหม่',
+    paperDetails: overrides?.paperDetails ?? config.paperDetails,
     subjectName: overrides?.subjectName || config.subjectName || 'วิชาทั่วไป',
     subjectCode: overrides?.subjectCode ?? config.subjectCode,
     subjectSource: overrides?.subjectSource ?? config.subjectSource,
@@ -553,9 +557,16 @@ export async function saveCloudExamTemplate(
         };
 
         const canWriteExtended = await supportsOmrExtendedColumns();
-        const upsertRes = await supabase
-          .from('omr_exam_templates')
-          .upsert(canWriteExtended ? fullPayload : legacyPayload);
+        const payload = canWriteExtended ? fullPayload : legacyPayload;
+        const paperDetails = newTemplate.paperDetails;
+        const payloadWithPaperDetails = paperDetails === undefined
+          ? payload
+          : { ...payload, paper_details: paperDetails };
+        let upsertRes = await supabase.from('omr_exam_templates').upsert(payloadWithPaperDetails);
+        if (paperDetails !== undefined && upsertRes.error?.message.includes('paper_details') &&
+          (upsertRes.error.code === 'PGRST204' || upsertRes.error.code === '42703')) {
+          upsertRes = await supabase.from('omr_exam_templates').upsert(payload);
+        }
         if (upsertRes.error && canWriteExtended) {
           // Graceful Expand-and-Contract fallback if schema cache isn't updated yet
           omrExtendedColumnsSupported = false;
@@ -595,6 +606,7 @@ export async function saveCloudExamTemplate(
                 ...config,
                 id: templateId,
                 title: newTemplate.title,
+                paperDetails: newTemplate.paperDetails,
                 subjectName: newTemplate.subjectName,
                 subjectCode: newTemplate.subjectCode,
                 subjectSource: newTemplate.subjectSource,
@@ -641,6 +653,7 @@ export function saveExamBankTemplate(
   const newTemplate: ExamBankTemplate = {
     id: templateId,
     title: overrides?.title || config.title || 'ชุดข้อสอบบันทึกใหม่',
+    paperDetails: overrides?.paperDetails ?? config.paperDetails,
     subjectName: overrides?.subjectName || config.subjectName || 'วิชาทั่วไป',
     subjectCode: overrides?.subjectCode ?? config.subjectCode,
     subjectSource: overrides?.subjectSource ?? config.subjectSource,
@@ -712,6 +725,7 @@ export function syncActiveExamIntoBankLocal(
   const updatedTemplate: ExamBankTemplate = {
     ...existing,
     title: config.title || existing.title,
+    paperDetails: config.paperDetails ?? existing.paperDetails,
     subjectName: config.subjectName || existing.subjectName,
     subjectCode: config.subjectCode !== undefined ? config.subjectCode : existing.subjectCode,
     subjectSource: config.subjectSource !== undefined ? config.subjectSource : existing.subjectSource,
@@ -857,68 +871,34 @@ export function toggleShareExamBankTemplate(id: string, workspaceId?: string): E
  */
 export async function saveCloudActiveDraft(
   config: AnswerSheetConfig,
-  session?: AppSessionContext | null
+  session?: AppSessionContext | null,
 ): Promise<void> {
-  const effectiveWorkspaceId = session?.workspace?.id || undefined;
-  // 1. Local storage
-  try {
-    localStorage.setItem(getOmrActiveDraftStorageKey(effectiveWorkspaceId), JSON.stringify(config));
-  } catch {
-    // ignore
-  }
-
-  // 2. Cloud profile metadata
+  const workspaceId = session?.workspace?.id;
   const profileId = session?.profile?.id;
-  if (!profileId || !isSupabaseReady || !supabase) return;
-
+  // Same owner/workspace key as the editor. Never write the old shared profile metadata.
   try {
-    const { data: prof } = await supabase
-      .from('profiles')
-      .select('metadata')
-      .eq('id', profileId)
-      .maybeSingle();
-
-    const currentMeta = (prof?.metadata as Record<string, unknown>) || {};
-    await supabase
-      .from('profiles')
-      .update({
-        metadata: {
-          ...currentMeta,
-          omr_active_draft: config,
-          omr_active_draft_updated_at: new Date().toISOString(),
-        },
-      })
-      .eq('id', profileId);
-  } catch {
-    // ignore
-  }
+    localStorage.setItem(`${getOmrActiveDraftStorageKey(workspaceId)}:${profileId || 'guest'}`, JSON.stringify(config));
+  } catch { /* Editor also reports its own draft storage failures. */ }
+  if (!workspaceId || !profileId || !isSupabaseReady || !supabase) return;
+  const { error } = await supabase.from('teacher_exam_drafts').upsert({
+    workspace_id: workspaceId, profile_id: profileId, config,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'workspace_id,profile_id' });
+  if (error) throw new Error('บันทึกร่างบนเครื่องแล้ว แต่ซิงก์คลาวด์ไม่สำเร็จ กรุณาลองใหม่');
 }
 
-/**
- * Fetch the active OMR draft from Cloud.
- */
 export async function fetchCloudActiveDraft(
-  session?: AppSessionContext | null
+  session?: AppSessionContext | null,
 ): Promise<AnswerSheetConfig | null> {
+  const workspaceId = session?.workspace?.id;
   const profileId = session?.profile?.id;
-  if (!profileId || !isSupabaseReady || !supabase) return null;
-
-  try {
-    const { data: prof } = await supabase
-      .from('profiles')
-      .select('metadata')
-      .eq('id', profileId)
-      .maybeSingle();
-
-    const meta = (prof?.metadata as Record<string, unknown>) || {};
-    const draft = meta.omr_active_draft as AnswerSheetConfig | undefined;
-    if (draft && draft.answerKeys) {
-      return draft;
-    }
-  } catch {
-    // ignore
-  }
-  return null;
+  if (!workspaceId || !profileId || !isSupabaseReady || !supabase) return null;
+  const { data, error } = await supabase.from('teacher_exam_drafts').select('config')
+    .eq('workspace_id', workspaceId).eq('profile_id', profileId).maybeSingle();
+  // A missing migration/offline connection leaves the scoped local draft intact.
+  if (error) throw new Error('ยังโหลดร่างคลาวด์ไม่ได้ ระบบจะใช้ร่างที่บันทึกในเครื่อง');
+  const draft = data?.config as AnswerSheetConfig | undefined;
+  return draft && typeof draft.totalQuestions === 'number' && draft.answerKeys ? draft : null;
 }
 
 export function exportExamBankToJson(templatesToExport?: ExamBankTemplate[]): void {

@@ -455,7 +455,7 @@ function AppDashboardRoute({ session }: { session: AppSessionContext | null }) {
     return (
       <RequireRouteAccess allowedRoles={allowedRoles} featureName={activeNavItem.label} moduleKey={activeNavItem.moduleKey} session={session}>
         <AppShell activeView={activeNavItem.key} navItems={shellNavItems} session={session}>
-          <OmrAssessmentPage session={session} />
+          <OmrAssessmentPage key={`${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`} session={session} />
         </AppShell>
       </RequireRouteAccess>
     );

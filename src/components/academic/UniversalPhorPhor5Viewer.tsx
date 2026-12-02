@@ -27,6 +27,8 @@ export const UniversalPhorPhor5Viewer: React.FC<UniversalPhorPhor5ViewerProps> =
   students,
   classSummaryScores,
 }) => {
+  const printSheetRef = useRef<HTMLDivElement>(null);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [docMode, setDocMode] = useState<'class_summary' | 'subject_details'>('class_summary');
   const [isCopied, setIsCopied] = useState<boolean>(false);
 
@@ -167,8 +169,6 @@ export const UniversalPhorPhor5Viewer: React.FC<UniversalPhorPhor5ViewerProps> =
     });
   };
 
-  const printSheetRef = useRef<HTMLDivElement>(null);
-  const [isPrinting, setIsPrinting] = useState(false);
 
   const handlePrint = async () => {
     if (!printSheetRef.current) {
