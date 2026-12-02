@@ -25,9 +25,17 @@ export interface ExamQuestionItem {
   explanation?: string;
 }
 
+export interface ExamPaperDetails {
+  topic?: string;
+  unit?: string;
+  durationMinutes?: number;
+  columns?: 1 | 2;
+}
+
 export interface AnswerSheetConfig {
   id: string;
   title: string;
+  paperDetails?: ExamPaperDetails;
   subjectName: string;
   subjectCode?: string;
   subjectSource?: 'schedule' | 'custom';
@@ -66,6 +74,7 @@ export interface AnswerSheetConfig {
 export interface ExamBankTemplate {
   id: string;
   title: string;
+  paperDetails?: ExamPaperDetails;
   subjectName: string;
   subjectCode?: string;
   subjectSource?: 'schedule' | 'custom';

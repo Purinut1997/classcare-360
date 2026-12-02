@@ -1,4 +1,5 @@
-import { computeEffectiveExamScore, parseAiExamQuestions, roundScoreTo2Decimals } from '../../lib/examReadiness';
+import { buildQuestionPaperHtml, getExamUnitFromTitle } from '../../lib/examQuestionPaper';
+import { parseAiExamQuestions, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -33,6 +34,7 @@ import type {
   ChoiceLabelType,
   ExamQuestionItem,
   ExamQuestionType,
+  ExamPaperDetails,
 } from '../../types/omr';
 
 export type StudioEditorMode = 'quick_key' | 'write';
@@ -107,15 +109,6 @@ function isQuestionKeyed(q: ExamQuestionItem): boolean {
   if (q.type === 'multiple_choice') return Boolean(q.correctChoices && q.correctChoices.length > 0);
   if (q.type === 'short_answer') return Boolean(q.acceptedTextAnswers && q.acceptedTextAnswers.length > 0);
   return true;
-}
-
-function escapePrintHtml(raw: string): string {
-  return String(raw || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 export function ExamAuthoringStudio({
@@ -376,6 +369,10 @@ export function ExamAuthoringStudio({
     });
   };
 
+  const updatePaperDetails = (details: Partial<ExamPaperDetails>) => {
+    onChangeConfig({ ...config, paperDetails: { ...config.paperDetails, ...details } });
+  };
+
   const handlePrintQuestionPaper = (includeAnswerKey: boolean) => {
     const printWin = window.open('', '_blank', 'width=900,height=1040');
     if (!printWin) {
@@ -383,151 +380,7 @@ export function ExamAuthoringStudio({
       return;
     }
 
-    const schoolName = escapePrintHtml(config.schoolName || 'โรงเรียน ClassCare 360');
-    const title = escapePrintHtml(config.title || 'แบบทดสอบ');
-    const subjectName = escapePrintHtml(config.subjectName || 'รายวิชาทั่วไป');
-    const instructions = escapePrintHtml(
-      config.instructions || 'จงเลือกคำตอบที่ถูกต้องที่สุดเพียงข้อเดียว',
-    );
-    const rawTotalPts = roundScoreTo2Decimals(
-      questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1), 0),
-    );
-    const effectiveMaxPts = computeEffectiveExamScore(
-      rawTotalPts,
-      rawTotalPts,
-      config.scaledMaxScore,
-    ).maxScore;
-    const scoreSummaryText =
-      config.scaledMaxScore && config.scaledMaxScore > 0
-        ? `${effectiveMaxPts} คะแนน (ลดทอนจาก ${rawTotalPts})`
-        : `${effectiveMaxPts} คะแนน`;
-
-    const questionsHtml = questions
-      .map((q) => {
-        const isBonus = Boolean(config.bonusQuestions?.[q.number]);
-        const promptText = escapePrintHtml(q.prompt || `ข้อที่ ${q.number}`);
-        const choicesHtml =
-          (q.type === 'single_choice' || q.type === 'multiple_choice') && (q.choices || []).length > 0
-            ? `<div class="choices">${(q.choices || [])
-                .map((c, cIdx) => {
-                  const lbl = escapePrintHtml(getChoiceDisplayLabel(config.choiceLabelType, cIdx));
-                  const code = normalizeChoiceKey(cIdx);
-                  const isAns =
-                    includeAnswerKey &&
-                    (q.type === 'single_choice'
-                      ? (q.correctChoice || '').toUpperCase() === code
-                      : (q.correctChoices || []).includes(code));
-                  return `<div class="choice${isAns ? ' is-correct' : ''}"><span class="lbl">${lbl}.</span> ${escapePrintHtml(c)}${isAns ? ' <strong class="tag">[เฉลย]</strong>' : ''}</div>`;
-                })
-                .join('')}</div>`
-            : q.type === 'short_answer'
-              ? `<div class="lines">คำตอบ: ......................................................................................${
-                  includeAnswerKey && q.acceptedTextAnswers?.length
-                    ? `<div class="key-note">เฉลย: ${escapePrintHtml(q.acceptedTextAnswers.join(' / '))}</div>`
-                    : ''
-                }</div>`
-              : `<div class="lines">.............................................................................................................<br/>.............................................................................................................</div>`;
-
-        return `<div class="q-item">
-          <div class="q-head">
-            <span class="q-num">${q.number}.</span>
-            <span class="q-prompt">${promptText}</span>
-            <span class="q-pts">(${q.points} คะแนน${isBonus && includeAnswerKey ? ' · แจกฟรี' : ''})</span>
-          </div>
-          ${choicesHtml}
-        </div>`;
-      })
-      .join('');
-
-    const answerTableHtml = includeAnswerKey
-      ? `<div class="answer-summary">
-          <h3>ตารางเฉลยสำหรับครูผู้สอน</h3>
-          <div class="key-grid">
-            ${questions
-              .map((q) => {
-                const isBonus = Boolean(config.bonusQuestions?.[q.number]);
-                let keyLabel = '-';
-                if (isBonus) {
-                  keyLabel = 'ฟรี';
-                } else if (q.type === 'single_choice' && q.correctChoice) {
-                  const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(q.correctChoice.toUpperCase());
-                  keyLabel = idx >= 0 ? getChoiceDisplayLabel(config.choiceLabelType, idx) : q.correctChoice;
-                } else if (q.type === 'multiple_choice' && q.correctChoices?.length) {
-                  keyLabel = q.correctChoices
-                    .map((k) => {
-                      const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(k.toUpperCase());
-                      return idx >= 0 ? getChoiceDisplayLabel(config.choiceLabelType, idx) : k;
-                    })
-                    .join(',');
-                } else if (q.type === 'short_answer' && q.acceptedTextAnswers?.length) {
-                  keyLabel = q.acceptedTextAnswers[0];
-                } else if (q.type === 'essay') {
-                  keyLabel = 'อัตนัย';
-                }
-                return `<div class="key-cell"><span>ข้อ ${q.number}</span><strong>${escapePrintHtml(keyLabel)}</strong></div>`;
-              })
-              .join('')}
-          </div>
-        </div>`
-      : '';
-
-    const html = `<!doctype html>
-<html lang="th">
-<head>
-  <meta charset="utf-8" />
-  <title>${title}${includeAnswerKey ? ' (เฉลยครู)' : ''}</title>
-  <style>
-    @page { size: A4; margin: 16mm 18mm; }
-    body { font-family: 'Sarabun', 'Noto Sans Thai', -apple-system, sans-serif; color: #111827; font-size: 13.5px; line-height: 1.55; margin: 0; }
-    .header { text-align: center; border-bottom: 1.5px solid #1f2937; padding-bottom: 10px; margin-bottom: 14px; }
-    .school { font-size: 15px; font-weight: 700; }
-    .title { font-size: 17px; font-weight: 800; margin-top: 2px; }
-    .meta { font-size: 12.5px; color: #374151; margin-top: 4px; }
-    .student-bar { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; margin-bottom: 12px; padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; }
-    .instructions { font-size: 12.5px; background: #f9fafb; border-left: 3px solid #2f7d5b; padding: 6px 10px; margin-bottom: 14px; }
-    .q-item { break-inside: avoid; margin-bottom: 12px; }
-    .q-head { font-weight: 700; }
-    .q-num { margin-right: 6px; }
-    .q-pts { font-weight: 500; font-size: 11.5px; color: #6b7280; margin-left: 6px; }
-    .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; margin-top: 4px; padding-left: 20px; }
-    .choice { font-size: 13px; }
-    .choice.is-correct { font-weight: 700; color: #166534; }
-    .tag { font-size: 11px; }
-    .lbl { font-weight: 700; }
-    .lines { padding-left: 20px; margin-top: 6px; color: #6b7280; line-height: 2; }
-    .key-note { color: #166534; font-weight: 700; font-size: 12px; line-height: 1.4; }
-    .answer-summary { page-break-before: always; padding-top: 8px; }
-    .answer-summary h3 { font-size: 15px; margin: 0 0 10px; border-bottom: 1px solid #d1d5db; padding-bottom: 6px; }
-    .key-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-    .key-cell { display: flex; justify-content: space-between; border: 1px solid #d1d5db; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
-    .no-print { text-align: right; margin-bottom: 10px; }
-    .no-print button { background: #2f7d5b; color: #fff; border: 0; border-radius: 999px; padding: 8px 18px; font-weight: 700; cursor: pointer; font-family: inherit; }
-    @media print { .no-print { display: none; } }
-  </style>
-</head>
-<body>
-  <div class="no-print">
-    <button onclick="window.print()">สั่งพิมพ์ / บันทึกเป็น PDF</button>
-  </div>
-  <div class="header">
-    <div class="school">${schoolName}</div>
-    <div class="title">${title}${includeAnswerKey ? ' (ฉบับเฉลยสำหรับครู)' : ''}</div>
-    <div class="meta">รายวิชา ${subjectName} · จำนวน ${questions.length} ข้อ · คะแนนเต็ม ${scoreSummaryText}</div>
-  </div>
-  ${
-    !includeAnswerKey
-      ? `<div class="student-bar">
-          <span>ชื่อ-สกุล ..............................................................</span>
-          <span>ชั้น ......................</span>
-          <span>เลขที่ ............</span>
-        </div>`
-      : ''
-  }
-  <div class="instructions"><strong>คำชี้แจง:</strong> ${instructions}</div>
-  ${questionsHtml}
-  ${answerTableHtml}
-</body>
-</html>`;
+    const html = buildQuestionPaperHtml(config, questions, includeAnswerKey);
 
     printWin.document.open();
     printWin.document.write(html);
@@ -855,6 +708,56 @@ export function ExamAuthoringStudio({
               />
             </div>
           </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#dce3d7] pt-3 sm:grid-cols-2 lg:grid-cols-12">
+          <label className="block lg:col-span-5">
+            <span className="text-[11px] font-extrabold text-[#5c6861]">เรื่องที่สอบ</span>
+            <input
+              type="text"
+              value={config.paperDetails?.topic ?? ''}
+              placeholder="เช่น โจทย์ปัญหาการบวกและการลบ"
+              onChange={(event) => updatePaperDetails({ topic: event.currentTarget.value })}
+              className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+            />
+          </label>
+          <label className="block lg:col-span-3">
+            <span className="text-[11px] font-extrabold text-[#5c6861]">หน่วยที่สอบ</span>
+            <input
+              type="text"
+              value={config.paperDetails?.unit ?? getExamUnitFromTitle(config.title)}
+              placeholder="เช่น หน่วยที่ 1"
+              onChange={(event) => updatePaperDetails({ unit: event.currentTarget.value })}
+              className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+            />
+          </label>
+          <label className="block lg:col-span-2">
+            <span className="text-[11px] font-extrabold text-[#5c6861]">เวลาสอบ (นาที)</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              value={config.paperDetails?.durationMinutes ?? ''}
+              placeholder="เช่น 40"
+              onChange={(event) => {
+                const value = event.currentTarget.valueAsNumber;
+                updatePaperDetails({ durationMinutes: Number.isSafeInteger(value) && value > 0 ? value : undefined });
+              }}
+              className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+            />
+          </label>
+          <label className="block lg:col-span-2">
+            <span className="text-[11px] font-extrabold text-[#5c6861]">คอลัมน์ข้อสอบ</span>
+            <select
+              value={config.paperDetails?.columns === 2 ? '2' : '1'}
+              onChange={(event) => updatePaperDetails({ columns: event.currentTarget.value === '2' ? 2 : 1 })}
+              className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs text-[#1f2924] outline-none focus:border-[#2f7d5b] focus:bg-white"
+            >
+              <option value="1">1 คอลัมน์</option>
+              <option value="2">2 คอลัมน์</option>
+            </select>
+          </label>
         </div>
       </div>
 
