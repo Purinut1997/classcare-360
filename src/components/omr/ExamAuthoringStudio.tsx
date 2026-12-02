@@ -1,5 +1,6 @@
 import { getExamUnitFromTitle, openQuestionPaper } from '../../lib/examQuestionPaper';
 import { parseAiExamQuestions, roundScoreTo2Decimals } from '../../lib/examReadiness';
+import { ExamImageEditorModal } from './ExamImageEditorModal';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -8,6 +9,7 @@ import {
   ClipboardList,
   Cloud,
   Copy,
+  Crop,
   Eye,
   FileText,
   Gift,
@@ -145,6 +147,7 @@ export function ExamAuthoringStudio({
   const [scaledDraft, setScaledDraft] = useState<string | null>(null);
   const [resolvedImageUrls, setResolvedImageUrls] = useState<Record<string, string>>({});
   const [uploadingImageQuestionId, setUploadingImageQuestionId] = useState<string | null>(null);
+  const [editingImageQuestionId, setEditingImageQuestionId] = useState<string | null>(null);
 
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const imageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -402,7 +405,10 @@ export function ExamAuthoringStudio({
         session,
       });
       setResolvedImageUrls((prev) => ({ ...prev, [question.id]: result.previewUrl }));
-      handleUpdateQuestion(question.id, result.patch);
+      handleUpdateQuestion(question.id, {
+        ...result.patch,
+        imageWidthPercent: question.imageWidthPercent ?? result.patch.imageWidthPercent,
+      });
 
       const sizeText = formatFileBytes(result.optimizedBytes);
       const savedText = result.savedPercent > 0 ? ` ประหยัดพื้นที่ ${result.savedPercent}%` : '';
@@ -1558,14 +1564,25 @@ export function ExamAuthoringStudio({
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveQuestionImage(q.id)}
-                            className="inline-flex h-7 items-center gap-1 rounded-full border border-rose-200 bg-white px-2.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50"
-                          >
-                            <Trash2 size={11} aria-hidden="true" />
-                            <span>ลบภาพ</span>
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!previewSrc || uploadingImageQuestionId === q.id}
+                              onClick={() => setEditingImageQuestionId(q.id)}
+                              className="inline-flex h-7 items-center gap-1 rounded-full border border-[#cfe2d5] bg-white px-2.5 text-[11px] font-bold text-[#1c573d] transition hover:bg-[#eaf5ef] disabled:opacity-45"
+                            >
+                              <Crop size={11} aria-hidden="true" />
+                              <span>ครอบตัด / ตกแต่ง</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveQuestionImage(q.id)}
+                              className="inline-flex h-7 items-center gap-1 rounded-full border border-rose-200 bg-white px-2.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50"
+                            >
+                              <Trash2 size={11} aria-hidden="true" />
+                              <span>ลบภาพ</span>
+                            </button>
+                          </div>
                         </div>
 
                         {/* Paper-Proportional Live Preview */}
@@ -1885,6 +1902,34 @@ export function ExamAuthoringStudio({
           </div>
         </div>
       ) : null}
+
+      {/* Question Image Crop & Enhance Modal */}
+      {(() => {
+        if (!editingImageQuestionId) return null;
+        const editingQuestion = questions.find((q) => q.id === editingImageQuestionId);
+        if (!editingQuestion) return null;
+        const modalSrc = resolvedImageUrls[editingQuestion.id] || editingQuestion.imageUrl || '';
+        if (!modalSrc) return null;
+        return (
+          <ExamImageEditorModal
+            key={`${editingQuestion.id}:${editingQuestion.imageFileId || editingQuestion.imageUrl || ''}`}
+            open
+            imageSrc={modalSrc}
+            questionNumber={editingQuestion.number}
+            fileName={editingQuestion.imageFileName}
+            saving={uploadingImageQuestionId === editingQuestion.id}
+            onClose={() => {
+              if (uploadingImageQuestionId !== editingQuestion.id) {
+                setEditingImageQuestionId(null);
+              }
+            }}
+            onSave={async (editedFile) => {
+              await handleAttachQuestionImage(editingQuestion, editedFile);
+              setEditingImageQuestionId(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }
