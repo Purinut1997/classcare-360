@@ -15,7 +15,7 @@ export function buildOmrQrPayload(
 ): string {
   const examSet = options?.examSet || config.examSet || '01';
   const isPersonalized = Boolean(options?.studentId);
-  const unitText = clipText(config.paperDetails?.unit, 14);
+  const unitText = clipText(config.paperDetails?.unit, 12);
   const roomText = clipText(config.roomName, 10);
 
   const payload: Record<string, unknown> = {
@@ -31,10 +31,15 @@ export function buildOmrQrPayload(
     if (config.isUniversalRoom && !isPersonalized) {
       payload.uni = 1;
     } else {
-      if (config.classroomId) payload.cid = config.classroomId;
-      if (roomText) payload.rm = roomText;
+      if (config.classroomId) {
+        payload.cid = config.classroomId;
+      } else if (roomText) {
+        payload.rm = roomText;
+      }
     }
-    if (unitText) payload.u = unitText;
+    if (unitText && (!isPersonalized || !config.id || config.id === 'draft')) {
+      payload.u = unitText;
+    }
   }
 
   if (options?.studentId) {

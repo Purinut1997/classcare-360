@@ -1272,9 +1272,9 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       if (
         r.studentId &&
         (!selectedClassroomId || activeRoomStudentIds.has(r.studentId)) &&
-        !r.sheetIdentity?.hasIdentityMismatch &&
         !r.isSimulation &&
         r.status === 'confirmed' &&
+        !r.sheetIdentity?.hasIdentityMismatch &&
         !latestByStudent.has(r.studentId)
       ) {
         latestByStudent.set(r.studentId, r);
