@@ -22,6 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import '../../styles/live-quiz-motion.css';
 import { isDemoSession } from '../../lib/auth';
 import { computeEffectiveExamScore } from '../../lib/examReadiness';
 import {
@@ -43,7 +44,10 @@ import {
 } from '../../lib/hybridExamService';
 import type { AppSessionContext } from '../../types/core';
 import type { AnswerSheetConfig, ExamScoreBand } from '../../types/omr';
+import { QuizCarey } from './QuizCarey';
 import type { OmrAssessmentOption } from './OmrScanner';
+
+const QUESTION_SECONDS = 25;
 
 interface LiveQuizHostPanelProps {
   config: AnswerSheetConfig;
@@ -106,7 +110,7 @@ export function LiveQuizHostPanel({
   const [copiedPin, setCopiedPin] = useState(false);
   const [submissions, setSubmissions] = useState<OnlineExamSubmissionRecord[]>([]);
   const [answeredCount, setAnsweredCount] = useState(0);
-  const [countdownSec, setCountdownSec] = useState(25);
+  const [countdownSec, setCountdownSec] = useState(QUESTION_SECONDS);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isSyncingScores, setIsSyncingScores] = useState(false);
   const [isCreatingAssess, setIsCreatingAssess] = useState(false);
@@ -197,7 +201,7 @@ export function LiveQuizHostPanel({
     if (!activeSessionId || activeSessionMode !== 'live_quiz' || activeSessionStatus !== 'active') {
       return;
     }
-    setCountdownSec(25);
+    setCountdownSec(QUESTION_SECONDS);
     const timer = window.setInterval(() => {
       setCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
@@ -380,7 +384,7 @@ export function LiveQuizHostPanel({
     }
     return new Set<string>();
   }, [isRevealed, currentQuestion]);
-  const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || s.score || 0));
+  const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || Math.round(s.score * 100)));
   const hasOnlyPlaceholderPrompts = useMemo(
     () =>
       authoredQuestions.length > 0 &&
@@ -589,7 +593,7 @@ export function LiveQuizHostPanel({
           /* ===================== LIVE QUIZ PROJECTOR HOST ===================== */
           <div
             ref={stageRef}
-            className="rounded-3xl bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-5 text-white shadow-xl sm:p-7"
+            className="live-quiz-motion rounded-3xl bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-5 text-white shadow-xl sm:p-7"
           >
             {/* Stage Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-4">
@@ -632,9 +636,10 @@ export function LiveQuizHostPanel({
 
             {/* Stage Body by Status */}
             {activeSession.status === 'lobby' && (
-              <div className="mt-6 grid gap-6 md:grid-cols-12 md:items-center">
+              <div className="quiz-enter mt-6 grid gap-6 md:grid-cols-12 md:items-center">
                 <div className="flex flex-col items-center rounded-2xl bg-white/10 p-5 text-center md:col-span-5">
-                  <p className="text-xs font-bold text-indigo-200">เข้าเล่นบนมือถือที่ /exam หรือสแกน QR</p>
+                  <QuizCarey size={52} />
+                  <p className="mt-1 text-xs font-bold text-indigo-200">เข้าเล่นบนมือถือที่ /exam หรือสแกน QR</p>
                   <p className="mt-2 font-mono text-4xl font-black tracking-[0.2em] text-amber-300 sm:text-5xl">
                     {activeSession.pin_code}
                   </p>
@@ -678,7 +683,7 @@ export function LiveQuizHostPanel({
                       {submissions.map((s) => (
                         <span
                           key={s.id}
-                          className="rounded-full border border-white/20 bg-white/15 px-3.5 py-1.5 text-xs font-bold animate-in zoom-in-95"
+                          className="rounded-full border border-white/20 bg-white/15 px-3.5 py-1.5 text-xs font-bold"
                         >
                           {s.nickname || s.student_name}
                         </span>
@@ -702,7 +707,7 @@ export function LiveQuizHostPanel({
                   </span>
                   {activeSession.status === 'active' ? (
                     <div className="flex items-center gap-3">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-black text-amber-200">
+                      <span className={`inline-flex min-w-24 items-center gap-1 rounded-full px-3 py-1 text-xs font-black tabular-nums ${countdownSec <= 5 ? 'bg-rose-400/20 text-rose-100' : 'bg-amber-400/20 text-amber-200'}`}>
                         <Clock size={13} aria-hidden="true" />
                         {countdownSec} วินาที
                       </span>
@@ -718,8 +723,16 @@ export function LiveQuizHostPanel({
                   )}
                 </div>
 
+                {activeSession.status === 'active' && (
+                  <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-white/15">
+                    <div key={activeSession.current_question_index}
+                      className={`quiz-clock-fill h-full rounded-full ${countdownSec <= 5 ? 'bg-rose-300' : 'bg-amber-300'}`}
+                      style={{ transform: `scaleX(${countdownSec / QUESTION_SECONDS})` }} />
+                  </div>
+                )}
+
                 {/* Question Prompt Banner */}
-                <div className="rounded-2xl bg-white p-5 text-center text-slate-900 shadow-lg">
+                <div key={currentQuestion.id} className="quiz-enter rounded-2xl bg-white p-5 text-center text-slate-900 shadow-lg">
                   <p className="text-lg font-extrabold sm:text-2xl">{currentQuestion.prompt || `ข้อที่ ${currentQuestion.number}`}</p>
                 </div>
 
@@ -733,7 +746,7 @@ export function LiveQuizHostPanel({
                       return (
                         <div
                           key={`${currentQuestion.id}-opt-${idx}`}
-                          className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 font-extrabold shadow-md transition ${
+                          className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 font-extrabold shadow-md transition-opacity motion-reduce:transition-none ${
                             OPTION_COLORS[idx % OPTION_COLORS.length]
                           } ${dimmed ? 'opacity-35' : ''} ${isCorrectOption ? 'ring-4 ring-white' : ''}`}
                         >
@@ -743,13 +756,13 @@ export function LiveQuizHostPanel({
                             </span>
                             <span className="text-base">{choiceText}</span>
                           </div>
-                          {isCorrectOption ? <CheckCircle2 size={22} className="shrink-0" /> : null}
+                          {isCorrectOption ? <CheckCircle2 size={22} className="quiz-reveal shrink-0" aria-hidden="true" /> : null}
                         </div>
                       );
                     })}
                   </div>
                 ) : isRevealed ? (
-                  <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-500/20 p-4 text-center">
+                  <div className="quiz-enter rounded-2xl border-2 border-emerald-300 bg-emerald-500/20 p-4 text-center">
                     <p className="text-xs font-bold text-emerald-200">
                       {isCurrentBonus ? 'ข้อนี้แจกคะแนนฟรีทุกคน!' : 'คำตอบที่ถูกต้อง'}
                     </p>
@@ -776,10 +789,10 @@ export function LiveQuizHostPanel({
                         อันดับคะแนนล่าสุด (Top 5)
                       </h4>
                     </div>
-                    <div className="mt-3 space-y-2.5">
+                    <div className="quiz-rows mt-3 space-y-2.5">
                       {submissions.slice(0, 5).map((sub, idx) => {
                         const pts = sub.live_points || Math.round(sub.score * 100);
-                        const barWidth = Math.max(8, Math.round((pts / maxLeaderboardPts) * 100));
+                        const scoreRatio = Math.min(1, Math.max(0, pts / maxLeaderboardPts));
                         return (
                           <div key={sub.id} className="flex items-center gap-3">
                             <span
@@ -800,10 +813,10 @@ export function LiveQuizHostPanel({
                             </span>
                             <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
                               <div
-                                className={`h-full rounded-full transition-all duration-500 ${
+                                className={`quiz-rank-fill h-full rounded-full ${
                                   idx === 0 ? 'bg-amber-400' : idx === 1 ? 'bg-emerald-500' : 'bg-sky-500'
                                 }`}
-                                style={{ width: `${barWidth}%` }}
+                                style={{ transform: `scaleX(${scoreRatio})` }}
                               />
                             </div>
                             <span className="w-16 text-right font-mono text-sm font-black">{pts}</span>
@@ -857,9 +870,9 @@ export function LiveQuizHostPanel({
 
             {activeSession.status === 'closed' && (
               <div className="mt-6 space-y-5 text-center">
-                <Trophy size={48} className="mx-auto text-amber-300" aria-hidden="true" />
+                <QuizCarey celebrating size={80} />
                 <h4 className="font-display text-2xl font-black">สรุปอันดับควิซสด</h4>
-                <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-3">
+                <div className="quiz-rows mx-auto grid max-w-2xl gap-3 sm:grid-cols-3">
                   {submissions.slice(0, 3).map((sub, idx) => (
                     <div key={sub.id} className="rounded-2xl border border-white/20 bg-white/10 p-4">
                       <p className="text-xs font-bold text-amber-300">อันดับที่ {idx + 1}</p>

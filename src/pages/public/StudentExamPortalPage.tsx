@@ -10,10 +10,11 @@ import {
   LayoutGrid,
   Send,
   Sparkles,
-  Trophy,
   UserCheck,
   X,
 } from 'lucide-react';
+import { QuizCarey } from '../../components/omr/QuizCarey';
+import '../../styles/live-quiz-motion.css';
 import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
@@ -477,7 +478,7 @@ export function StudentExamPortalPage() {
     const mySelectedAns = qNumKey ? answers[qNumKey] : undefined;
 
     return (
-      <main className="flex min-h-screen flex-col justify-between bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
+      <main className="live-quiz-motion flex min-h-screen flex-col justify-between bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
         <header className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-2.5 text-xs font-bold">
           <span>{nickname || effectiveStudentName}</span>
           <span className="rounded-full bg-amber-400/20 px-3 py-1 font-mono font-black text-amber-200">
@@ -502,8 +503,8 @@ export function StudentExamPortalPage() {
             </div>
           )}
           {(!liveState || liveState.status === 'lobby') && (
-            <div className="rounded-3xl bg-white/10 p-8 text-center">
-              <Sparkles size={40} className="mx-auto text-amber-300" />
+            <div className="quiz-enter rounded-3xl bg-white/10 p-8 text-center">
+              <QuizCarey />
               <h2 className="mt-3 font-display text-2xl font-black">เข้ามาในห้องแล้ว!</h2>
               <p className="mt-2 text-sm text-indigo-200">
                 ชื่อของคุณคือ <strong>{nickname}</strong>
@@ -513,7 +514,7 @@ export function StudentExamPortalPage() {
           )}
 
           {liveState?.status === 'active' && liveQuestion && (
-            <div className="space-y-4">
+            <div key={qIdx} className="quiz-enter space-y-4">
               <div className="rounded-2xl bg-white p-4 text-center text-slate-900">
                 <p className="text-xs font-bold text-indigo-600">
                   ข้อ {qIdx + 1} / {questions.length}
@@ -547,7 +548,7 @@ export function StudentExamPortalPage() {
                             finalize: false,
                           }).then((result) => setLivePoints(result.livePoints)).catch((error) => setJoinError(error instanceof Error ? error.message : 'ส่งคำตอบไม่สำเร็จ'));
                         }}
-                        className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left font-black shadow-lg transition ${
+                        className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left font-black shadow-lg quiz-choice transition-[opacity,scale] ${
                           QUIZ_BTN_STYLES[cIdx % QUIZ_BTN_STYLES.length]
                         } ${mySelectedAns && !picked ? 'opacity-40' : ''} ${picked ? 'ring-4 ring-white' : ''}`}
                       >
@@ -604,7 +605,7 @@ export function StudentExamPortalPage() {
               )}
 
               {mySelectedAns ? (
-                <p className="rounded-xl bg-white/15 py-2 text-center text-xs font-bold text-emerald-200">
+                <p role="status" className="quiz-enter rounded-xl bg-white/15 py-2 text-center text-xs font-bold text-emerald-200">
                   ส่งคำตอบแล้ว! รอคุณครูเฉลย...
                 </p>
               ) : null}
@@ -612,10 +613,10 @@ export function StudentExamPortalPage() {
           )}
 
           {liveState?.status === 'revealed' && (
-            <div className="rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl space-y-3">
+            <div className="quiz-enter space-y-3 rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl">
               {lastQuestionResult === 'correct' ? (
                 <>
-                  <CheckCircle2 size={44} className="mx-auto text-emerald-600" />
+                  <QuizCarey key={qIdx} celebrating size={56} />
                   <h2 className="text-xl font-black text-emerald-800">
                     {liveState.revealed_correct?.isBonus ? 'ข้อนี้แจกคะแนนฟรี!' : 'ตอบถูกต้อง! เก่งมาก!'}
                   </h2>
@@ -668,8 +669,8 @@ export function StudentExamPortalPage() {
           )}
 
           {liveState?.status === 'closed' && (
-            <div className="rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl space-y-3">
-              <Trophy size={48} className="mx-auto text-amber-500" />
+            <div className="quiz-enter space-y-3 rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl">
+              <QuizCarey celebrating size={80} />
               <h2 className="font-display text-2xl font-black">จบควิซแล้ว!</h2>
               <p className="text-sm font-bold text-indigo-700">คะแนนรวมของคุณ: {livePoints} แต้ม</p>
               <div className="space-y-1.5 border-t border-slate-100 pt-3 text-left text-xs font-bold">
