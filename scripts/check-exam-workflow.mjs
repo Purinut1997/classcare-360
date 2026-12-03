@@ -39,6 +39,10 @@ const {
   calculateLiveQuizQuestionPoints,
   getChoiceDisplayOrder,
   resolveDisplayNameForLiveQuiz,
+  isValidLiveQuizAvatar,
+  resolveStudentMascot,
+  withAvatarMetadata,
+  AVATAR_ANSWER_META_KEY,
 } = await import(`data:text/javascript;base64,${Buffer.from(liveQuizJs).toString('base64')}`);
 
 const defaultLq = resolveLiveQuizSettings(undefined);
@@ -91,5 +95,15 @@ assert.deepEqual([...shuffledA].sort((a, b) => a - b), [0, 1, 2, 3]);
 assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'nickname'), 'แมวส้มสายฟ้า');
 assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'real_name'), 'ด.ช.สมชาย ใจดี');
 assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'nickname', true), 'ด.ช.สมชาย ใจดี');
+
+// Student mascot metadata & deterministic fallback
+assert.equal(isValidLiveQuizAvatar('bunny'), true);
+assert.equal(isValidLiveQuizAvatar('dragon'), false);
+const enrichedAnswers = withAvatarMetadata({ '1': 'A' }, 'cat');
+assert.equal(enrichedAnswers['1'], 'A');
+assert.equal(enrichedAnswers[AVATAR_ANSWER_META_KEY], 'cat');
+assert.equal(resolveStudentMascot(enrichedAnswers, 'sub-1'), 'cat');
+assert.equal(resolveStudentMascot({ [AVATAR_ANSWER_META_KEY]: 'invalid' }, 'sub-1'), resolveStudentMascot(null, 'sub-1'));
+assert.equal(resolveStudentMascot(null), 'shiba');
 
 console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, simulation gradebook isolation, and live quiz settings');

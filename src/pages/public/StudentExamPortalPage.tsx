@@ -3,9 +3,7 @@ import { useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
-  Award,
   Check,
-  CheckCircle2,
   Clock,
   Flag,
   Flame,
@@ -13,10 +11,17 @@ import {
   Send,
   Sparkles,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
 } from 'lucide-react';
-import { QuizCarey } from '../../components/omr/QuizCarey';
+import {
+  CuteCareyAvatar,
+  MASCOT_OPTIONS,
+  type MascotAvatarType,
+} from '../../components/support/CuteCareyAvatar';
+import { QuizCarey, QuizStageBackdrop } from '../../components/omr/QuizCarey';
 import '../../styles/live-quiz-motion.css';
 import { isSafeExamImageUrl } from '../../lib/examQuestionImages';
 import { roundScoreTo2Decimals } from '../../lib/examReadiness';
@@ -28,15 +33,39 @@ import {
   getChoiceDisplayLabel,
   getChoiceDisplayOrder,
   getLiveQuizPublicState,
+  isValidLiveQuizAvatar,
   joinOnlineExamByPin,
   normalizeAnswerText,
   normalizeChoiceKey,
   resolveLiveQuizSettings,
+  resolveStudentMascot,
   submitOnlineExamAttempt,
+  withAvatarMetadata,
   type JoinExamResult,
   type LiveQuizPointBreakdown,
   type LiveQuizPublicState,
 } from '../../lib/hybridExamService';
+import { playLiveQuizSound } from '../../lib/liveQuizSounds';
+
+const STUDENT_MASCOT_STORAGE_KEY = 'classcare_student_mascot_v1';
+const STUDENT_SOUND_STORAGE_KEY = 'classcare_student_quiz_sound_v1';
+
+function loadSavedStudentMascot(): MascotAvatarType {
+  try {
+    const raw = window.localStorage.getItem(STUDENT_MASCOT_STORAGE_KEY);
+    return isValidLiveQuizAvatar(raw) ? raw : 'shiba';
+  } catch {
+    return 'shiba';
+  }
+}
+
+function loadSavedStudentSound(): boolean {
+  try {
+    return window.localStorage.getItem(STUDENT_SOUND_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 const QUIZ_BTN_STYLES = [
   'bg-emerald-600 border-emerald-400 text-white active:scale-[0.98]',
@@ -58,6 +87,10 @@ export function StudentExamPortalPage() {
   const [manualName, setManualName] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [nickname, setNickname] = useState(() => generateCuteThaiNickname());
+  const [selectedMascot, setSelectedMascot] = useState<MascotAvatarType>(() =>
+    loadSavedStudentMascot(),
+  );
+  const [studentSoundEnabled, setStudentSoundEnabled] = useState(() => loadSavedStudentSound());
   const [studentSearch, setStudentSearch] = useState('');
   const [hasEnteredRoom, setHasEnteredRoom] = useState(false);
 
@@ -89,6 +122,28 @@ export function StudentExamPortalPage() {
   const answerSubmittedAtRef = useRef<Record<string, number>>({});
   const awardedKeysRef = useRef<Set<string>>(new Set());
   const streakRef = useRef(0);
+  const closedSoundPlayedRef = useRef(false);
+
+  const handleSelectMascot = (mascot: MascotAvatarType) => {
+    setSelectedMascot(mascot);
+    try {
+      window.localStorage.setItem(STUDENT_MASCOT_STORAGE_KEY, mascot);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const toggleStudentSound = () => {
+    setStudentSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(STUDENT_SOUND_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!zoomedImage) return;
@@ -161,14 +216,16 @@ export function StudentExamPortalPage() {
 
   const handleEnterExamRoom = async () => {
     if (!effectiveStudentName || !activePin || !joinData?.session) return;
+    closedSoundPlayedRef.current = false;
     if (joinData.session.mode === 'live_quiz') {
+      playLiveQuizSound('join', studentSoundEnabled);
       await submitOnlineExamAttempt({
         pin: activePin,
         studentName: effectiveStudentName,
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
         nickname: effectiveNickname,
-        answers: {},
+        answers: withAvatarMetadata({}, selectedMascot),
         flaggedQuestions: [],
         livePoints: 0,
         finalize: false,
@@ -280,6 +337,7 @@ export function StudentExamPortalPage() {
     setLastQuestionResult(isCorrect ? 'correct' : 'wrong');
 
     if (isCorrect) {
+      playLiveQuizSound('correct', studentSoundEnabled);
       const nextStreak = streakRef.current + 1;
       streakRef.current = nextStreak;
       const answeredAt = answerSubmittedAtRef.current[qNumKey] || Date.now();
@@ -300,12 +358,13 @@ export function StudentExamPortalPage() {
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
         nickname: effectiveNickname,
-        answers,
+        answers: withAvatarMetadata(answers, selectedMascot),
         flaggedQuestions: flagged,
         livePoints: nextPoints,
         finalize: false,
       });
     } else {
+      playLiveQuizSound('wrong', studentSoundEnabled);
       streakRef.current = 0;
       setLastEarned(null);
     }
@@ -320,8 +379,21 @@ export function StudentExamPortalPage() {
     livePoints,
     liveSettings,
     liveState,
+    selectedMascot,
     selectedRosterStudent?.id,
+    studentSoundEnabled,
   ]);
+
+  useEffect(() => {
+    if (
+      joinData?.session?.mode === 'live_quiz' &&
+      liveStatus === 'closed' &&
+      !closedSoundPlayedRef.current
+    ) {
+      closedSoundPlayedRef.current = true;
+      playLiveQuizSound('podium', studentSoundEnabled);
+    }
+  }, [joinData?.session?.mode, liveStatus, studentSoundEnabled]);
 
   const handleSubmitMobileExam = async () => {
     if (!joinData?.session || !effectiveStudentName) return;
@@ -332,10 +404,11 @@ export function StudentExamPortalPage() {
         studentName: effectiveStudentName,
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
-        answers,
+        answers: withAvatarMetadata(answers, selectedMascot),
         flaggedQuestions: flagged,
         finalize: true,
       });
+      playLiveQuizSound('podium', studentSoundEnabled);
       setSubmittedResult({
         score: res.score,
         maxScore: res.maxScore,
@@ -514,6 +587,39 @@ export function StudentExamPortalPage() {
               </div>
             ))}
 
+          {/* Mascot Picker for both Live Quiz and Mobile Exam */}
+          <div className="rounded-2xl border border-[#e3e9e0] bg-[#fafbf9] p-3">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-[#1f2924]">เลือกตัวการ์ตูนประจำตัว</label>
+              <span className="text-[11px] font-bold text-[#2f7d5b]">
+                {MASCOT_OPTIONS.find((m) => m.id === selectedMascot)?.name}
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-5 gap-1.5">
+              {MASCOT_OPTIONS.map((opt) => {
+                const active = selectedMascot === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSelectMascot(opt.id)}
+                    aria-pressed={active}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 transition ${
+                      active
+                        ? 'border-[#2f7d5b] bg-[#eaf5ef] ring-2 ring-[#2f7d5b]/30'
+                        : 'border-[#e5e8e1] bg-white hover:border-[#bfe0cd]'
+                    }`}
+                  >
+                    <CuteCareyAvatar type={opt.id} size={40} animate={false} />
+                    <span className="w-full truncate text-center text-[10px] font-bold text-[#1f2924]">
+                      {opt.name.replace('น้อง', '')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <button
             type="button"
             disabled={!effectiveStudentName}
@@ -541,20 +647,35 @@ export function StudentExamPortalPage() {
           liveSettings.shuffleChoices,
         )
       : [];
+    const isTopChampion = liveState?.leaderboard?.[0]?.display_name === studentDisplayName;
 
     return (
-      <main className="live-quiz-motion flex min-h-screen flex-col justify-between bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
-        <header className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-2.5 text-xs font-bold">
-          <span className="truncate">{studentDisplayName}</span>
-          <span className="rounded-full bg-amber-400/20 px-3 py-1 font-mono font-black text-amber-200">
-            {livePoints} แต้ม
-          </span>
+      <main className="live-quiz-motion relative flex min-h-screen flex-col justify-between overflow-hidden bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
+        <QuizStageBackdrop />
+        <header className="relative z-10 flex items-center justify-between gap-2 rounded-2xl bg-white/10 px-3.5 py-2 text-xs font-bold backdrop-blur-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <CuteCareyAvatar type={selectedMascot} size={26} animate={false} />
+            <span className="truncate">{studentDisplayName}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleStudentSound}
+              aria-label={studentSoundEnabled ? 'ปิดเสียงเอฟเฟกต์' : 'เปิดเสียงเอฟเฟกต์'}
+              className="grid h-7 w-7 place-items-center rounded-full bg-white/10 text-indigo-100 hover:bg-white/20"
+            >
+              {studentSoundEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+            </button>
+            <span className="rounded-full bg-amber-400/20 px-3 py-1 font-mono font-black text-amber-200">
+              {livePoints} แต้ม
+            </span>
+          </div>
         </header>
 
-        <div className="mx-auto my-auto w-full max-w-md space-y-5 py-6">
+        <div className="relative z-10 mx-auto my-auto w-full max-w-md space-y-5 py-6">
           {(!liveState || liveState.status === 'lobby') && (
             <div className="quiz-enter rounded-3xl bg-white/10 p-8 text-center">
-              <QuizCarey />
+              <QuizCarey mascot={selectedMascot} mood="excited" size={76} speechBubble="พร้อมลุยแล้ว!" />
               <h2 className="mt-3 font-display text-2xl font-black">เข้ามาในห้องแล้ว!</h2>
               <p className="mt-2 text-sm text-indigo-200">
                 ชื่อของคุณคือ <strong>{studentDisplayName}</strong>
@@ -567,9 +688,24 @@ export function StudentExamPortalPage() {
             <div key={qIdx} className="quiz-enter space-y-4">
               <div className="space-y-3 rounded-2xl bg-white p-4 text-center text-slate-900">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-indigo-600">
-                    ข้อ {qIdx + 1} / {questions.length}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <QuizCarey
+                      mascot={selectedMascot}
+                      mood={
+                        mySelectedAns
+                          ? 'excited'
+                          : liveSettings.secondsPerQuestion > 0 &&
+                              studentCountdownSec > 0 &&
+                              studentCountdownSec <= 5
+                            ? 'urgent'
+                            : 'idle'
+                      }
+                      size={38}
+                    />
+                    <p className="text-xs font-bold text-indigo-600">
+                      ข้อ {qIdx + 1} / {questions.length}
+                    </p>
+                  </div>
                   {liveSettings.secondsPerQuestion > 0 ? (
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black tabular-nums ${
@@ -642,7 +778,7 @@ export function StudentExamPortalPage() {
                             studentCode: effectiveStudentCode || null,
                             studentId: selectedRosterStudent?.id || null,
                             nickname: effectiveNickname,
-                            answers: nextAns,
+                            answers: withAvatarMetadata(nextAns, selectedMascot),
                             flaggedQuestions: flagged,
                             livePoints,
                             finalize: false,
@@ -677,7 +813,7 @@ export function StudentExamPortalPage() {
                       studentCode: effectiveStudentCode || null,
                       studentId: selectedRosterStudent?.id || null,
                       nickname: effectiveNickname,
-                      answers: nextAns,
+                      answers: withAvatarMetadata(nextAns, selectedMascot),
                       flaggedQuestions: flagged,
                       livePoints,
                       finalize: false,
@@ -716,12 +852,18 @@ export function StudentExamPortalPage() {
             <div className="quiz-enter space-y-3 rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl">
               {lastQuestionResult === 'correct' ? (
                 <>
-                  <QuizCarey key={qIdx} celebrating size={56} />
+                  <QuizCarey
+                    key={qIdx}
+                    mascot={selectedMascot}
+                    mood="celebrating"
+                    size={68}
+                    speechBubble={lastEarned && lastEarned.streak >= 2 ? 'ร้อนแรงมาก!' : 'เก่งสุด ๆ!'}
+                  />
                   <h2 className="text-xl font-black text-emerald-800">
                     {liveState.revealed_correct?.isBonus ? 'ข้อนี้แจกคะแนนฟรี!' : 'ตอบถูกต้อง! เก่งมาก!'}
                   </h2>
                   {lastEarned ? (
-                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <div className="quiz-streak-pop flex flex-wrap items-center justify-center gap-1.5">
                       <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
                         +{lastEarned.totalEarned} แต้ม
                       </span>
@@ -741,7 +883,13 @@ export function StudentExamPortalPage() {
                 </>
               ) : (
                 <>
-                  <Award size={44} className="mx-auto text-amber-500" />
+                  <QuizCarey
+                    key={qIdx}
+                    mascot={selectedMascot}
+                    mood="encourage"
+                    size={64}
+                    speechBubble="ไม่เป็นไร ข้อหน้าสู้ใหม่!"
+                  />
                   <h2 className="text-xl font-black text-slate-900">
                     เฉลยคือ{' '}
                     {(() => {
@@ -780,8 +928,18 @@ export function StudentExamPortalPage() {
                   <p className="text-xs font-black text-slate-700">อันดับ Top 5</p>
                   {liveState.leaderboard.slice(0, 5).map((item, idx) => (
                     <div key={item.submission_id} className="flex items-center justify-between text-xs font-bold">
-                      <span>
-                        {idx + 1}. {item.display_name}
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-4 text-slate-500">{idx + 1}.</span>
+                        <CuteCareyAvatar
+                          type={
+                            item.display_name === studentDisplayName
+                              ? selectedMascot
+                              : resolveStudentMascot(null, item.submission_id)
+                          }
+                          size={20}
+                          animate={false}
+                        />
+                        <span className="truncate">{item.display_name}</span>
                       </span>
                       <span className="font-mono">{item.live_points}</span>
                     </div>
@@ -793,14 +951,31 @@ export function StudentExamPortalPage() {
 
           {liveState?.status === 'closed' && (
             <div className="quiz-enter space-y-3 rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl">
-              <QuizCarey celebrating size={80} />
+              <QuizCarey
+                mascot={selectedMascot}
+                mood="celebrating"
+                confettiVariant="stage"
+                showCrown={isTopChampion}
+                speechBubble={isTopChampion ? 'แชมป์ประจำห้อง!' : 'ทำได้ดีมาก!'}
+                size={84}
+              />
               <h2 className="font-display text-2xl font-black">จบควิซแล้ว!</h2>
               <p className="text-sm font-bold text-indigo-700">คะแนนรวมของคุณ: {livePoints} แต้ม</p>
               <div className="space-y-1.5 border-t border-slate-100 pt-3 text-left text-xs font-bold">
                 {liveState.leaderboard.slice(0, 5).map((item, idx) => (
-                  <div key={item.submission_id} className="flex justify-between">
-                    <span>
-                      อันดับ {idx + 1}: {item.display_name}
+                  <div key={item.submission_id} className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-indigo-700">อันดับ {idx + 1}:</span>
+                      <CuteCareyAvatar
+                        type={
+                          item.display_name === studentDisplayName
+                            ? selectedMascot
+                            : resolveStudentMascot(null, item.submission_id)
+                        }
+                        size={20}
+                        animate={false}
+                      />
+                      <span className="truncate">{item.display_name}</span>
                     </span>
                     <span className="font-mono">{item.live_points}</span>
                   </div>
@@ -810,7 +985,7 @@ export function StudentExamPortalPage() {
           )}
         </div>
 
-        <footer className="text-center text-[11px] text-indigo-200/70">ClassCare 360 Live Quiz</footer>
+        <footer className="relative z-10 text-center text-[11px] text-indigo-200/70">ClassCare 360 Live Quiz</footer>
 
         {zoomedImage ? (
           <div
@@ -852,11 +1027,15 @@ export function StudentExamPortalPage() {
   // ==================== 4. MOBILE EXAM RESULT SCREEN ====================
   if (submittedResult) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f6f8f5] p-4">
-        <div className="w-full max-w-md rounded-3xl border border-[#dce3d7] bg-white p-7 text-center shadow-sm space-y-4">
-          <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#e6f4ec] text-[#1c573d]">
-            <CheckCircle2 size={34} />
-          </span>
+      <main className="live-quiz-motion flex min-h-screen items-center justify-center bg-[#f6f8f5] p-4">
+        <div className="quiz-enter w-full max-w-md rounded-3xl border border-[#dce3d7] bg-white p-7 text-center shadow-sm space-y-4">
+          <QuizCarey
+            mascot={selectedMascot}
+            mood="celebrating"
+            confettiVariant="stage"
+            size={84}
+            speechBubble="ส่งคำตอบเรียบร้อย เก่งมาก!"
+          />
           <h1 className="font-display text-2xl font-black text-[#1f2924]">ส่งคำตอบเรียบร้อยแล้ว!</h1>
           <p className="text-xs font-semibold text-[#75827a]">
             {effectiveStudentName} · {sess.title}
@@ -890,11 +1069,14 @@ export function StudentExamPortalPage() {
       {/* Top Bar */}
       <header className="sticky top-0 z-20 border-b border-[#e5e8e1] bg-white/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="truncate text-xs font-extrabold text-[#1f2924]">{sess.title}</p>
-            <p className="text-[11px] font-semibold text-[#75827a]">
-              ข้อ {currentIdx + 1} จาก {questions.length} · ตอบแล้ว {answeredCount} ข้อ
-            </p>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CuteCareyAvatar type={selectedMascot} size={30} animate={false} />
+            <div className="min-w-0">
+              <p className="truncate text-xs font-extrabold text-[#1f2924]">{sess.title}</p>
+              <p className="text-[11px] font-semibold text-[#75827a]">
+                ข้อ {currentIdx + 1} จาก {questions.length} · ตอบแล้ว {answeredCount} ข้อ
+              </p>
+            </div>
           </div>
           <button
             type="button"

@@ -24,6 +24,8 @@ import {
   StopCircle,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -46,18 +48,30 @@ import {
   normalizeChoiceKey,
   resolveDisplayNameForLiveQuiz,
   resolveLiveQuizSettings,
+  resolveStudentMascot,
   updateOnlineExamSessionState,
   type LiveQuizSettings,
   type OnlineExamMode,
   type OnlineExamSessionRecord,
   type OnlineExamSubmissionRecord,
 } from '../../lib/hybridExamService';
+import { playLiveQuizSound } from '../../lib/liveQuizSounds';
 import type { AppSessionContext } from '../../types/core';
 import type { AnswerSheetConfig, ExamScoreBand } from '../../types/omr';
-import { QuizCarey } from './QuizCarey';
+import { CuteCareyAvatar } from '../support/CuteCareyAvatar';
+import { QuizCarey, QuizPodiumStage, QuizStageBackdrop } from './QuizCarey';
 import type { OmrAssessmentOption } from './OmrScanner';
 
 const LIVE_QUIZ_SETTINGS_STORAGE_KEY = 'classcare_live_quiz_settings_v1';
+const LIVE_QUIZ_SOUND_STORAGE_KEY = 'classcare_live_quiz_sound_v1';
+
+function loadSavedSoundEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(LIVE_QUIZ_SOUND_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 function loadSavedLiveQuizSettings(): LiveQuizSettings {
   try {
@@ -132,6 +146,7 @@ export function LiveQuizHostPanel({
   const [mobileShowScoreImmediately, setMobileShowScoreImmediately] = useState(true);
   const [mobileShuffleChoices, setMobileShuffleChoices] = useState(false);
   const [hostShowRealNamesOverride, setHostShowRealNamesOverride] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => loadSavedSoundEnabled());
   const [countdownSec, setCountdownSec] = useState(() => loadSavedLiveQuizSettings().secondsPerQuestion);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isSyncingScores, setIsSyncingScores] = useState(false);
@@ -141,6 +156,21 @@ export function LiveQuizHostPanel({
 
   const stageRef = useRef<HTMLDivElement>(null);
   const autoRevealedKeyRef = useRef<string | null>(null);
+  const prevJoinCountRef = useRef<number>(0);
+  const prevStageKeyRef = useRef<string>('');
+  const prevSoundTickRef = useRef<number>(-1);
+
+  const toggleHostSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(LIVE_QUIZ_SOUND_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   const updateLiveQuizSettings = (patch: Partial<LiveQuizSettings>) => {
     setLiveQuizSettings((prev) => {
@@ -300,6 +330,45 @@ export function LiveQuizHostPanel({
     activeSessionPin,
     isLocalFallback,
   ]);
+
+  // Trigger Live Quiz sound effects on clean state transitions
+  useEffect(() => {
+    if (!activeSessionId || activeSessionMode !== 'live_quiz') {
+      prevJoinCountRef.current = 0;
+      prevStageKeyRef.current = '';
+      return;
+    }
+    if (activeSessionStatus === 'lobby' && submissions.length > prevJoinCountRef.current) {
+      playLiveQuizSound('join', soundEnabled);
+    }
+    prevJoinCountRef.current = submissions.length;
+  }, [activeSessionId, activeSessionMode, activeSessionStatus, submissions.length, soundEnabled]);
+
+  useEffect(() => {
+    if (!activeSessionId || activeSessionMode !== 'live_quiz' || !activeSessionStatus) return;
+    const stageKey = `${activeSessionId}:${activeSessionStatus}:${activeSessionQuestionIdx ?? 0}`;
+    if (stageKey === prevStageKeyRef.current) return;
+    const hadPrevious = Boolean(prevStageKeyRef.current);
+    prevStageKeyRef.current = stageKey;
+    prevSoundTickRef.current = -1;
+    if (!hadPrevious && activeSessionStatus === 'lobby') return;
+    if (activeSessionStatus === 'active') playLiveQuizSound('start', soundEnabled);
+    else if (activeSessionStatus === 'revealed') playLiveQuizSound('reveal', soundEnabled);
+    else if (activeSessionStatus === 'closed') playLiveQuizSound('podium', soundEnabled);
+  }, [activeSessionId, activeSessionMode, activeSessionStatus, activeSessionQuestionIdx, soundEnabled]);
+
+  useEffect(() => {
+    if (
+      activeSessionMode !== 'live_quiz' ||
+      activeSessionStatus !== 'active' ||
+      activeSecondsPerQuestion <= 0
+    ) {
+      return;
+    }
+    if (countdownSec <= 0 || countdownSec > 5 || prevSoundTickRef.current === countdownSec) return;
+    prevSoundTickRef.current = countdownSec;
+    playLiveQuizSound(countdownSec <= 3 ? 'tick_urgent' : 'tick', soundEnabled);
+  }, [activeSessionMode, activeSessionStatus, activeSecondsPerQuestion, countdownSec, soundEnabled]);
 
   const handleLaunchSession = async (targetMode: OnlineExamMode = launchMode) => {
     setIsLaunching(true);
@@ -873,8 +942,10 @@ export function LiveQuizHostPanel({
           /* ===================== LIVE QUIZ PROJECTOR HOST ===================== */
           <div
             ref={stageRef}
-            className="live-quiz-motion rounded-3xl bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-5 text-white shadow-xl sm:p-7"
+            className="live-quiz-motion relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-5 text-white shadow-xl sm:p-7"
           >
+            <QuizStageBackdrop />
+            <div className="relative z-10">
             {/* Stage Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-4">
               <div>
@@ -924,6 +995,15 @@ export function LiveQuizHostPanel({
                   <Users size={14} aria-hidden="true" />
                   <span>{submissions.length} คนในห้อง</span>
                 </span>
+                <button
+                  type="button"
+                  onClick={toggleHostSound}
+                  className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold hover:bg-white/25"
+                  title={soundEnabled ? 'ปิดเสียงเอฟเฟกต์' : 'เปิดเสียงเอฟเฟกต์'}
+                >
+                  {soundEnabled ? <Volume2 size={13} aria-hidden="true" /> : <VolumeX size={13} aria-hidden="true" />}
+                  <span>{soundEnabled ? 'เสียง' : 'ปิดเสียง'}</span>
+                </button>
                 <a
                   href={examPortalUrl}
                   target="_blank"
@@ -949,8 +1029,8 @@ export function LiveQuizHostPanel({
             {activeSession.status === 'lobby' && (
               <div className="quiz-enter mt-6 grid gap-6 md:grid-cols-12 md:items-center">
                 <div className="flex flex-col items-center rounded-2xl bg-white/10 p-5 text-center md:col-span-5">
-                  <QuizCarey size={52} />
-                  <p className="mt-1 text-xs font-bold text-indigo-200">เข้าเล่นบนมือถือที่ /exam หรือสแกน QR</p>
+                  <QuizCarey mascot="shiba" mood="excited" size={60} speechBubble="สแกนเข้าห้องเลย!" />
+                  <p className="mt-1.5 text-xs font-bold text-indigo-200">เข้าเล่นบนมือถือที่ /exam หรือสแกน QR</p>
                   <p className="mt-2 font-mono text-4xl font-black tracking-[0.2em] text-amber-300 sm:text-5xl">
                     {activeSession.pin_code}
                   </p>
@@ -989,17 +1069,20 @@ export function LiveQuizHostPanel({
                   </div>
 
                   {submissions.length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="quiz-rows flex flex-wrap gap-2">
                       {submissions.map((s) => (
                         <span
                           key={s.id}
-                          className="rounded-full border border-white/20 bg-white/15 px-3.5 py-1.5 text-xs font-bold"
+                          className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/15 py-1 pl-1.5 pr-3.5 text-xs font-bold"
                         >
-                          {resolveDisplayNameForLiveQuiz(
-                            s,
-                            activeLiveSettings.identityDisplayMode,
-                            hostShowRealNamesOverride,
-                          )}
+                          <CuteCareyAvatar type={resolveStudentMascot(s.answers, s.id)} size={24} animate={false} />
+                          <span>
+                            {resolveDisplayNameForLiveQuiz(
+                              s,
+                              activeLiveSettings.identityDisplayMode,
+                              hostShowRealNamesOverride,
+                            )}
+                          </span>
                         </span>
                       ))}
                     </div>
@@ -1021,6 +1104,15 @@ export function LiveQuizHostPanel({
                   </span>
                   {activeSession.status === 'active' ? (
                     <div className="flex items-center gap-3">
+                      <QuizCarey
+                        mascot="shiba"
+                        mood={
+                          activeLiveSettings.secondsPerQuestion > 0 && countdownSec > 0 && countdownSec <= 5
+                            ? 'urgent'
+                            : 'idle'
+                        }
+                        size={36}
+                      />
                       {activeLiveSettings.secondsPerQuestion > 0 ? (
                         <span className={`inline-flex min-w-24 items-center gap-1 rounded-full px-3 py-1 text-xs font-black tabular-nums ${countdownSec <= 5 ? 'bg-rose-400/20 text-rose-100' : 'bg-amber-400/20 text-amber-200'}`}>
                           <Clock size={13} aria-hidden="true" />
@@ -1181,6 +1273,7 @@ export function LiveQuizHostPanel({
                               >
                                 {idx + 1}
                               </span>
+                              <CuteCareyAvatar type={resolveStudentMascot(sub.answers, sub.id)} size={28} animate={false} />
                               <span className="w-36 truncate text-sm font-extrabold">
                                 {resolveDisplayNameForLiveQuiz(
                                   sub,
@@ -1248,29 +1341,22 @@ export function LiveQuizHostPanel({
 
             {activeSession.status === 'closed' && (
               <div className="mt-6 space-y-5 text-center">
-                <QuizCarey celebrating size={80} />
-                <h4 className="font-display text-2xl font-black">สรุปอันดับควิซสด</h4>
-                <div className="quiz-rows mx-auto grid max-w-2xl gap-3 sm:grid-cols-3">
-                  {submissions.slice(0, 3).map((sub, idx) => (
-                    <div key={sub.id} className="rounded-2xl border border-white/20 bg-white/10 p-4">
-                      <p className="text-xs font-bold text-amber-300">อันดับที่ {idx + 1}</p>
-                      <p className="mt-1 truncate text-base font-black">
-                        {resolveDisplayNameForLiveQuiz(
-                          sub,
-                          activeLiveSettings.identityDisplayMode,
-                          hostShowRealNamesOverride,
-                        )}
-                      </p>
-                      <p className="mt-1 font-mono text-xl font-black text-emerald-300">
-                        {sub.live_points || Math.round(sub.score * 100)} แต้ม
-                      </p>
-                      <p className="text-[11px] text-indigo-200">
-                        ถูก {sub.score}/{sub.max_score} คะแนน
-                      </p>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex justify-center">
+                <h4 className="font-display text-2xl font-black">สรุปอันดับควิซสด &amp; แท่นรับรางวัล</h4>
+                <QuizPodiumStage
+                  entries={submissions.slice(0, 5).map((sub) => ({
+                    id: sub.id,
+                    displayName: resolveDisplayNameForLiveQuiz(
+                      sub,
+                      activeLiveSettings.identityDisplayMode,
+                      hostShowRealNamesOverride,
+                    ),
+                    mascot: resolveStudentMascot(sub.answers, sub.id),
+                    livePoints: sub.live_points || Math.round(sub.score * 100),
+                    score: sub.score,
+                    maxScore: sub.max_score,
+                  }))}
+                />
+                <div className="flex justify-center pt-1">
                   <button
                     type="button"
                     disabled={isSyncingScores}
@@ -1283,6 +1369,7 @@ export function LiveQuizHostPanel({
                 </div>
               </div>
             )}
+            </div>
           </div>
         ) : (
           /* ===================== MOBILE EXAM HOST DASHBOARD ===================== */

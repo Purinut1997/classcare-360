@@ -1,6 +1,49 @@
 export type LiveQuizScoringMode = 'speed_bonus' | 'fixed_points';
 export type LiveQuizIdentityMode = 'nickname' | 'real_name';
 
+export const LIVE_QUIZ_AVATAR_IDS = ['bear', 'cat', 'bunny', 'girl', 'shiba'] as const;
+export type LiveQuizAvatarId = (typeof LIVE_QUIZ_AVATAR_IDS)[number];
+
+/** Safe metadata key stored inside `answers` JSONB (ignored by numeric question graders). */
+export const AVATAR_ANSWER_META_KEY = '__avatar';
+
+export function isValidLiveQuizAvatar(value: unknown): value is LiveQuizAvatarId {
+  return (
+    typeof value === 'string' &&
+    (LIVE_QUIZ_AVATAR_IDS as readonly string[]).includes(value)
+  );
+}
+
+/** Resolves student's selected mascot from answer metadata or deterministic seed fallback. */
+export function resolveStudentMascot(
+  answers?: Record<string, string | string[]> | null,
+  fallbackSeed?: string,
+): LiveQuizAvatarId {
+  const raw = answers?.[AVATAR_ANSWER_META_KEY];
+  if (isValidLiveQuizAvatar(raw)) {
+    return raw;
+  }
+  const seed = (fallbackSeed || '').trim();
+  if (!seed) return 'shiba';
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return LIVE_QUIZ_AVATAR_IDS[(hash >>> 0) % LIVE_QUIZ_AVATAR_IDS.length];
+}
+
+/** Attaches chosen mascot metadata to an answers object without altering numeric answer keys. */
+export function withAvatarMetadata(
+  answers: Record<string, string | string[]>,
+  avatar: LiveQuizAvatarId,
+): Record<string, string | string[]> {
+  return {
+    ...answers,
+    [AVATAR_ANSWER_META_KEY]: avatar,
+  };
+}
+
 export interface LiveQuizSettings {
   secondsPerQuestion: number;
   autoRevealOnTimeout: boolean;

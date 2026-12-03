@@ -2,12 +2,18 @@ import { supabase } from './supabaseClient';
 import { computeEffectiveExamScore, roundScoreTo2Decimals } from './examReadiness';
 import { isSafeExamImageUrl, resolveQuestionImagesForOnlineExam } from './examQuestionImages';
 import {
+  AVATAR_ANSWER_META_KEY,
   DEFAULT_LIVE_QUIZ_SETTINGS,
+  LIVE_QUIZ_AVATAR_IDS,
   LIVE_QUIZ_TIME_PRESETS,
   calculateLiveQuizQuestionPoints,
   getChoiceDisplayOrder,
+  isValidLiveQuizAvatar,
   resolveDisplayNameForLiveQuiz,
   resolveLiveQuizSettings,
+  resolveStudentMascot,
+  withAvatarMetadata,
+  type LiveQuizAvatarId,
   type LiveQuizIdentityMode,
   type LiveQuizPointBreakdown,
   type LiveQuizScoringMode,
@@ -21,14 +27,20 @@ import type {
 } from '../types/omr';
 
 export {
+  AVATAR_ANSWER_META_KEY,
   DEFAULT_LIVE_QUIZ_SETTINGS,
+  LIVE_QUIZ_AVATAR_IDS,
   LIVE_QUIZ_TIME_PRESETS,
   calculateLiveQuizQuestionPoints,
   getChoiceDisplayOrder,
+  isValidLiveQuizAvatar,
   resolveDisplayNameForLiveQuiz,
   resolveLiveQuizSettings,
+  resolveStudentMascot,
+  withAvatarMetadata,
 };
 export type {
+  LiveQuizAvatarId,
   LiveQuizIdentityMode,
   LiveQuizPointBreakdown,
   LiveQuizScoringMode,
