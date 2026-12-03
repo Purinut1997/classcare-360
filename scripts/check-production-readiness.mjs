@@ -111,6 +111,8 @@ const requiredMigrations = [
   '0103_atomic_savings_posting.sql',
   '0104_secure_online_exam_participants.sql',
   '0105_workspace_teacher_exam_drafts.sql',
+  '0106_omr_exam_paper_details.sql',
+  '0107_quiz_guest_and_roster.sql',
 ];
 
 const requiredFunctions = [

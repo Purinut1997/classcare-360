@@ -2157,7 +2157,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
               </>
             )}
           </section>
-          {hasActiveExam && !needsClassroomSelection && (
+          {hasActiveExam && (
             <section className="space-y-2" aria-labelledby="exam-overview-methods">
               <h2 id="exam-overview-methods" className="px-1 text-base font-semibold text-[#1f2924]">เอกสารและวิธีจัดสอบ</h2>
               <div className="grid gap-2.5 sm:grid-cols-2">
@@ -2330,7 +2330,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
             </div>
           </div>
 
-          {needsClassroomSelection ? (
+          {needsClassroomSelection && currentTab !== 'live' ? (
             renderClassroomRequiredGate('run')
           ) : (
             <>

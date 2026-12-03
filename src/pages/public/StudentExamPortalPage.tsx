@@ -18,6 +18,7 @@ import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
   claimExamParticipant,
+  joinPracticeQuiz,
   generateCuteThaiNickname,
   getChoiceDisplayLabel,
   getLiveQuizPublicState,
@@ -50,6 +51,7 @@ export function StudentExamPortalPage() {
   const [manualCode, setManualCode] = useState('');
   const [nickname, setNickname] = useState(() => generateCuteThaiNickname());
   const [studentSearch, setStudentSearch] = useState('');
+  const [rollNumber, setRollNumber] = useState('');
   const [personalCode, setPersonalCode] = useState('');
   const [isClaiming, setIsClaiming] = useState(false);
   const [hasEnteredRoom, setHasEnteredRoom] = useState(false);
@@ -133,10 +135,18 @@ export function StudentExamPortalPage() {
     setIsClaiming(true); setJoinError(null);
     try {
       let identity = { studentName: effectiveStudentName, studentCode: effectiveStudentCode || null, studentId: selectedRosterStudent?.id || null };
-      if ((joinData.session.security_version || 1) >= 2) {
-        const participant = await claimExamParticipant(activePin, personalCode.trim());
+      const access = joinData.session.exam_payload.quizAccess;
+      const secured = (joinData.session.security_version || 1) >= 2;
+      if (access === 'practice' && !secured) {
+        identity = { studentName: nickname.trim(), studentCode: crypto.randomUUID(), studentId: null };
+        setManualName(identity.studentName);
+        setManualCode(identity.studentCode ?? '');
+      } else if (secured) {
+        const participant = access === 'practice'
+          ? await joinPracticeQuiz(activePin, nickname.trim())
+          : await claimExamParticipant(activePin, personalCode.trim(), access === 'graded' ? rollNumber : undefined);
         identity = { studentName: participant.student_name, studentCode: participant.student_code, studentId: participant.student_id };
-        setManualName(participant.student_name); setManualCode(participant.student_code); setSelectedStudentId('');
+        setManualName(participant.student_name); setManualCode(participant.student_code ?? ''); setSelectedStudentId('');
       } else if (!identity.studentName) return;
       if (joinData.session.mode === 'live_quiz') await submitOnlineExamAttempt({ pin: activePin, ...identity, nickname, answers: {}, flaggedQuestions: [], finalize: false });
       setHasEnteredRoom(true);
@@ -351,7 +361,7 @@ export function StudentExamPortalPage() {
             </div>
           ) : null}
 
-          {joinData.students.length > 0 ? (
+          {payload.quizAccess !== 'practice' && joinData.students.length > 0 ? (
             <div className="space-y-2">
               <label className="block text-xs font-bold text-[#1f2924]">เลือกชื่อของคุณจากรายชื่อห้อง</label>
               <input
@@ -393,7 +403,14 @@ export function StudentExamPortalPage() {
             </div>
           ) : null}
 
-          {(sess.security_version || 1) >= 2 ? <label className="grid gap-2 text-sm font-semibold">รหัสเข้าสอบส่วนตัวจากครู
+          {payload.quizAccess === 'practice' && <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">รอบทบทวน · ตั้งชื่อเล่นแล้วเข้าร่วมได้เลย คะแนนใช้เฉพาะในเกม</p>}
+          {payload.quizAccess === 'graded' && <label className="grid gap-2 text-sm font-semibold">
+            เลขที่ในห้อง {sess.classroom_name || 'ที่ครูเลือก'}
+            <input inputMode="numeric" autoComplete="off" maxLength={6} value={rollNumber}
+              onChange={(event) => setRollNumber(event.target.value.replace(/[๐-๙]/g, (digit) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(digit))).replace(/\D/g, ''))}
+              placeholder="เช่น 7" className="h-11 rounded-xl border border-[#dce3d7] px-3" />
+          </label>}
+          {payload.quizAccess === 'practice' ? null : (sess.security_version || 1) >= 2 ? <label className="grid gap-2 text-sm font-semibold">รหัสเข้าสอบส่วนตัวจากครู
             <input autoComplete="off" value={personalCode} onChange={(event) => setPersonalCode(event.target.value)} placeholder="รหัส 12 ตัวอักษร" className="h-11 rounded-xl border border-[#dce3d7] px-3 font-mono uppercase" />
             <span className="text-xs font-normal text-slate-500">ใช้รหัสของตนเอง ระบบจะระบุชื่อและห้องให้ ไม่ใช้ PIN ห้องแทนรหัสส่วนตัว</span>
           </label> : <div className="grid gap-2.5 sm:grid-cols-2">
@@ -431,6 +448,7 @@ export function StudentExamPortalPage() {
               <input
                 type="text"
                 value={nickname}
+                maxLength={32}
                 onChange={(e) => setNickname(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-xl border border-indigo-200 bg-white px-3 text-sm font-black text-indigo-950 outline-none"
               />
@@ -440,7 +458,7 @@ export function StudentExamPortalPage() {
           {joinError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{joinError}</p>}
           <button
             type="button"
-            disabled={isClaiming || ((sess.security_version || 1) >= 2 ? !personalCode.trim() : !effectiveStudentName)}
+            disabled={isClaiming || (payload.quizAccess === 'practice' ? !nickname.trim() : payload.quizAccess === 'graded' ? !rollNumber || !personalCode.trim() : (sess.security_version || 1) >= 2 ? !personalCode.trim() : !effectiveStudentName)}
             onClick={() => void handleEnterExamRoom()}
             className="h-12 w-full rounded-2xl bg-[#1c342b] text-sm font-black text-white shadow-sm transition hover:bg-[#2f7d5b] disabled:opacity-40"
           >

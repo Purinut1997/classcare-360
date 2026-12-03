@@ -29,6 +29,7 @@ import {
   buildDefaultQuestionsFromOmrConfig,
   createOnlineExamSession,
   issueExamEntryCodes,
+  type QuizAccess,
   type ExamEntryCode,
   fetchOnlineExamSubmissions,
   getChoiceDisplayLabel,
@@ -94,6 +95,8 @@ export function LiveQuizHostPanel({
   embeddedInUnifiedShell = false,
 }: LiveQuizHostPanelProps) {
   const [launchMode, setLaunchMode] = useState<OnlineExamMode>(preferredMode);
+  const [quizAccess, setQuizAccess] = useState<QuizAccess>('practice');
+  const [isUpdatingState, setIsUpdatingState] = useState(false);
   const [entryCodes, setEntryCodes] = useState<ExamEntryCode[]>([]);
   const [isIssuingCodes, setIsIssuingCodes] = useState(false);
   const [activeSession, setActiveSession] = useState<OnlineExamSessionRecord | null>(null);
@@ -202,6 +205,10 @@ export function LiveQuizHostPanel({
   }, [activeSessionId, activeSessionMode, activeSessionStatus, activeSessionQuestionIdx]);
 
   const handleLaunchSession = async (targetMode: OnlineExamMode = launchMode) => {
+    if (targetMode === 'live_quiz' && quizAccess === 'graded' && (!activeClassroomId || !session || isDemoSession(session))) {
+      setToastMsg('โหมดเก็บคะแนนต้องใช้บัญชีครูและเลือกห้องเรียนก่อนเปิดควิซ');
+      return;
+    }
     setIsLaunching(true);
     setToastMsg(null);
     const activeRoom = classrooms.find((c) => c.id === activeClassroomId);
@@ -210,7 +217,8 @@ export function LiveQuizHostPanel({
         workspaceId: session?.workspace?.id || '',
         classroomId: activeClassroomId || null,
         classroomName: activeRoom?.name || null,
-        assessmentId: selectedAssessmentId || null,
+        assessmentId: targetMode === 'live_quiz' && quizAccess === 'practice' ? null : selectedAssessmentId || null,
+        quizAccess: targetMode === 'live_quiz' ? quizAccess : undefined,
         createdBy: session?.profile?.id || null,
         mode: targetMode,
         config,
@@ -222,6 +230,7 @@ export function LiveQuizHostPanel({
 
       if (res.session) {
         setActiveSession(res.session);
+        setEntryCodes([]);
         setIsLocalFallback(Boolean(res.isLocalFallback));
         setSubmissions([]);
       } else {
@@ -236,7 +245,7 @@ export function LiveQuizHostPanel({
     status?: OnlineExamSessionRecord['status'];
     currentQuestionIndex?: number;
   }) => {
-    if (!activeSession) return;
+    if (!activeSession || isUpdatingState) return;
     const nextSession: OnlineExamSessionRecord = {
       ...activeSession,
       ...(patch.status ? { status: patch.status } : {}),
@@ -244,15 +253,23 @@ export function LiveQuizHostPanel({
         ? { current_question_index: patch.currentQuestionIndex }
         : {}),
     };
-    setActiveSession(nextSession);
-    await updateOnlineExamSessionState({
-      sessionId: activeSession.id,
-      workspaceId: session?.workspace?.id || '',
-      pinCode: activeSession.pin_code,
-      status: patch.status,
-      currentQuestionIndex: patch.currentQuestionIndex,
-      isLocalFallback,
-    });
+    setIsUpdatingState(true);
+    setToastMsg(null);
+    try {
+      await updateOnlineExamSessionState({
+        sessionId: activeSession.id,
+        workspaceId: session?.workspace?.id || '',
+        pinCode: activeSession.pin_code,
+        status: patch.status,
+        currentQuestionIndex: patch.currentQuestionIndex,
+        isLocalFallback,
+      });
+      setActiveSession(nextSession);
+    } catch (error) {
+      setToastMsg(error instanceof Error ? error.message : 'เปลี่ยนสถานะห้องไม่สำเร็จ');
+    } finally {
+      setIsUpdatingState(false);
+    }
   };
 
   const handleQuickCreateAssessment = async () => {
@@ -275,8 +292,12 @@ export function LiveQuizHostPanel({
   };
 
   const handleSyncToGradebook = async () => {
-    if (!activeSession) return;
-    let targetAssessmentId = selectedAssessmentId;
+    if (!activeSession || activeSession.exam_payload.quizAccess === 'practice') return;
+    if (activeSession.classroom_id && activeSession.classroom_id !== activeClassroomId) {
+      setToastMsg('กรุณากลับไปเลือกห้องของรอบนี้ก่อนลงสมุดคะแนน');
+      return;
+    }
+    let targetAssessmentId = activeSession.assessment_id || selectedAssessmentId;
     if (!targetAssessmentId) {
       const rawTotalPts = authoredQuestions.reduce(
         (s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1),
@@ -422,6 +443,20 @@ export function LiveQuizHostPanel({
           </div>
         ) : null}
 
+        {launchMode === 'live_quiz' && (
+          <fieldset className="grid gap-2 rounded-2xl border border-emerald-100 bg-emerald-50/50 p-3 sm:grid-cols-2">
+            <legend className="px-1 text-sm font-bold text-[#1c573d]">รูปแบบควิซสด</legend>
+            {(['practice', 'graded'] as const).map((access) => (
+              <label key={access} className="flex cursor-pointer items-start gap-2 rounded-xl bg-white p-3 text-sm">
+                <input type="radio" name="quiz-access" checked={quizAccess === access}
+                  onChange={() => setQuizAccess(access)} className="mt-1 accent-emerald-700" />
+                <span><strong>{access === 'practice' ? 'ทบทวน / เตรียมพร้อม' : 'เก็บคะแนนตามเลขที่'}</strong>
+                  <span className="block text-xs text-slate-600">{access === 'practice' ? 'PIN + ชื่อเล่น · คะแนนเฉพาะในเกม' : 'PIN + เลขที่ + รหัสส่วนตัว · ลงสมุดคะแนนได้'}</span></span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+
         {/* Select Mode + Classroom (hidden when unified top bar already has classroom selector) + Assessment */}
         <div className={`grid gap-3 ${embeddedInUnifiedShell ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
           <div>
@@ -472,7 +507,7 @@ export function LiveQuizHostPanel({
             </div>
           ) : null}
 
-          <div>
+          {(launchMode !== 'live_quiz' || quizAccess === 'graded') && <div>
             <label className="block text-[11px] font-bold text-[#75827a]">ช่องคะแนน ปพ.๕ ที่เชื่อมไว้</label>
             <div className="mt-1 flex gap-1.5">
               <select
@@ -498,7 +533,7 @@ export function LiveQuizHostPanel({
                 <span>สร้างช่อง</span>
               </button>
             </div>
-          </div>
+          </div>}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#eff1ec] pt-3">
@@ -528,7 +563,7 @@ export function LiveQuizHostPanel({
         </div>
       </div>
 
-      {activeSession && (activeSession.security_version || 1) >= 2 && <details className="exam-bento-card p-4">
+      {activeSession && activeSession.exam_payload.quizAccess !== 'practice' && (activeSession.security_version || 1) >= 2 && <details className="exam-bento-card p-4">
         <summary className="cursor-pointer font-semibold">รหัสเข้าสอบรายคน · แจกเป็นรายบุคคล</summary>
         <p className="my-2 text-xs text-slate-600">PIN เป็นรหัสห้อง นักเรียนต้องใช้รหัสส่วนตัวอีกชั้น ห้ามส่งตารางรหัสทั้งห้องในกลุ่มสาธารณะ การออกใหม่จะเปลี่ยนเฉพาะรหัสที่ยังไม่ถูกใช้</p>
         <button type="button" disabled={isIssuingCodes} className="rounded-xl bg-emerald-800 px-4 py-2 text-sm text-white" onClick={async () => {
@@ -536,7 +571,7 @@ export function LiveQuizHostPanel({
           try { setEntryCodes(await issueExamEntryCodes(activeSession.id)); } catch (error) { setToastMsg(error instanceof Error ? error.message : 'สร้างรหัสไม่สำเร็จ'); }
           finally { setIsIssuingCodes(false); }
         }}>{isIssuingCodes ? 'กำลังสร้าง…' : 'สร้าง / ออกรหัสส่วนตัวใหม่'}</button>
-        {entryCodes.length > 0 && <div className="mt-3 max-h-80 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">นักเรียน</th><th className="p-2">รหัสส่วนตัว</th></tr></thead><tbody>{entryCodes.map((entry) => <tr key={entry.student_id}><td className="p-2">{entry.student_code} · {entry.name}</td><td className="p-2 font-mono">{entry.entry_code || 'เข้าร่วมแล้ว'}</td></tr>)}</tbody></table></div>}
+        {entryCodes.length > 0 && <div className="mt-3 max-h-80 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">นักเรียน</th><th className="p-2">รหัสส่วนตัว</th></tr></thead><tbody>{entryCodes.map((entry) => <tr key={entry.student_id}><td className="p-2">{entry.roll_number ? `เลขที่ ${entry.roll_number}` : entry.student_code} · {entry.name}</td><td className="p-2 font-mono">{entry.entry_code || 'เข้าร่วมแล้ว'}</td></tr>)}</tbody></table></div>}
       </details>}
 
       {toastMsg ? (
@@ -629,6 +664,7 @@ export function LiveQuizHostPanel({
                     <h4 className="text-base font-extrabold">ผู้เล่นที่เข้ามาแล้ว ({submissions.length} คน)</h4>
                     <button
                       type="button"
+                      disabled={isUpdatingState}
                       onClick={() => void handleUpdateState({ status: 'active', currentQuestionIndex: 0 })}
                       className="inline-flex h-11 items-center gap-2 rounded-2xl bg-amber-400 px-6 text-sm font-black text-slate-950 shadow-lg transition hover:bg-amber-300"
                     >
@@ -783,6 +819,7 @@ export function LiveQuizHostPanel({
                   {activeSession.status === 'active' ? (
                     <button
                       type="button"
+                      disabled={isUpdatingState}
                       onClick={() => void handleUpdateState({ status: 'revealed' })}
                       className="inline-flex h-11 items-center gap-2 rounded-2xl bg-amber-400 px-5 text-sm font-black text-slate-950 shadow-md hover:bg-amber-300"
                     >
@@ -791,6 +828,7 @@ export function LiveQuizHostPanel({
                   ) : (activeSession.current_question_index || 0) + 1 < authoredQuestions.length ? (
                     <button
                       type="button"
+                      disabled={isUpdatingState}
                       onClick={() =>
                         void handleUpdateState({
                           status: 'active',
@@ -805,6 +843,7 @@ export function LiveQuizHostPanel({
                   ) : (
                     <button
                       type="button"
+                      disabled={isUpdatingState}
                       onClick={() => void handleUpdateState({ status: 'closed' })}
                       className="inline-flex h-11 items-center gap-2 rounded-2xl bg-amber-400 px-5 text-sm font-black text-slate-950 shadow-md hover:bg-amber-300"
                     >
@@ -834,7 +873,7 @@ export function LiveQuizHostPanel({
                     </div>
                   ))}
                 </div>
-                <div className="flex justify-center">
+                {activeSession.exam_payload.quizAccess !== 'practice' && <div className="flex justify-center">
                   <button
                     type="button"
                     disabled={isSyncingScores}
@@ -844,7 +883,7 @@ export function LiveQuizHostPanel({
                     <DatabaseZap size={16} aria-hidden="true" />
                     <span>{isSyncingScores ? 'กำลังบันทึก...' : 'นำคะแนนลงสมุดคะแนนทันที'}</span>
                   </button>
-                </div>
+                </div>}
               </div>
             )}
           </div>
@@ -892,7 +931,8 @@ export function LiveQuizHostPanel({
                 {activeSession.status !== 'closed' && (
                   <button
                     type="button"
-                    onClick={() => void handleUpdateState({ status: 'closed' })}
+                    disabled={isUpdatingState}
+                      onClick={() => void handleUpdateState({ status: 'closed' })}
                     className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 text-xs font-extrabold text-rose-700 hover:bg-rose-100"
                   >
                     <StopCircle size={14} aria-hidden="true" />

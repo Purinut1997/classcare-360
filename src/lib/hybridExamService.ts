@@ -20,7 +20,10 @@ export interface PublicExamQuestion {
   points: number;
 }
 
+export type QuizAccess = 'practice' | 'graded';
+
 export interface OnlineExamPayload {
+  quizAccess?: QuizAccess;
   title: string;
   subjectName: string;
   instructions: string;
@@ -562,12 +565,14 @@ export async function createOnlineExamSession(params: {
   questions: ExamQuestionItem[];
   students?: Array<{ id: string; student_code: string; first_name: string; last_name: string }>;
   isDemo?: boolean;
+  quizAccess?: QuizAccess;
   timeLimitMinutes?: number;
   showScoreImmediately?: boolean;
 }): Promise<{ session: OnlineExamSessionRecord | null; error?: string; isLocalFallback?: boolean }> {
-  if (!params.isDemo && !params.classroomId) return { session: null, error: 'กรุณาเลือกห้องเรียนก่อนเปิดสอบ เพื่อออกโค้ดส่วนตัวให้นักเรียน' };
+  if (!params.isDemo && !params.classroomId && params.quizAccess !== 'practice') return { session: null, error: 'กรุณาเลือกห้องเรียนก่อนเปิดสอบ เพื่อออกโค้ดส่วนตัวให้นักเรียน' };
   const pinCode = generateSixDigitPin();
   const { examPayload, answerKeyPayload } = buildPublicAndKeyPayloads(params.config, params.questions);
+  if (params.mode === 'live_quiz' && params.quizAccess) examPayload.quizAccess = params.quizAccess;
   const nowIso = new Date().toISOString();
 
   const localFallbackSession: LocalStoredSession = {
@@ -661,11 +666,13 @@ export async function updateOnlineExamSessionState(params: {
   }
   if (Object.keys(patch).length === 0) return;
 
-  await supabase
+  const { error } = await supabase
     .from('online_exam_sessions')
     .update(patch)
     .eq('workspace_id', params.workspaceId)
-    .eq('id', params.sessionId);
+    .eq('id', params.sessionId)
+    .select('id').single();
+  if (error) throw new Error('เซิร์ฟเวอร์ยังไม่ยืนยันการเปลี่ยนสถานะห้อง กรุณาลองอีกครั้ง');
 
   broadcastExamEvent(params.pinCode);
 }
@@ -965,17 +972,28 @@ export async function getLiveQuizPublicState(pin: string): Promise<LiveQuizPubli
 }
 
 
-export interface ExamParticipant { token: string; student_id: string; student_name: string; student_code: string }
-export interface ExamEntryCode { student_id: string; name: string; student_code: string; entry_code: string | null; claimed: boolean }
+export interface ExamParticipant { token: string; student_id: string | null; student_name: string; student_code: string | null }
+export interface ExamEntryCode { student_id: string; roll_number?: string; name: string; student_code: string; entry_code: string | null; claimed: boolean }
 export function readExamParticipant(pin: string): ExamParticipant | null {
   try { return JSON.parse(sessionStorage.getItem(`classcare:exam-participant:${pin}`) || 'null') as ExamParticipant | null; } catch { return null; }
 }
-export async function claimExamParticipant(pin: string, code: string): Promise<ExamParticipant> {
+async function claimParticipant(pin: string, rpc: string, args: Record<string, string>): Promise<ExamParticipant> {
   if (!supabase) throw new Error('ยังเชื่อมต่อห้องสอบไม่ได้');
-  const { data, error } = await supabase.rpc('claim_online_exam_participant', { p_pin: pin, p_entry_code: code });
-  if (error || !data?.token) throw new Error('รหัสส่วนตัวไม่ถูกต้อง หรือรอบสอบปิดแล้ว กรุณาติดต่อครู');
+  const { data, error } = await supabase.rpc(rpc, { p_pin: pin, ...args });
+  if (error || !data?.token) {
+    if (error?.message.includes('exam_roll_number_mismatch')) throw new Error('เลขที่ไม่ตรงกับรหัสส่วนตัว กรุณาตรวจเลขที่ในห้องนี้');
+    throw new Error('เข้าห้องไม่ได้ กรุณาตรวจรหัสหรือถามครูว่ารอบยังเปิดอยู่หรือไม่');
+  }
   sessionStorage.setItem(`classcare:exam-participant:${pin}`, JSON.stringify(data));
   return data as ExamParticipant;
+}
+export function claimExamParticipant(pin: string, code: string, rollNumber?: string): Promise<ExamParticipant> {
+  return rollNumber === undefined
+    ? claimParticipant(pin, 'claim_online_exam_participant', { p_entry_code: code })
+    : claimParticipant(pin, 'claim_online_exam_roster', { p_entry_code: code, p_roll_number: rollNumber });
+}
+export function joinPracticeQuiz(pin: string, nickname: string): Promise<ExamParticipant> {
+  return claimParticipant(pin, 'join_practice_quiz', { p_nickname: nickname });
 }
 export async function issueExamEntryCodes(sessionId: string): Promise<ExamEntryCode[]> {
   if (!supabase) throw new Error('ยังเชื่อมต่อห้องสอบไม่ได้');

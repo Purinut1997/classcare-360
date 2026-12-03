@@ -60,6 +60,39 @@ await assert.rejects(()=>submit({'1':'A'},p2.token,false));
 await db.query("update online_exam_sessions set security_version=1,legacy_submission_deadline=now()-interval '1 second' where id=$1",[sid]);
 await assert.rejects(()=>rpc("select submit_online_exam_attempt('123456','legacy','legacy') result"));
 assert.equal((await rpc("select join_online_exam_by_pin('123456') result")).found,false);
+
+await db.exec(fs.readFileSync(new URL('../supabase/migrations/0107_quiz_guest_and_roster.sql', import.meta.url),'utf8'));
+const practiceId = (await db.query(`insert into online_exam_sessions(workspace_id,pin_code,mode,title,exam_payload,answer_key_payload,security_version)
+  values($1,'234567','live_quiz','Practice',$2,$3,2) returning id`,[ws,JSON.stringify({...JSON.parse(payload),quizAccess:'practice'}),payload])).rows[0].id;
+const gradedId = (await db.query(`insert into online_exam_sessions(workspace_id,classroom_id,pin_code,mode,title,exam_payload,answer_key_payload,security_version)
+  values($1,$2,'345678','live_quiz','Graded',$3,$4,2) returning id`,[ws,room,JSON.stringify({...JSON.parse(payload),quizAccess:'graded'}),payload])).rows[0].id;
+await db.exec("set request.jwt.claim.sub='00000000-0000-0000-0000-000000000010';");
+const rosterCodes = await rpc('select issue_online_exam_codes($1) result',[gradedId]);
+assert.equal(rosterCodes[0].roll_number,'1');
+await assert.rejects(()=>rpc('select issue_online_exam_codes($1) result',[practiceId]),/exam_codes_session_unavailable/);
+await db.exec("set role anon;set request.jwt.claim.sub='';");
+const practiceJoin = (pin,nickname) => rpc('select join_practice_quiz($1,$2) result',[pin,nickname]);
+await assert.rejects(()=>practiceJoin('345678','Guest'),/exam_session_unavailable/);
+const guestA = await practiceJoin('234567','Same nickname');
+const guestB = await practiceJoin('234567','Same nickname');
+assert.equal(guestA.student_id,null);
+for (const guest of [guestA,guestB]) {
+  const result = await rpc("select submit_online_exam_attempt_v2('234567',$1,'{\"1\":\"A\"}','[]','Name override',false) result",[guest.token]);
+  assert.equal(result.live_points,1000);
+  assert.equal(result.leaderboard[0].display_name,'Same nickname');
+}
+const code=rosterCodes[0].entry_code;
+await assert.rejects(()=>rpc("select claim_online_exam_participant('345678',$1) result",[code]),/exam_roll_number_mismatch/);
+await assert.rejects(()=>rpc("select claim_online_exam_roster('345678',$1,'9') result",[code]),/exam_roll_number_mismatch/);
+const verified = await rpc("select claim_online_exam_roster('345678',$1,'01') result",[code]);
+assert.equal(verified.student_id,rosterCodes[0].student_id);
+const verifiedAnswer = await rpc("select submit_online_exam_attempt_v2('345678',$1,'{\"1\":\"A\"}','[]','Graded player',false) result",[verified.token]);
+assert.equal(verifiedAnswer.score,1);
+await db.exec('reset role;');
+const practiceEntries = (await db.query('select student_id from online_exam_submissions where session_id=$1',[practiceId])).rows;
+assert.deepEqual(practiceEntries,[{student_id:null},{student_id:null}]);
+assert.equal((await db.query('select student_id from online_exam_submissions where session_id=$1',[gradedId])).rows[0].student_id,verified.student_id);
+console.log('PASS: anonymous guest play, same-name separation, no guest student link, correct roster number required for graded quiz');
 await db.exec(fs.readFileSync(new URL('../supabase/migrations/0105_workspace_teacher_exam_drafts.sql', import.meta.url),'utf8'));
 await db.exec('set role authenticated;');
 await db.exec("set request.jwt.claim.sub='00000000-0000-0000-0000-000000000010';");
