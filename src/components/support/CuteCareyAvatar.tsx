@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 
 export type MascotAvatarType = "bear" | "cat" | "bunny" | "girl" | "shiba";
 
@@ -59,6 +59,8 @@ export function CuteCareyAvatar({
   animate = true,
 }: CuteCareyAvatarProps) {
   const dimension = typeof size === "number" ? `${size}px` : size;
+
+  const avatarId = useId();
 
   switch (type) {
     case "cat":
@@ -356,12 +358,12 @@ export function CuteCareyAvatar({
           xmlns="http://www.w3.org/2000/svg"
         >
           <defs>
-            <radialGradient id="shibaFurGrad" cx="50%" cy="40%" r="55%">
+            <radialGradient id={`${avatarId}-shibaFurGrad`} cx="50%" cy="40%" r="55%">
               <stop offset="0%" stopColor="#f59e0b" />
               <stop offset="75%" stopColor="#d97706" />
               <stop offset="100%" stopColor="#b45309" />
             </radialGradient>
-            <radialGradient id="shibaBlush" cx="50%" cy="50%" r="50%">
+            <radialGradient id={`${avatarId}-shibaBlush`} cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.5" />
               <stop offset="100%" stopColor="#f43f5e" stopOpacity="0" />
             </radialGradient>
@@ -376,7 +378,7 @@ export function CuteCareyAvatar({
           <polygon points="79,36 71,18 61,28" fill="#fffbeb" />
 
           {/* Shiba Face (Base Fur) */}
-          <circle cx="50" cy="56" r="35" fill="url(#shibaFurGrad)" stroke="#b45309" strokeWidth="1.5" />
+          <circle cx="50" cy="56" r="35" fill={`url(#${avatarId}-shibaFurGrad)`} stroke="#b45309" strokeWidth="1.5" />
 
           {/* White Muzzle & Cheeks (Shiba signature white masks) */}
           <path
@@ -399,8 +401,8 @@ export function CuteCareyAvatar({
           <circle cx="66" cy="54" r="1" fill="#ffffff" />
 
           {/* Blush */}
-          <circle cx="24" cy="62" r="7" fill="url(#shibaBlush)" />
-          <circle cx="76" cy="62" r="7" fill="url(#shibaBlush)" />
+          <circle cx="24" cy="62" r="7" fill={`url(#${avatarId}-shibaBlush)`} />
+          <circle cx="76" cy="62" r="7" fill={`url(#${avatarId}-shibaBlush)`} />
 
           {/* Nose */}
           <ellipse cx="50" cy="62" rx="5" ry="4" fill="#1c1917" />

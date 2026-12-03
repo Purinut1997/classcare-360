@@ -224,6 +224,41 @@ export async function resolveQuestionImagesForPrint(
   return result;
 }
 
+function normalizeImageMime(
+  blobType: string | null | undefined,
+  fileName?: string | null,
+): string {
+  const clean = (blobType || '').split(';')[0].trim().toLowerCase();
+  if (
+    clean === 'image/webp' ||
+    clean === 'image/png' ||
+    clean === 'image/jpeg' ||
+    clean === 'image/jpg' ||
+    clean === 'image/gif'
+  ) {
+    return clean === 'image/jpg' ? 'image/jpeg' : clean;
+  }
+
+  const ext = (fileName || '').split('.').pop()?.trim().toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'gif') return 'image/gif';
+  return 'image/webp';
+}
+
+function getOnlineExamFallbackUrl(
+  q: ExamQuestionItem,
+  rawUrl?: string | null,
+): string | null {
+  if (q.imageFileId) {
+    const printableCached = printableDataUrlCache.get(q.imageFileId);
+    if (printableCached && isSafeExamImageUrl(printableCached)) {
+      return printableCached.trim();
+    }
+  }
+  return rawUrl && isSafeExamImageUrl(rawUrl) ? rawUrl.trim() : null;
+}
+
 export async function resolveQuestionImagesForOnlineExam(
   workspaceId: string | null | undefined,
   questions: ExamQuestionItem[],
@@ -234,32 +269,46 @@ export async function resolveQuestionImagesForOnlineExam(
       const cacheKey = q.imageFileId || q.imageUrl || '';
       if (cacheKey) {
         const cachedDataUrl = onlineExamDataUrlCache.get(cacheKey);
-        if (cachedDataUrl) return [q.id, cachedDataUrl] as const;
+        if (cachedDataUrl && isSafeExamImageUrl(cachedDataUrl)) {
+          return [q.id, cachedDataUrl.trim()] as const;
+        }
       }
 
       const rawUrl = await resolveQuestionImageUrl(workspaceId, q);
-      if (!rawUrl) return null;
+      if (!rawUrl) {
+        const fallback = getOnlineExamFallbackUrl(q);
+        return fallback ? ([q.id, fallback] as const) : null;
+      }
 
       try {
         const response = await fetch(rawUrl);
         if (!response.ok) {
-          return isSafeExamImageUrl(rawUrl) ? ([q.id, rawUrl.trim()] as const) : null;
+          const fallback = getOnlineExamFallbackUrl(q, rawUrl);
+          return fallback ? ([q.id, fallback] as const) : null;
         }
         const blob = await response.blob();
-        const file = new File([blob], q.imageFileName || `q${q.number}.webp`, {
-          type: blob.type || 'image/webp',
+        const safeMime = normalizeImageMime(blob.type, q.imageFileName);
+        const normalizedBlob =
+          blob.type === safeMime ? blob : new Blob([blob], { type: safeMime });
+        const file = new File([normalizedBlob], q.imageFileName || `q${q.number}.webp`, {
+          type: safeMime,
         });
         const optimized = await convertImageToWebpWithStats(file, {
           ...IMAGE_WEBP_PRESETS.online_exam_figure,
           fallbackName: `q${q.number}`,
         });
         const dataUrl = await readBlobAsDataUrl(optimized.file);
+        if (!isSafeExamImageUrl(dataUrl)) {
+          const fallback = getOnlineExamFallbackUrl(q, rawUrl);
+          return fallback ? ([q.id, fallback] as const) : null;
+        }
         if (cacheKey) {
           onlineExamDataUrlCache.set(cacheKey, dataUrl);
         }
         return [q.id, dataUrl] as const;
       } catch {
-        return isSafeExamImageUrl(rawUrl) ? ([q.id, rawUrl.trim()] as const) : null;
+        const fallback = getOnlineExamFallbackUrl(q, rawUrl);
+        return fallback ? ([q.id, fallback] as const) : null;
       }
     }),
   );
