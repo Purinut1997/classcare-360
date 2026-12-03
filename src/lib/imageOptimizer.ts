@@ -86,6 +86,13 @@ export const IMAGE_WEBP_PRESETS = {
     preserveTransparency: false,
     fallbackName: 'exam-figure',
   },
+  /** Mobile & Live Quiz online exam figure: crisp retina readability with compact payload (~40-95 KB) */
+  online_exam_figure: {
+    maxEdge: 1080,
+    quality: 0.78,
+    preserveTransparency: false,
+    fallbackName: 'exam-online-figure',
+  },
 } as const satisfies Record<string, WebpOptimizeOptions>;
 
 export function formatFileBytes(bytes: number | null | undefined): string {

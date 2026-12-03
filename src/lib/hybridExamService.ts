@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { computeEffectiveExamScore, roundScoreTo2Decimals } from './examReadiness';
+import { isSafeExamImageUrl, resolveQuestionImagesForOnlineExam } from './examQuestionImages';
 import type {
   AnswerSheetConfig,
   ChoiceLabelType,
@@ -18,6 +19,8 @@ export interface PublicExamQuestion {
   prompt: string;
   choices?: string[];
   points: number;
+  imageUrl?: string;
+  imageCaption?: string;
 }
 
 export interface OnlineExamPayload {
@@ -406,7 +409,11 @@ export function syncQuestionsToOmrConfig(
   };
 }
 
-function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQuestionItem[]) {
+function buildPublicAndKeyPayloads(
+  config: AnswerSheetConfig,
+  questions: ExamQuestionItem[],
+  resolvedImages?: Record<string, string>,
+) {
   const rawTotal = questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1), 0);
   const hasScaledTarget =
     config.scaledMaxScore !== null &&
@@ -418,6 +425,9 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
 
   const publicQuestions: PublicExamQuestion[] = questions.map((q) => {
     const rawPts = Number.isFinite(q.points) && q.points >= 0 ? q.points : 1;
+    const rawImg = resolvedImages?.[q.id] || q.imageUrl;
+    const safeImgUrl = isSafeExamImageUrl(rawImg) ? rawImg!.trim() : undefined;
+    const trimmedCaption = q.imageCaption?.trim() || undefined;
     return {
       id: q.id,
       number: q.number,
@@ -426,6 +436,8 @@ function buildPublicAndKeyPayloads(config: AnswerSheetConfig, questions: ExamQue
       prompt: q.prompt,
       choices: q.choices,
       points: hasScaledTarget ? roundScoreTo2Decimals(rawPts * scaleFactor) : roundScoreTo2Decimals(rawPts),
+      ...(safeImgUrl ? { imageUrl: safeImgUrl } : {}),
+      ...(trimmedCaption ? { imageCaption: trimmedCaption } : {}),
     };
   });
 
@@ -564,7 +576,22 @@ export async function createOnlineExamSession(params: {
   showScoreImmediately?: boolean;
 }): Promise<{ session: OnlineExamSessionRecord | null; error?: string; isLocalFallback?: boolean }> {
   const pinCode = generateSixDigitPin();
-  const { examPayload, answerKeyPayload } = buildPublicAndKeyPayloads(params.config, params.questions);
+  let resolvedImages: Record<string, string> | undefined;
+  if (params.questions.some((q) => Boolean(q.imageFileId || q.imageUrl))) {
+    try {
+      resolvedImages = await resolveQuestionImagesForOnlineExam(
+        params.workspaceId || null,
+        params.questions,
+      );
+    } catch {
+      resolvedImages = undefined;
+    }
+  }
+  const { examPayload, answerKeyPayload } = buildPublicAndKeyPayloads(
+    params.config,
+    params.questions,
+    resolvedImages,
+  );
   const nowIso = new Date().toISOString();
 
   const localFallbackSession: LocalStoredSession = {

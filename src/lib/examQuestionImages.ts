@@ -11,6 +11,19 @@ import type { ExamQuestionItem } from '../types/omr';
 
 const previewUrlCache = new Map<string, string>();
 const printableDataUrlCache = new Map<string, string>();
+const onlineExamDataUrlCache = new Map<string, string>();
+
+export function isSafeExamImageUrl(raw?: string | null): boolean {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return false;
+  return (
+    trimmed.startsWith('data:image/webp') ||
+    trimmed.startsWith('data:image/png') ||
+    trimmed.startsWith('data:image/jpeg') ||
+    trimmed.startsWith('data:image/gif') ||
+    trimmed.startsWith('https://')
+  );
+}
 
 function readBlobAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -199,6 +212,55 @@ export async function resolveQuestionImagesForPrint(
       }
 
       return [q.id, rawUrl] as const;
+    }),
+  );
+
+  const result: Record<string, string> = {};
+  entries.forEach((entry) => {
+    if (entry && entry[1]) {
+      result[entry[0]] = entry[1];
+    }
+  });
+  return result;
+}
+
+export async function resolveQuestionImagesForOnlineExam(
+  workspaceId: string | null | undefined,
+  questions: ExamQuestionItem[],
+): Promise<Record<string, string>> {
+  const entries = await Promise.all(
+    questions.map(async (q) => {
+      if (!q.imageFileId && !q.imageUrl) return null;
+      const cacheKey = q.imageFileId || q.imageUrl || '';
+      if (cacheKey) {
+        const cachedDataUrl = onlineExamDataUrlCache.get(cacheKey);
+        if (cachedDataUrl) return [q.id, cachedDataUrl] as const;
+      }
+
+      const rawUrl = await resolveQuestionImageUrl(workspaceId, q);
+      if (!rawUrl) return null;
+
+      try {
+        const response = await fetch(rawUrl);
+        if (!response.ok) {
+          return isSafeExamImageUrl(rawUrl) ? ([q.id, rawUrl.trim()] as const) : null;
+        }
+        const blob = await response.blob();
+        const file = new File([blob], q.imageFileName || `q${q.number}.webp`, {
+          type: blob.type || 'image/webp',
+        });
+        const optimized = await convertImageToWebpWithStats(file, {
+          ...IMAGE_WEBP_PRESETS.online_exam_figure,
+          fallbackName: `q${q.number}`,
+        });
+        const dataUrl = await readBlobAsDataUrl(optimized.file);
+        if (cacheKey) {
+          onlineExamDataUrlCache.set(cacheKey, dataUrl);
+        }
+        return [q.id, dataUrl] as const;
+      } catch {
+        return isSafeExamImageUrl(rawUrl) ? ([q.id, rawUrl.trim()] as const) : null;
+      }
     }),
   );
 

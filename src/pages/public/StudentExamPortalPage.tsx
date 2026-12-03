@@ -10,10 +10,13 @@ import {
   LayoutGrid,
   Send,
   Sparkles,
-  Trophy,
   UserCheck,
   X,
+  ZoomIn,
 } from 'lucide-react';
+import { QuizCarey } from '../../components/omr/QuizCarey';
+import '../../styles/live-quiz-motion.css';
+import { isSafeExamImageUrl } from '../../lib/examQuestionImages';
 import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
@@ -59,6 +62,7 @@ export function StudentExamPortalPage() {
   const [isSubmitConfirmOpen, setIsSubmitConfirmOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [liveTextDraft, setLiveTextDraft] = useState('');
+  const [zoomedImage, setZoomedImage] = useState<{ src: string; caption?: string; title: string } | null>(null);
   const [submittedResult, setSubmittedResult] = useState<{
     score: number | null;
     maxScore: number;
@@ -71,6 +75,15 @@ export function StudentExamPortalPage() {
   const questionShownAtRef = useRef<number>(Date.now());
   const answerSubmittedAtRef = useRef<Record<string, number>>({});
   const awardedKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!zoomedImage) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setZoomedImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImage]);
 
   const activePin = (joinData?.session?.pin_code || pinInput).trim();
 
@@ -452,7 +465,7 @@ export function StudentExamPortalPage() {
     const mySelectedAns = qNumKey ? answers[qNumKey] : undefined;
 
     return (
-      <main className="flex min-h-screen flex-col justify-between bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
+      <main className="live-quiz-motion flex min-h-screen flex-col justify-between bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
         <header className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-2.5 text-xs font-bold">
           <span>{nickname || effectiveStudentName}</span>
           <span className="rounded-full bg-amber-400/20 px-3 py-1 font-mono font-black text-amber-200">
@@ -462,8 +475,8 @@ export function StudentExamPortalPage() {
 
         <div className="mx-auto my-auto w-full max-w-md space-y-5 py-6">
           {(!liveState || liveState.status === 'lobby') && (
-            <div className="rounded-3xl bg-white/10 p-8 text-center">
-              <Sparkles size={40} className="mx-auto text-amber-300" />
+            <div className="quiz-enter rounded-3xl bg-white/10 p-8 text-center">
+              <QuizCarey />
               <h2 className="mt-3 font-display text-2xl font-black">เข้ามาในห้องแล้ว!</h2>
               <p className="mt-2 text-sm text-indigo-200">
                 ชื่อของคุณคือ <strong>{nickname}</strong>
@@ -473,12 +486,42 @@ export function StudentExamPortalPage() {
           )}
 
           {liveState?.status === 'active' && liveQuestion && (
-            <div className="space-y-4">
-              <div className="rounded-2xl bg-white p-4 text-center text-slate-900">
+            <div key={qIdx} className="quiz-enter space-y-4">
+              <div className="space-y-3 rounded-2xl bg-white p-4 text-center text-slate-900">
                 <p className="text-xs font-bold text-indigo-600">
                   ข้อ {qIdx + 1} / {questions.length}
                 </p>
                 <h2 className="mt-1 text-lg font-extrabold">{liveQuestion.prompt || `ข้อที่ ${liveQuestion.number}`}</h2>
+                {isSafeExamImageUrl(liveQuestion.imageUrl) ? (
+                  <figure className="mx-auto flex flex-col items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setZoomedImage({
+                          src: liveQuestion.imageUrl!,
+                          caption: liveQuestion.imageCaption,
+                          title: `ภาพประกอบข้อ ${liveQuestion.number}`,
+                        })
+                      }
+                      className="group relative mx-auto block max-w-full"
+                    >
+                      <img
+                        src={liveQuestion.imageUrl}
+                        alt={`ภาพประกอบข้อ ${liveQuestion.number}`}
+                        className="mx-auto block max-h-56 max-w-full rounded-xl border border-slate-200 bg-white object-contain"
+                      />
+                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
+                        <ZoomIn size={12} aria-hidden="true" />
+                        <span>แตะขยายภาพ</span>
+                      </span>
+                    </button>
+                    {liveQuestion.imageCaption ? (
+                      <figcaption className="mt-1.5 text-center text-xs font-semibold text-slate-500">
+                        {liveQuestion.imageCaption}
+                      </figcaption>
+                    ) : null}
+                  </figure>
+                ) : null}
               </div>
 
               {(liveQuestion.choices || []).length > 0 ? (
@@ -507,7 +550,7 @@ export function StudentExamPortalPage() {
                             finalize: false,
                           });
                         }}
-                        className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left font-black shadow-lg transition ${
+                        className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left font-black shadow-lg quiz-choice transition-[opacity,scale] ${
                           QUIZ_BTN_STYLES[cIdx % QUIZ_BTN_STYLES.length]
                         } ${mySelectedAns && !picked ? 'opacity-40' : ''} ${picked ? 'ring-4 ring-white' : ''}`}
                       >
@@ -564,7 +607,7 @@ export function StudentExamPortalPage() {
               )}
 
               {mySelectedAns ? (
-                <p className="rounded-xl bg-white/15 py-2 text-center text-xs font-bold text-emerald-200">
+                <p role="status" className="quiz-enter rounded-xl bg-white/15 py-2 text-center text-xs font-bold text-emerald-200">
                   ส่งคำตอบแล้ว! รอคุณครูเฉลย...
                 </p>
               ) : null}
@@ -572,10 +615,10 @@ export function StudentExamPortalPage() {
           )}
 
           {liveState?.status === 'revealed' && (
-            <div className="rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl space-y-3">
+            <div className="quiz-enter space-y-3 rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl">
               {lastQuestionResult === 'correct' ? (
                 <>
-                  <CheckCircle2 size={44} className="mx-auto text-emerald-600" />
+                  <QuizCarey key={qIdx} celebrating size={56} />
                   <h2 className="text-xl font-black text-emerald-800">
                     {liveState.revealed_correct?.isBonus ? 'ข้อนี้แจกคะแนนฟรี!' : 'ตอบถูกต้อง! เก่งมาก!'}
                   </h2>
@@ -628,8 +671,8 @@ export function StudentExamPortalPage() {
           )}
 
           {liveState?.status === 'closed' && (
-            <div className="rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl space-y-3">
-              <Trophy size={48} className="mx-auto text-amber-500" />
+            <div className="quiz-enter space-y-3 rounded-3xl bg-white p-6 text-center text-slate-900 shadow-xl">
+              <QuizCarey celebrating size={80} />
               <h2 className="font-display text-2xl font-black">จบควิซแล้ว!</h2>
               <p className="text-sm font-bold text-indigo-700">คะแนนรวมของคุณ: {livePoints} แต้ม</p>
               <div className="space-y-1.5 border-t border-slate-100 pt-3 text-left text-xs font-bold">
@@ -647,6 +690,40 @@ export function StudentExamPortalPage() {
         </div>
 
         <footer className="text-center text-[11px] text-indigo-200/70">ClassCare 360 Live Quiz</footer>
+
+        {zoomedImage ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={zoomedImage.title}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-xs"
+            onClick={() => setZoomedImage(null)}
+          >
+            <div
+              className="relative flex max-w-3xl flex-col items-center space-y-3 text-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setZoomedImage(null)}
+                aria-label="ปิดภาพขยาย"
+                className="absolute -right-2 -top-2 grid h-9 w-9 place-items-center rounded-full bg-white text-slate-900 shadow-lg hover:bg-slate-100"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+              <img
+                src={zoomedImage.src}
+                alt={zoomedImage.title}
+                className="mx-auto max-h-[85vh] max-w-[92vw] rounded-2xl bg-white p-2 object-contain shadow-2xl"
+              />
+              {zoomedImage.caption ? (
+                <p className="rounded-full bg-black/60 px-4 py-1 text-center text-xs font-semibold text-white">
+                  {zoomedImage.caption}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </main>
     );
   }
@@ -740,6 +817,37 @@ export function StudentExamPortalPage() {
             <h2 className="text-base font-extrabold leading-relaxed text-[#1f2924] sm:text-lg">
               {activeQ.prompt || `คำถามข้อที่ ${activeQ.number}`}
             </h2>
+
+            {isSafeExamImageUrl(activeQ.imageUrl) ? (
+              <figure className="mx-auto flex flex-col items-center justify-center rounded-2xl border border-[#e5eae2] bg-[#fafbf9] p-3 text-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setZoomedImage({
+                      src: activeQ.imageUrl!,
+                      caption: activeQ.imageCaption,
+                      title: `ภาพประกอบข้อ ${activeQ.number}`,
+                    })
+                  }
+                  className="group mx-auto flex max-w-full flex-col items-center"
+                >
+                  <img
+                    src={activeQ.imageUrl}
+                    alt={`ภาพประกอบข้อ ${activeQ.number}`}
+                    className="mx-auto block max-h-[320px] max-w-full rounded-xl border border-[#e3e9e0] bg-white object-contain shadow-2xs"
+                  />
+                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#4c5751] ring-1 ring-[#dce3d7]">
+                    <ZoomIn size={12} aria-hidden="true" />
+                    <span>แตะที่ภาพเพื่อขยายดูรายละเอียด</span>
+                  </span>
+                </button>
+                {activeQ.imageCaption ? (
+                  <figcaption className="mt-1.5 text-center text-xs font-semibold text-[#5b6a5f]">
+                    {activeQ.imageCaption}
+                  </figcaption>
+                ) : null}
+              </figure>
+            ) : null}
 
             {(activeQ.type === 'single_choice' || activeQ.type === 'multiple_choice') && (
               <div className="space-y-2.5 pt-1">
@@ -958,6 +1066,41 @@ export function StudentExamPortalPage() {
                 {isSubmitting ? 'กำลังส่ง...' : 'ยืนยันส่งเลย'}
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Mobile Exam Fullscreen Image Zoom Lightbox */}
+      {zoomedImage ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedImage.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-xs"
+          onClick={() => setZoomedImage(null)}
+        >
+          <div
+            className="relative flex max-w-3xl flex-col items-center space-y-3 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedImage(null)}
+              aria-label="ปิดภาพขยาย"
+              className="absolute -right-2 -top-2 grid h-9 w-9 place-items-center rounded-full bg-white text-slate-900 shadow-lg hover:bg-slate-100"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+            <img
+              src={zoomedImage.src}
+              alt={zoomedImage.title}
+              className="mx-auto max-h-[85vh] max-w-[92vw] rounded-2xl bg-white p-2 object-contain shadow-2xl"
+            />
+            {zoomedImage.caption ? (
+              <p className="rounded-full bg-black/60 px-4 py-1 text-center text-xs font-semibold text-white">
+                {zoomedImage.caption}
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}

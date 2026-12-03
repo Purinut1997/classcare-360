@@ -9,6 +9,7 @@ import {
   Copy,
   DatabaseZap,
   ExternalLink,
+  Image as ImageIcon,
   Maximize2,
   Minimize2,
   MonitorPlay,
@@ -20,9 +21,13 @@ import {
   StopCircle,
   Trophy,
   Users,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import '../../styles/live-quiz-motion.css';
 import { isDemoSession } from '../../lib/auth';
+import { isSafeExamImageUrl } from '../../lib/examQuestionImages';
 import { computeEffectiveExamScore } from '../../lib/examReadiness';
 import {
   HYBRID_EXAM_CHANNEL_NAME,
@@ -40,7 +45,10 @@ import {
 } from '../../lib/hybridExamService';
 import type { AppSessionContext } from '../../types/core';
 import type { AnswerSheetConfig, ExamScoreBand } from '../../types/omr';
+import { QuizCarey } from './QuizCarey';
 import type { OmrAssessmentOption } from './OmrScanner';
+
+const QUESTION_SECONDS = 25;
 
 interface LiveQuizHostPanelProps {
   config: AnswerSheetConfig;
@@ -99,13 +107,23 @@ export function LiveQuizHostPanel({
   const [copiedPin, setCopiedPin] = useState(false);
   const [submissions, setSubmissions] = useState<OnlineExamSubmissionRecord[]>([]);
   const [answeredCount, setAnsweredCount] = useState(0);
-  const [countdownSec, setCountdownSec] = useState(25);
+  const [countdownSec, setCountdownSec] = useState(QUESTION_SECONDS);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isSyncingScores, setIsSyncingScores] = useState(false);
   const [isCreatingAssess, setIsCreatingAssess] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [zoomedImage, setZoomedImage] = useState<{ src: string; caption?: string; title: string } | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!zoomedImage) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setZoomedImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImage]);
 
   useEffect(() => {
     setLaunchMode(preferredMode);
@@ -114,6 +132,10 @@ export function LiveQuizHostPanel({
   const authoredQuestions = useMemo(
     () => buildDefaultQuestionsFromOmrConfig(config),
     [config],
+  );
+  const questionImageCount = useMemo(
+    () => authoredQuestions.filter((q) => Boolean(q.imageFileId || q.imageUrl)).length,
+    [authoredQuestions],
   );
 
   const examPortalUrl = activeSession
@@ -190,7 +212,7 @@ export function LiveQuizHostPanel({
     if (!activeSessionId || activeSessionMode !== 'live_quiz' || activeSessionStatus !== 'active') {
       return;
     }
-    setCountdownSec(25);
+    setCountdownSec(QUESTION_SECONDS);
     const timer = window.setInterval(() => {
       setCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
@@ -355,7 +377,7 @@ export function LiveQuizHostPanel({
     }
     return new Set<string>();
   }, [isRevealed, currentQuestion]);
-  const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || s.score || 0));
+  const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || Math.round(s.score * 100)));
   const hasOnlyPlaceholderPrompts = useMemo(
     () =>
       authoredQuestions.length > 0 &&
@@ -498,10 +520,18 @@ export function LiveQuizHostPanel({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#eff1ec] pt-3">
-          <div className="text-xs font-medium text-[#75827a]">
-            {launchMode === 'mobile_exam'
-              ? 'นักเรียนทำข้อสอบบนมือถือตามจังหวะของตัวเอง ปักธงข้อที่อยากกลับมาทวนได้ แล้วส่งเมื่อพร้อม'
-              : 'เปิดจอโปรเจกเตอร์ให้ทั้งห้องเข้าด้วย PIN 6 หลัก ตอบพร้อมกันทีละข้อ แล้วขึ้นอันดับสดทันที'}
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#75827a]">
+            <span>
+              {launchMode === 'mobile_exam'
+                ? 'นักเรียนทำข้อสอบบนมือถือตามจังหวะของตัวเอง ปักธงข้อที่อยากกลับมาทวนได้ แล้วส่งเมื่อพร้อม'
+                : 'เปิดจอโปรเจกเตอร์ให้ทั้งห้องเข้าด้วย PIN 6 หลัก ตอบพร้อมกันทีละข้อ แล้วขึ้นอันดับสดทันที'}
+            </span>
+            {questionImageCount > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#eaf5ef] px-2.5 py-0.5 text-[11px] font-bold text-[#1c573d]">
+                <ImageIcon size={12} aria-hidden="true" />
+                <span>มีภาพประกอบ {questionImageCount} ข้อ · จัดกึ่งกลางอัตโนมัติบนมือถือและจอโปรเจกเตอร์</span>
+              </span>
+            ) : null}
           </div>
 
           <button
@@ -513,7 +543,9 @@ export function LiveQuizHostPanel({
             {activeSession ? <RefreshCw size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
             <span>
               {isLaunching
-                ? 'กำลังเปิดห้อง...'
+                ? questionImageCount > 0
+                  ? 'กำลังเตรียมภาพและเปิดห้อง...'
+                  : 'กำลังเปิดห้อง...'
                 : activeSession
                   ? 'สร้าง PIN ห้องใหม่'
                   : launchMode === 'live_quiz'
@@ -539,7 +571,7 @@ export function LiveQuizHostPanel({
           /* ===================== LIVE QUIZ PROJECTOR HOST ===================== */
           <div
             ref={stageRef}
-            className="rounded-3xl bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-5 text-white shadow-xl sm:p-7"
+            className="live-quiz-motion rounded-3xl bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-5 text-white shadow-xl sm:p-7"
           >
             {/* Stage Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-4">
@@ -582,9 +614,10 @@ export function LiveQuizHostPanel({
 
             {/* Stage Body by Status */}
             {activeSession.status === 'lobby' && (
-              <div className="mt-6 grid gap-6 md:grid-cols-12 md:items-center">
+              <div className="quiz-enter mt-6 grid gap-6 md:grid-cols-12 md:items-center">
                 <div className="flex flex-col items-center rounded-2xl bg-white/10 p-5 text-center md:col-span-5">
-                  <p className="text-xs font-bold text-indigo-200">เข้าเล่นบนมือถือที่ /exam หรือสแกน QR</p>
+                  <QuizCarey size={52} />
+                  <p className="mt-1 text-xs font-bold text-indigo-200">เข้าเล่นบนมือถือที่ /exam หรือสแกน QR</p>
                   <p className="mt-2 font-mono text-4xl font-black tracking-[0.2em] text-amber-300 sm:text-5xl">
                     {activeSession.pin_code}
                   </p>
@@ -627,7 +660,7 @@ export function LiveQuizHostPanel({
                       {submissions.map((s) => (
                         <span
                           key={s.id}
-                          className="rounded-full border border-white/20 bg-white/15 px-3.5 py-1.5 text-xs font-bold animate-in zoom-in-95"
+                          className="rounded-full border border-white/20 bg-white/15 px-3.5 py-1.5 text-xs font-bold"
                         >
                           {s.nickname || s.student_name}
                         </span>
@@ -651,7 +684,7 @@ export function LiveQuizHostPanel({
                   </span>
                   {activeSession.status === 'active' ? (
                     <div className="flex items-center gap-3">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-black text-amber-200">
+                      <span className={`inline-flex min-w-24 items-center gap-1 rounded-full px-3 py-1 text-xs font-black tabular-nums ${countdownSec <= 5 ? 'bg-rose-400/20 text-rose-100' : 'bg-amber-400/20 text-amber-200'}`}>
                         <Clock size={13} aria-hidden="true" />
                         {countdownSec} วินาที
                       </span>
@@ -667,10 +700,63 @@ export function LiveQuizHostPanel({
                   )}
                 </div>
 
+                {activeSession.status === 'active' && (
+                  <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-white/15">
+                    <div key={activeSession.current_question_index}
+                      className={`quiz-clock-fill h-full rounded-full ${countdownSec <= 5 ? 'bg-rose-300' : 'bg-amber-300'}`}
+                      style={{ transform: `scaleX(${countdownSec / QUESTION_SECONDS})` }} />
+                  </div>
+                )}
+
                 {/* Question Prompt Banner */}
-                <div className="rounded-2xl bg-white p-5 text-center text-slate-900 shadow-lg">
-                  <p className="text-lg font-extrabold sm:text-2xl">{currentQuestion.prompt || `ข้อที่ ${currentQuestion.number}`}</p>
-                </div>
+                {(() => {
+                  const sessionPublicQ =
+                    activeSession.exam_payload?.questions?.[activeSession.current_question_index || 0];
+                  const stageImageUrl = sessionPublicQ?.imageUrl || currentQuestion.imageUrl || '';
+                  const stageImageCaption =
+                    sessionPublicQ?.imageCaption || currentQuestion.imageCaption || '';
+
+                  return (
+                    <div
+                      key={currentQuestion.id}
+                      className="quiz-enter space-y-3 rounded-2xl bg-white p-5 text-center text-slate-900 shadow-lg"
+                    >
+                      <p className="text-lg font-extrabold sm:text-2xl">
+                        {currentQuestion.prompt || `ข้อที่ ${currentQuestion.number}`}
+                      </p>
+                      {isSafeExamImageUrl(stageImageUrl) ? (
+                        <figure className="mx-auto flex flex-col items-center justify-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomedImage({
+                                src: stageImageUrl,
+                                caption: stageImageCaption || undefined,
+                                title: `ภาพประกอบข้อ ${currentQuestion.number}`,
+                              })
+                            }
+                            className="group relative mx-auto block max-w-full"
+                          >
+                            <img
+                              src={stageImageUrl}
+                              alt={`ภาพประกอบข้อ ${currentQuestion.number}`}
+                              className="mx-auto block max-h-[38vh] max-w-full rounded-xl border border-slate-200 bg-white object-contain shadow-xs"
+                            />
+                            <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600 transition group-hover:bg-slate-200">
+                              <ZoomIn size={12} aria-hidden="true" />
+                              <span>คลิกเพื่อขยายภาพ</span>
+                            </span>
+                          </button>
+                          {stageImageCaption ? (
+                            <figcaption className="mt-1.5 text-center text-xs font-semibold text-slate-500">
+                              {stageImageCaption}
+                            </figcaption>
+                          ) : null}
+                        </figure>
+                      ) : null}
+                    </div>
+                  );
+                })()}
 
                 {/* Options Grid or Short-Answer Reveal Banner */}
                 {(currentQuestion.choices || []).length > 0 ? (
@@ -682,7 +768,7 @@ export function LiveQuizHostPanel({
                       return (
                         <div
                           key={`${currentQuestion.id}-opt-${idx}`}
-                          className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 font-extrabold shadow-md transition ${
+                          className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 font-extrabold shadow-md transition-opacity motion-reduce:transition-none ${
                             OPTION_COLORS[idx % OPTION_COLORS.length]
                           } ${dimmed ? 'opacity-35' : ''} ${isCorrectOption ? 'ring-4 ring-white' : ''}`}
                         >
@@ -692,13 +778,13 @@ export function LiveQuizHostPanel({
                             </span>
                             <span className="text-base">{choiceText}</span>
                           </div>
-                          {isCorrectOption ? <CheckCircle2 size={22} className="shrink-0" /> : null}
+                          {isCorrectOption ? <CheckCircle2 size={22} className="quiz-reveal shrink-0" aria-hidden="true" /> : null}
                         </div>
                       );
                     })}
                   </div>
                 ) : isRevealed ? (
-                  <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-500/20 p-4 text-center">
+                  <div className="quiz-enter rounded-2xl border-2 border-emerald-300 bg-emerald-500/20 p-4 text-center">
                     <p className="text-xs font-bold text-emerald-200">
                       {isCurrentBonus ? 'ข้อนี้แจกคะแนนฟรีทุกคน!' : 'คำตอบที่ถูกต้อง'}
                     </p>
@@ -725,10 +811,10 @@ export function LiveQuizHostPanel({
                         อันดับคะแนนล่าสุด (Top 5)
                       </h4>
                     </div>
-                    <div className="mt-3 space-y-2.5">
+                    <div className="quiz-rows mt-3 space-y-2.5">
                       {submissions.slice(0, 5).map((sub, idx) => {
                         const pts = sub.live_points || Math.round(sub.score * 100);
-                        const barWidth = Math.max(8, Math.round((pts / maxLeaderboardPts) * 100));
+                        const scoreRatio = Math.min(1, Math.max(0, pts / maxLeaderboardPts));
                         return (
                           <div key={sub.id} className="flex items-center gap-3">
                             <span
@@ -749,10 +835,10 @@ export function LiveQuizHostPanel({
                             </span>
                             <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
                               <div
-                                className={`h-full rounded-full transition-all duration-500 ${
+                                className={`quiz-rank-fill h-full rounded-full ${
                                   idx === 0 ? 'bg-amber-400' : idx === 1 ? 'bg-emerald-500' : 'bg-sky-500'
                                 }`}
-                                style={{ width: `${barWidth}%` }}
+                                style={{ transform: `scaleX(${scoreRatio})` }}
                               />
                             </div>
                             <span className="w-16 text-right font-mono text-sm font-black">{pts}</span>
@@ -803,9 +889,9 @@ export function LiveQuizHostPanel({
 
             {activeSession.status === 'closed' && (
               <div className="mt-6 space-y-5 text-center">
-                <Trophy size={48} className="mx-auto text-amber-300" aria-hidden="true" />
+                <QuizCarey celebrating size={80} />
                 <h4 className="font-display text-2xl font-black">สรุปอันดับควิซสด</h4>
-                <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-3">
+                <div className="quiz-rows mx-auto grid max-w-2xl gap-3 sm:grid-cols-3">
                   {submissions.slice(0, 3).map((sub, idx) => (
                     <div key={sub.id} className="rounded-2xl border border-white/20 bg-white/10 p-4">
                       <p className="text-xs font-bold text-amber-300">อันดับที่ {idx + 1}</p>
@@ -961,6 +1047,41 @@ export function LiveQuizHostPanel({
             </div>
           </div>
         )
+      ) : null}
+
+      {/* Fullscreen Image Zoom Lightbox */}
+      {zoomedImage ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedImage.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-xs"
+          onClick={() => setZoomedImage(null)}
+        >
+          <div
+            className="relative flex max-w-4xl flex-col items-center space-y-3 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedImage(null)}
+              aria-label="ปิดภาพขยาย"
+              className="absolute -right-2 -top-2 grid h-9 w-9 place-items-center rounded-full bg-white text-slate-900 shadow-lg hover:bg-slate-100"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+            <img
+              src={zoomedImage.src}
+              alt={zoomedImage.title}
+              className="mx-auto max-h-[85vh] max-w-[92vw] rounded-2xl bg-white p-2 object-contain shadow-2xl"
+            />
+            {zoomedImage.caption ? (
+              <p className="rounded-full bg-black/60 px-4 py-1 text-center text-xs font-semibold text-white">
+                {zoomedImage.caption}
+              </p>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );
