@@ -1,5 +1,6 @@
 import { canAutoSaveOmrResult, computeEffectiveExamScore, getExamReadiness, getRawExamScoreFromResult } from '../../lib/examReadiness';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,11 +14,13 @@ import {
   FileCheck,
   FileText,
   FileUp,
+  Flashlight,
   FolderArchive,
   Gift,
   Image as ImageIcon,
   Maximize2,
   Megaphone,
+  Minimize2,
   Plus,
   QrCode,
   RefreshCw,
@@ -163,6 +166,9 @@ export function OmrScanner({
   const [scanMethod, setScanMethod] = useState<'camera' | 'upload'>('camera');
   const [isCameraStarted, setIsCameraStarted] = useState(false); // User must explicitly click to turn on camera
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isCameraFullscreen, setIsCameraFullscreen] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchEnabled, setTorchEnabled] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -215,6 +221,13 @@ export function OmrScanner({
       });
 
       streamRef.current = stream;
+      const videoTrack = stream.getVideoTracks()[0];
+      const capabilities = videoTrack?.getCapabilities?.() as
+        | (MediaTrackCapabilities & { torch?: boolean })
+        | undefined;
+      setTorchSupported(Boolean(capabilities?.torch));
+      setTorchEnabled(false);
+
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.play().catch(() => {});
@@ -235,6 +248,8 @@ export function OmrScanner({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setTorchSupported(false);
+    setTorchEnabled(false);
     setIsCameraActive(false);
     if (autoScanTimerRef.current) {
       clearInterval(autoScanTimerRef.current);
@@ -244,6 +259,42 @@ export function OmrScanner({
 
   const toggleCameraFacing = () => {
     setFacingMode((curr) => (curr === 'environment' ? 'user' : 'environment'));
+  };
+
+  const handleStartCamera = (preferFullscreen?: boolean) => {
+    setIsCameraStarted(true);
+    setIsCameraFullscreen(
+      preferFullscreen ?? (typeof window !== 'undefined' && window.innerWidth < 1024),
+    );
+  };
+
+  const handleStopCamera = useCallback(() => {
+    setIsCameraFullscreen(false);
+    setIsCameraStarted(false);
+    stopCamera();
+  }, [stopCamera]);
+
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !torchEnabled;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchEnabled(next);
+    } catch {
+      setTorchSupported(false);
+      setTorchEnabled(false);
+    }
+  };
+
+  const cycleScanOrientation = () => {
+    const order: OmrScanOrientation[] = ['auto', 0, 90, 180, 270];
+    setScanOrientation((curr) => {
+      const idx = order.indexOf(curr);
+      return order[(idx + 1) % order.length];
+    });
   };
 
   useEffect(() => {
@@ -256,6 +307,41 @@ export function OmrScanner({
       stopCamera();
     };
   }, [scanMethod, isCameraStarted, startCamera, stopCamera]);
+
+  // Re-attach live MediaStream when <video> swaps between inline card and fullscreen portal
+  useEffect(() => {
+    if (!isCameraStarted || !isCameraActive) return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (video && stream && video.srcObject !== stream) {
+      video.srcObject = stream;
+      video.play().catch(() => {});
+    }
+  }, [isCameraFullscreen, isCameraActive, isCameraStarted]);
+
+  // Body scroll lock & Escape handler while in fullscreen camera mode
+  useEffect(() => {
+    if (!isCameraFullscreen || !isCameraStarted) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !activeReviewResult &&
+        !activeDisplayHud &&
+        !showExamPickerModal
+      ) {
+        setIsCameraFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isCameraFullscreen, isCameraStarted, activeReviewResult, activeDisplayHud, showExamPickerModal]);
 
   const activeAssessmentId =
     selectedAssessmentId !== undefined ? selectedAssessmentId : config.assessmentId ?? null;
@@ -430,7 +516,7 @@ export function OmrScanner({
       if (!ctx) return;
       ctx.clearRect(0, 0, displayW, displayH);
 
-      if (isProcessing || activeReviewResult) return;
+      if (isProcessing || activeReviewResult || activeDisplayHud) return;
 
       const probeW = 480;
       const probeH = Math.max(240, Math.round((video.videoHeight / video.videoWidth) * probeW));
@@ -444,9 +530,28 @@ export function OmrScanner({
 
       if (quad.detected && quad.corners) {
         setLiveQuadDetected(true);
-        const scaleX = displayW / probeW;
-        const scaleY = displayH / probeH;
-        const mapped = quad.corners.map((pt) => ({ x: pt.x * scaleX, y: pt.y * scaleY }));
+        // Project coordinates accurately under object-cover scaling
+        const videoAspect = video.videoWidth / video.videoHeight;
+        const displayAspect = displayW / displayH;
+        let renderW: number;
+        let renderH: number;
+        let offsetX: number;
+        let offsetY: number;
+        if (videoAspect > displayAspect) {
+          renderH = displayH;
+          renderW = displayH * videoAspect;
+          offsetX = (displayW - renderW) / 2;
+          offsetY = 0;
+        } else {
+          renderW = displayW;
+          renderH = displayW / videoAspect;
+          offsetX = 0;
+          offsetY = (displayH - renderH) / 2;
+        }
+        const mapped = quad.corners.map((pt) => ({
+          x: (pt.x / probeW) * renderW + offsetX,
+          y: (pt.y / probeH) * renderH + offsetY,
+        }));
 
         ctx.save();
         ctx.strokeStyle = '#10b981';
@@ -509,8 +614,10 @@ export function OmrScanner({
   }, [
     scanMethod,
     isCameraActive,
+    isCameraFullscreen,
     isProcessing,
     activeReviewResult,
+    activeDisplayHud,
     autoCaptureEnabled,
     captureAndScanCurrentFrame,
   ]);
@@ -1354,6 +1461,37 @@ export function OmrScanner({
 
             {/* Camera Viewfinder */}
             {scanMethod === 'camera' ? (
+              isCameraStarted && isCameraFullscreen ? (
+                <div className="flex aspect-[4/3] w-full flex-col items-center justify-center rounded-2xl border border-emerald-500/30 bg-slate-950 p-6 text-center text-white space-y-3">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                    <Camera size={28} />
+                  </div>
+                  <div>
+                    <p className="text-sm font-black">กำลังเปิดกล้องสแกนแบบเต็มจอ</p>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      จัดกระดาษคำตอบในหน้าจอกล้องเพื่อตรวจคะแนนต่อเนื่อง
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsCameraFullscreen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-xs font-black text-white hover:bg-emerald-400"
+                    >
+                      <Maximize2 size={14} />
+                      กลับไปหน้าสแกนเต็มจอ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStopCamera}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-950/60 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/70"
+                    >
+                      <VideoOff size={14} />
+                      ปิดกล้อง
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 flex items-center justify-center border border-slate-800">
                 {!isCameraStarted ? (
                   /* Privacy-first Standby Card before turning on Camera */
@@ -1371,18 +1509,27 @@ export function OmrScanner({
                       <h4 className="text-base font-black text-white">กล้องยังไม่ได้เปิดใช้งาน (Camera Standby)</h4>
                       <p className="text-xs text-slate-400 leading-relaxed font-normal">
                         เพื่อความเป็นส่วนตัวของคุณครู ระบบจะไม่เปิดกล้องอัตโนมัติ
-                        กรุณากดปุ่มด้านล่างเมื่อพร้อมนำกระดาษคำตอบมาวางสแกน (สแกนได้ทุกแนว 0°, 90°, 180°, 270°)
+                        กดเปิดกล้องแบบเต็มจอเพื่อเล็งกระดาษคำตอบได้สะดวก (สแกนได้ทุกแนว 0°, 90°, 180°, 270°)
                       </p>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-center gap-2 pt-2 w-full sm:w-auto">
+                    <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-2 pt-2 w-full sm:w-auto">
                       <button
                         type="button"
-                        onClick={() => setIsCameraStarted(true)}
+                        onClick={() => handleStartCamera(true)}
                         className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 px-6 py-3 text-xs font-black text-white shadow-lg hover:from-emerald-400 hover:to-teal-400 active:scale-95 transition"
                       >
-                        <Camera size={16} />
-                        เปิดกล้องเพื่อเริ่มสแกน (Start Camera)
+                        <Maximize2 size={15} />
+                        เปิดกล้องสแกนเต็มจอ
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleStartCamera(false)}
+                        className="hidden sm:inline-flex items-center justify-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-900/90 px-4 py-3 text-xs font-bold text-slate-200 hover:bg-slate-800 transition"
+                      >
+                        <Camera size={14} />
+                        เปิดกล้องในกรอบ
                       </button>
 
                       <button
@@ -1410,7 +1557,7 @@ export function OmrScanner({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setIsCameraStarted(false)}
+                        onClick={handleStopCamera}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-black text-slate-300 hover:bg-slate-700"
                       >
                         ยกเลิก
@@ -1431,76 +1578,62 @@ export function OmrScanner({
                       className="pointer-events-none absolute inset-0 h-full w-full"
                     />
 
-                    {/* Top Status Bar with Auto-Capture & Turn Off Camera Button */}
-                    <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <div
-                          className={`inline-flex items-center gap-1.5 rounded-full bg-slate-950/80 px-3 py-1 backdrop-blur-xs text-[10px] font-bold border ${
-                            liveQuadDetected
-                              ? 'text-emerald-400 border-emerald-500/40'
-                              : 'text-amber-300 border-amber-400/30'
+                    {/* Clean Inline Top Bar */}
+                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-auto">
+                      <div
+                        className={`inline-flex items-center gap-1.5 rounded-full bg-slate-950/80 px-3 py-1 backdrop-blur-xs text-[10px] font-bold border ${
+                          liveQuadDetected
+                            ? 'text-emerald-400 border-emerald-500/40'
+                            : 'text-amber-300 border-amber-400/30'
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            liveQuadDetected ? 'bg-emerald-400 animate-ping' : 'bg-amber-400 animate-pulse'
                           }`}
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              liveQuadDetected ? 'bg-emerald-400 animate-ping' : 'bg-amber-400 animate-pulse'
-                            }`}
-                          />
-                          {liveQuadDetected
-                            ? liveStableTicks >= 2 && autoCaptureEnabled
-                              ? 'ล็อค 4 มุมนิ่งแล้ว กำลังสแกน...'
-                              : 'จับ 4 มุมกระดาษได้แล้ว!'
-                            : `กำลังหาเป้า 4 มุม • ${scanOrientation === 'auto' ? '360° ออโต้' : `${scanOrientation}°`}`}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setAutoCaptureEnabled((v) => !v)}
-                          className={`rounded-full px-2.5 py-1 text-[10px] font-black backdrop-blur-xs border transition ${
-                            autoCaptureEnabled
-                              ? 'bg-emerald-500/90 text-white border-emerald-300'
-                              : 'bg-slate-900/80 text-slate-300 border-slate-600'
-                          }`}
-                        >
-                          {autoCaptureEnabled ? 'ถ่ายอัตโนมัติ: เปิด' : 'ถ่ายอัตโนมัติ: ปิด'}
-                        </button>
+                        />
+                        {liveQuadDetected
+                          ? liveStableTicks >= 2 && autoCaptureEnabled
+                            ? 'ล็อค 4 มุมนิ่งแล้ว กำลังสแกน...'
+                            : 'จับ 4 มุมกระดาษได้แล้ว!'
+                          : `กำลังหาเป้า 4 มุม • ${scanOrientation === 'auto' ? '360° ออโต้' : `${scanOrientation}°`}`}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCameraStarted(false);
-                          stopCamera();
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-slate-900/90 px-3 py-1 text-[11px] font-bold text-rose-300 backdrop-blur-xs hover:bg-rose-950 hover:text-rose-200 border border-rose-500/30 transition shadow-xs"
-                        title="ปิดการใช้งานกล้อง"
-                      >
-                        <VideoOff size={13} />
-                        ปิดกล้อง (Stop Camera)
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setIsCameraFullscreen(true)}
+                          className="inline-flex items-center gap-1 rounded-full bg-slate-900/90 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xs hover:bg-slate-800 border border-white/20 transition"
+                          title="ขยายกล้องเต็มจอ"
+                        >
+                          <Maximize2 size={12} />
+                          เต็มจอ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleStopCamera}
+                          className="inline-flex items-center gap-1 rounded-full bg-slate-900/90 px-2.5 py-1 text-[11px] font-bold text-rose-300 backdrop-blur-xs hover:bg-rose-950 hover:text-rose-200 border border-rose-500/30 transition"
+                          title="ปิดการใช้งานกล้อง"
+                        >
+                          <VideoOff size={12} />
+                          ปิดกล้อง
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Aim Guide Overlay with corner brackets */}
-                    <div className="pointer-events-none absolute inset-6 flex flex-col justify-between border-2 border-emerald-400/40 rounded-2xl">
-                      {/* Top Corner Brackets */}
+                    {/* Clean Unobstructed Corner Brackets */}
+                    <div className="pointer-events-none absolute inset-6 flex flex-col justify-between rounded-2xl border border-emerald-400/25">
                       <div className="flex justify-between p-2">
                         <div className="h-6 w-6 border-t-4 border-l-4 border-emerald-400" />
                         <div className="h-6 w-6 border-t-4 border-r-4 border-emerald-400" />
                       </div>
-
-                      {/* Center alignment guide text */}
-                      <div className="self-center rounded-full bg-slate-950/70 backdrop-blur-xs px-4 py-1 text-center text-[11px] font-bold text-emerald-300 border border-emerald-500/30">
-                        เล็งกระดาษคำตอบให้เข้ากรอบ (สแกนได้ทุกแนว 0°, 90°, 180°, 270°)
-                      </div>
-
-                      {/* Bottom Corner Brackets */}
                       <div className="flex justify-between p-2">
                         <div className="h-6 w-6 border-b-4 border-l-4 border-emerald-400" />
                         <div className="h-6 w-6 border-b-4 border-r-4 border-emerald-400" />
                       </div>
                     </div>
 
-                    {/* Camera Control Overlay Buttons */}
+                    {/* Inline Camera Control Bar */}
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between pointer-events-auto">
                       <button
                         type="button"
@@ -1515,7 +1648,7 @@ export function OmrScanner({
                         type="button"
                         onClick={captureAndScanCurrentFrame}
                         disabled={isProcessing}
-                        className="inline-flex h-12 items-center gap-2 rounded-full bg-emerald-500 px-6 font-black text-xs text-white shadow-lg hover:bg-emerald-400 active:scale-95 transition"
+                        className="inline-flex h-11 items-center gap-2 rounded-full bg-emerald-500 px-5 font-black text-xs text-white shadow-lg hover:bg-emerald-400 active:scale-95 transition disabled:opacity-60"
                       >
                         {isProcessing ? (
                           <>
@@ -1524,7 +1657,7 @@ export function OmrScanner({
                           </>
                         ) : (
                           <>
-                            <Camera size={18} />
+                            <Camera size={17} />
                             ตรวจคะแนนแผ่นนี้
                           </>
                         )}
@@ -1532,19 +1665,20 @@ export function OmrScanner({
 
                       <button
                         type="button"
-                        onClick={() => {
-                          setIsCameraStarted(false);
-                          stopCamera();
-                        }}
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900/80 text-rose-300 backdrop-blur-xs hover:bg-rose-950 hover:text-rose-200 transition"
-                        title="ปิดกล้อง"
+                        onClick={() => setAutoCaptureEnabled((v) => !v)}
+                        className={`rounded-full px-3 py-1.5 text-[10px] font-black backdrop-blur-xs border transition ${
+                          autoCaptureEnabled
+                            ? 'bg-emerald-500/90 text-white border-emerald-300'
+                            : 'bg-slate-900/80 text-slate-300 border-slate-600'
+                        }`}
                       >
-                        <VideoOff size={15} />
+                        {autoCaptureEnabled ? 'ถ่ายอัตโนมัติ: เปิด' : 'ถ่ายอัตโนมัติ: ปิด'}
                       </button>
                     </div>
                   </>
                 )}
               </div>
+              )
             ) : (
               /* File Upload Zone */
               <div
@@ -1810,7 +1944,7 @@ export function OmrScanner({
 
       {/* Review & Verification Drawer Modal (Mode 1: ตรวจสอบก่อนบันทึก) */}
       {activeReviewResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
           <div className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-3xl bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50">
@@ -2295,7 +2429,7 @@ export function OmrScanner({
 
       {/* Mode 3 Display-Only HUD Modal (แสดงผลเท่านั้น ไม่บันทึก) */}
       {activeDisplayHud && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
           <div className="relative w-full max-w-md rounded-3xl bg-white p-8 text-center shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 mb-4">
               <CheckCircle2 size={36} />
@@ -2387,7 +2521,7 @@ export function OmrScanner({
 
       {/* Modal: Quick Exam Picker for Mobile & Cross-Device Grading */}
       {showExamPickerModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-3xl bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-6 py-4">
@@ -2545,6 +2679,279 @@ export function OmrScanner({
           </div>
         </div>
       )}
+      {/* Fullscreen Native Camera Scanner Overlay (Portal above shell & mobile bottom nav) */}
+      {typeof document !== 'undefined' &&
+      scanMethod === 'camera' &&
+      isCameraStarted &&
+      isCameraFullscreen
+        ? createPortal(
+            <div className="fixed inset-0 z-[90] flex h-[100dvh] w-screen flex-col overflow-hidden bg-black text-white select-none">
+              {/* Full-bleed Camera Layer */}
+              <div className="absolute inset-0">
+                {!cameraError ? (
+                  <>
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      muted
+                      autoPlay
+                      className="h-full w-full object-cover"
+                    />
+                    <canvas
+                      ref={overlayCanvasRef}
+                      className="pointer-events-none absolute inset-0 h-full w-full"
+                    />
+                  </>
+                ) : null}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/75 via-black/30 to-transparent"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/45 to-transparent"
+                />
+              </div>
+
+              {/* Top Safe-Area Header */}
+              <div
+                className="relative z-10 flex items-center justify-between gap-2 px-4 pb-2"
+                style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleStopCamera}
+                    aria-label="ปิดกล้องและออกจากโหมดเต็มจอ"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/55 text-white backdrop-blur-xs ring-1 ring-white/20 hover:bg-black/75"
+                  >
+                    <X size={18} />
+                  </button>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-black text-white">
+                      ห้อง {activeClassroomName} · {config.title || 'แบบทดสอบ'}
+                    </p>
+                    <p className="truncate text-[11px] font-semibold text-emerald-300">
+                      ตรวจแล้ว {sessionResults.length}
+                      {studentsInActiveRoom.length > 0 ? `/${studentsInActiveRoom.length}` : ''} แผ่น
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {torchSupported ? (
+                    <button
+                      type="button"
+                      onClick={() => void toggleTorch()}
+                      aria-label={torchEnabled ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย'}
+                      className={`grid h-10 w-10 place-items-center rounded-full backdrop-blur-xs ring-1 transition ${
+                        torchEnabled
+                          ? 'bg-amber-400 text-slate-950 ring-amber-200'
+                          : 'bg-black/55 text-white ring-white/20 hover:bg-black/75'
+                      }`}
+                    >
+                      <Flashlight size={17} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((s) => !s)}
+                    aria-label={soundEnabled ? 'ปิดเสียงเตือน' : 'เปิดเสียงเตือน'}
+                    className="grid h-10 w-10 place-items-center rounded-full bg-black/55 text-white backdrop-blur-xs ring-1 ring-white/20 hover:bg-black/75"
+                  >
+                    {soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCameraFullscreen(false)}
+                    aria-label="ย่อกลับเข้ากรอบ"
+                    title="ย่อกลับเข้ากรอบ"
+                    className="grid h-10 w-10 place-items-center rounded-full bg-black/55 text-white backdrop-blur-xs ring-1 ring-white/20 hover:bg-black/75"
+                  >
+                    <Minimize2 size={17} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Instant Auto-Save Feedback Toast inside Fullscreen */}
+              {instantSuccessBanner ? (
+                <div className="relative z-10 mx-4 mt-1 flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/95 px-3.5 py-2.5 text-xs font-bold text-white shadow-lg backdrop-blur-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 size={16} className="shrink-0" />
+                    <span className="truncate">{instantSuccessBanner}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInstantSuccessBanner(null)}
+                    aria-label="ปิดการแจ้งเตือน"
+                    className="rounded-lg p-0.5 hover:bg-emerald-600"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Center Unobstructed Aim Frame or Error Card */}
+              {cameraError ? (
+                <div className="relative z-10 flex flex-1 items-center justify-center px-6">
+                  <div className="w-full max-w-sm rounded-3xl border border-rose-500/40 bg-slate-950/90 p-6 text-center text-rose-200 backdrop-blur-xs">
+                    <AlertTriangle className="mx-auto mb-2 text-rose-400" size={36} />
+                    <p className="text-xs font-bold">{cameraError}</p>
+                    <div className="mt-4 flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={startCamera}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-black text-slate-900"
+                      >
+                        <RefreshCw size={13} />
+                        ลองใหม่อีกครั้ง
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleStopCamera}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-4 py-2 text-xs font-bold text-slate-200"
+                      >
+                        ปิดกล้อง
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="pointer-events-none relative z-10 flex flex-1 flex-col items-center justify-center px-5 py-2">
+                  <div
+                    className={`inline-flex items-center gap-1.5 rounded-full bg-black/65 px-3.5 py-1 text-[11px] font-bold backdrop-blur-xs border ${
+                      liveQuadDetected
+                        ? 'border-emerald-400/60 text-emerald-300'
+                        : 'border-amber-300/40 text-amber-200'
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        liveQuadDetected ? 'bg-emerald-400 animate-ping' : 'bg-amber-400 animate-pulse'
+                      }`}
+                    />
+                    <span>
+                      {liveQuadDetected
+                        ? liveStableTicks >= 2 && autoCaptureEnabled
+                          ? 'ล็อก 4 มุมนิ่งแล้ว กำลังสแกน...'
+                          : 'จับ 4 มุมกระดาษได้แล้ว!'
+                        : `กำลังหา 4 มุมกระดาษ · ${scanOrientation === 'auto' ? '360° ออโต้' : `${scanOrientation}°`}`}
+                    </span>
+                  </div>
+
+                  {/* Clean Open Framing Guide */}
+                  <div
+                    className={`relative mt-2.5 flex w-full max-w-[460px] flex-1 max-h-[64dvh] flex-col justify-between rounded-3xl border transition-colors ${
+                      liveQuadDetected ? 'border-emerald-400/75' : 'border-white/30'
+                    }`}
+                  >
+                    <div className="flex justify-between p-2.5">
+                      <div
+                        className={`h-8 w-8 rounded-tl-xl border-t-4 border-l-4 ${
+                          liveQuadDetected ? 'border-emerald-400' : 'border-white/85'
+                        }`}
+                      />
+                      <div
+                        className={`h-8 w-8 rounded-tr-xl border-t-4 border-r-4 ${
+                          liveQuadDetected ? 'border-emerald-400' : 'border-white/85'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex justify-between p-2.5">
+                      <div
+                        className={`h-8 w-8 rounded-bl-xl border-b-4 border-l-4 ${
+                          liveQuadDetected ? 'border-emerald-400' : 'border-white/85'
+                        }`}
+                      />
+                      <div
+                        className={`h-8 w-8 rounded-br-xl border-b-4 border-r-4 ${
+                          liveQuadDetected ? 'border-emerald-400' : 'border-white/85'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom Native Camera Dock */}
+              <div
+                className="relative z-10 px-4 pt-2 space-y-3"
+                style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
+              >
+                {/* Row 1: Quick Chips */}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAutoCaptureEnabled((v) => !v)}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold backdrop-blur-xs transition ${
+                      autoCaptureEnabled
+                        ? 'border-emerald-300 bg-emerald-500/90 text-white'
+                        : 'border-white/25 bg-black/55 text-slate-200'
+                    }`}
+                  >
+                    {autoCaptureEnabled ? 'ถ่ายอัตโนมัติ: เปิด' : 'ถ่ายอัตโนมัติ: ปิด'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cycleScanOrientation}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-black/55 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-xs hover:bg-black/75"
+                  >
+                    <Compass size={12} className="text-emerald-300" />
+                    <span>
+                      มุม: {scanOrientation === 'auto' ? '360° ออโต้' : `${scanOrientation}°`}
+                    </span>
+                  </button>
+                  <span className="rounded-full border border-white/20 bg-black/50 px-3 py-1 text-[11px] font-semibold text-slate-200 backdrop-blur-xs">
+                    {recordingMode === 'verify_first'
+                      ? 'ตรวจทานก่อน'
+                      : recordingMode === 'instant_auto'
+                        ? 'บันทึกอัตโนมัติ'
+                        : 'ดูผลสด'}
+                  </span>
+                </div>
+
+                {/* Row 2: 3-Column Shutter Bar */}
+                <div className="mx-auto grid max-w-sm grid-cols-3 items-center justify-items-center">
+                  <button
+                    type="button"
+                    onClick={toggleCameraFacing}
+                    aria-label="สลับกล้องหน้า/หลัง"
+                    className="grid h-12 w-12 place-items-center rounded-full bg-black/60 text-white backdrop-blur-xs ring-1 ring-white/25 active:scale-95"
+                  >
+                    <RefreshCw size={20} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={captureAndScanCurrentFrame}
+                    disabled={isProcessing || Boolean(cameraError)}
+                    aria-label="ตรวจคะแนนแผ่นนี้"
+                    className="grid h-[72px] w-[72px] place-items-center rounded-full bg-white p-1.5 shadow-xl active:scale-95 transition disabled:opacity-50"
+                  >
+                    <span className="grid h-full w-full place-items-center rounded-full bg-emerald-500 text-white">
+                      {isProcessing ? (
+                        <RefreshCw size={26} className="animate-spin" />
+                      ) : (
+                        <Camera size={26} />
+                      )}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStopCamera}
+                    aria-label="ดูรายการที่ตรวจแล้ว"
+                    className="inline-flex h-12 items-center gap-1.5 rounded-full bg-black/60 px-3.5 text-xs font-extrabold text-white backdrop-blur-xs ring-1 ring-white/25 active:scale-95"
+                  >
+                    <FileCheck size={16} className="text-emerald-300" />
+                    <span className="font-mono">{sessionResults.length}</span>
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
