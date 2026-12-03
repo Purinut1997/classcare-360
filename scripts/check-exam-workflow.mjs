@@ -31,4 +31,65 @@ assert.match(scanner,/onCommitScoreEntry && !activeReviewResult.isSimulation/);
 assert.match(page,/r\.studentId\s*&&\s*\(!selectedClassroomId\s*\|\|\s*activeRoomStudentIds\.has\(r\.studentId\)\)\s*&&\s*!r\.isSimulation\s*&&\s*r\.status\s*===\s*'confirmed'/);
 assert.match(scanner,/Boolean\(r.isSimulation\) === Boolean\(incoming.isSimulation\)/);
 assert.match(page,/questions: template.questions \|\| \[\]/);
-console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, and simulation gradebook isolation');
+
+// Live Quiz settings, scoring, shuffle, and identity assertions
+const liveQuizJs = ts.transpileModule(fs.readFileSync('src/lib/liveQuizSettings.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
+const {
+  resolveLiveQuizSettings,
+  calculateLiveQuizQuestionPoints,
+  getChoiceDisplayOrder,
+  resolveDisplayNameForLiveQuiz,
+} = await import(`data:text/javascript;base64,${Buffer.from(liveQuizJs).toString('base64')}`);
+
+const defaultLq = resolveLiveQuizSettings(undefined);
+assert.deepEqual(defaultLq, {
+  secondsPerQuestion: 25,
+  autoRevealOnTimeout: false,
+  scoringMode: 'speed_bonus',
+  streakBonusEnabled: true,
+  identityDisplayMode: 'nickname',
+  allowCustomNickname: true,
+  showLeaderboardBetweenQuestions: true,
+  shuffleChoices: false,
+});
+assert.equal(resolveLiveQuizSettings({ secondsPerQuestion: 0, autoRevealOnTimeout: true }).autoRevealOnTimeout, false);
+assert.equal(resolveLiveQuizSettings({ secondsPerQuestion: 999 }).secondsPerQuestion, 300);
+
+// Speed bonus scoring
+assert.deepEqual(
+  calculateLiveQuizQuestionPoints({ isCorrect: false, elapsedMs: 100, settings: defaultLq, nextStreak: 0 }),
+  { totalEarned: 0, basePoints: 0, speedPoints: 0, streakBonus: 0 },
+);
+assert.deepEqual(
+  calculateLiveQuizQuestionPoints({ isCorrect: true, elapsedMs: 0, settings: defaultLq, nextStreak: 1 }),
+  { totalEarned: 1000, basePoints: 550, speedPoints: 450, streakBonus: 0 },
+);
+assert.deepEqual(
+  calculateLiveQuizQuestionPoints({ isCorrect: true, elapsedMs: 25000, settings: defaultLq, nextStreak: 2 }),
+  { totalEarned: 650, basePoints: 550, speedPoints: 0, streakBonus: 100 },
+);
+// Streak cap at +500 and fixed points mode
+const fixedSettings = resolveLiveQuizSettings({ scoringMode: 'fixed_points', streakBonusEnabled: true });
+assert.deepEqual(
+  calculateLiveQuizQuestionPoints({ isCorrect: true, elapsedMs: 18000, settings: fixedSettings, nextStreak: 8 }),
+  { totalEarned: 1500, basePoints: 1000, speedPoints: 0, streakBonus: 500 },
+);
+const noStreakSettings = resolveLiveQuizSettings({ scoringMode: 'fixed_points', streakBonusEnabled: false });
+assert.deepEqual(
+  calculateLiveQuizQuestionPoints({ isCorrect: true, elapsedMs: 18000, settings: noStreakSettings, nextStreak: 5 }),
+  { totalEarned: 1000, basePoints: 1000, speedPoints: 0, streakBonus: 0 },
+);
+
+// Deterministic choice shuffle
+assert.deepEqual(getChoiceDisplayOrder('123456', 1, 4, false), [0, 1, 2, 3]);
+const shuffledA = getChoiceDisplayOrder('219831', 1, 4, true);
+const shuffledB = getChoiceDisplayOrder('219831', 1, 4, true);
+assert.deepEqual(shuffledA, shuffledB);
+assert.deepEqual([...shuffledA].sort((a, b) => a - b), [0, 1, 2, 3]);
+
+// Identity display mode
+assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'nickname'), 'แมวส้มสายฟ้า');
+assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'real_name'), 'ด.ช.สมชาย ใจดี');
+assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'nickname', true), 'ด.ช.สมชาย ใจดี');
+
+console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, simulation gradebook isolation, and live quiz settings');

@@ -1,12 +1,39 @@
 import { supabase } from './supabaseClient';
 import { computeEffectiveExamScore, roundScoreTo2Decimals } from './examReadiness';
 import { isSafeExamImageUrl, resolveQuestionImagesForOnlineExam } from './examQuestionImages';
+import {
+  DEFAULT_LIVE_QUIZ_SETTINGS,
+  LIVE_QUIZ_TIME_PRESETS,
+  calculateLiveQuizQuestionPoints,
+  getChoiceDisplayOrder,
+  resolveDisplayNameForLiveQuiz,
+  resolveLiveQuizSettings,
+  type LiveQuizIdentityMode,
+  type LiveQuizPointBreakdown,
+  type LiveQuizScoringMode,
+  type LiveQuizSettings,
+} from './liveQuizSettings';
 import type {
   AnswerSheetConfig,
   ChoiceLabelType,
   ExamQuestionItem,
   ShortAnswerStrictness,
 } from '../types/omr';
+
+export {
+  DEFAULT_LIVE_QUIZ_SETTINGS,
+  LIVE_QUIZ_TIME_PRESETS,
+  calculateLiveQuizQuestionPoints,
+  getChoiceDisplayOrder,
+  resolveDisplayNameForLiveQuiz,
+  resolveLiveQuizSettings,
+};
+export type {
+  LiveQuizIdentityMode,
+  LiveQuizPointBreakdown,
+  LiveQuizScoringMode,
+  LiveQuizSettings,
+};
 
 export type OnlineExamMode = 'mobile_exam' | 'live_quiz';
 export type OnlineExamStatus = 'lobby' | 'active' | 'revealed' | 'closed';
@@ -32,6 +59,7 @@ export interface OnlineExamPayload {
   choicesCount: 3 | 4 | 5;
   totalScore: number;
   questions: PublicExamQuestion[];
+  liveQuizSettings?: LiveQuizSettings;
 }
 
 export interface OnlineExamSessionRecord {
@@ -413,6 +441,7 @@ function buildPublicAndKeyPayloads(
   config: AnswerSheetConfig,
   questions: ExamQuestionItem[],
   resolvedImages?: Record<string, string>,
+  liveQuizSettings?: LiveQuizSettings,
 ) {
   const rawTotal = questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1), 0);
   const hasScaledTarget =
@@ -450,6 +479,7 @@ function buildPublicAndKeyPayloads(
     choicesCount: config.choicesCount || 4,
     totalScore: hasScaledTarget ? roundScoreTo2Decimals(Number(config.scaledMaxScore)) : roundScoreTo2Decimals(rawTotal),
     questions: publicQuestions,
+    ...(liveQuizSettings ? { liveQuizSettings } : {}),
   };
 
   const answerKeyPayload = {
@@ -574,6 +604,7 @@ export async function createOnlineExamSession(params: {
   isDemo?: boolean;
   timeLimitMinutes?: number;
   showScoreImmediately?: boolean;
+  liveQuizSettings?: Partial<LiveQuizSettings>;
 }): Promise<{ session: OnlineExamSessionRecord | null; error?: string; isLocalFallback?: boolean }> {
   const pinCode = generateSixDigitPin();
   let resolvedImages: Record<string, string> | undefined;
@@ -587,10 +618,14 @@ export async function createOnlineExamSession(params: {
       resolvedImages = undefined;
     }
   }
+  const normalizedSettings = params.liveQuizSettings
+    ? resolveLiveQuizSettings(params.liveQuizSettings)
+    : undefined;
   const { examPayload, answerKeyPayload } = buildPublicAndKeyPayloads(
     params.config,
     params.questions,
     resolvedImages,
+    normalizedSettings,
   );
   const nowIso = new Date().toISOString();
 
@@ -931,12 +966,16 @@ export async function submitOnlineExamAttempt(params: {
   writeLocalSubmissions(allSubs);
   broadcastExamEvent(cleanPin);
 
+  const localIdentityMode = resolveLiveQuizSettings(
+    localSess?.exam_payload?.liveQuizSettings,
+  ).identityDisplayMode;
+
   const leaderboard: LiveQuizLeaderboardEntry[] = [...list]
     .sort((a, b) => b.live_points - a.live_points || b.score - a.score)
     .slice(0, 10)
     .map((s) => ({
       submission_id: s.id,
-      display_name: s.nickname || s.student_name,
+      display_name: resolveDisplayNameForLiveQuiz(s, localIdentityMode),
       live_points: s.live_points,
       score: s.score,
     }));
@@ -999,12 +1038,16 @@ export async function getLiveQuizPublicState(pin: string): Promise<LiveQuizPubli
     }
   }
 
+  const localIdentityMode = resolveLiveQuizSettings(
+    localSess?.exam_payload?.liveQuizSettings,
+  ).identityDisplayMode;
+
   const leaderboard: LiveQuizLeaderboardEntry[] = [...list]
     .sort((a, b) => b.live_points - a.live_points || b.score - a.score)
     .slice(0, 10)
     .map((s) => ({
       submission_id: s.id,
-      display_name: s.nickname || s.student_name,
+      display_name: resolveDisplayNameForLiveQuiz(s, localIdentityMode),
       live_points: s.live_points,
       score: s.score,
     }));

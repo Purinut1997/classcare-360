@@ -6,7 +6,9 @@ import {
   Award,
   Check,
   CheckCircle2,
+  Clock,
   Flag,
+  Flame,
   LayoutGrid,
   Send,
   Sparkles,
@@ -19,15 +21,20 @@ import '../../styles/live-quiz-motion.css';
 import { isSafeExamImageUrl } from '../../lib/examQuestionImages';
 import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
+  DEFAULT_LIVE_QUIZ_SETTINGS,
   HYBRID_EXAM_CHANNEL_NAME,
+  calculateLiveQuizQuestionPoints,
   generateCuteThaiNickname,
   getChoiceDisplayLabel,
+  getChoiceDisplayOrder,
   getLiveQuizPublicState,
   joinOnlineExamByPin,
   normalizeAnswerText,
   normalizeChoiceKey,
+  resolveLiveQuizSettings,
   submitOnlineExamAttempt,
   type JoinExamResult,
+  type LiveQuizPointBreakdown,
   type LiveQuizPublicState,
 } from '../../lib/hybridExamService';
 
@@ -72,9 +79,16 @@ export function StudentExamPortalPage() {
   const [liveState, setLiveState] = useState<LiveQuizPublicState | null>(null);
   const [livePoints, setLivePoints] = useState(0);
   const [lastQuestionResult, setLastQuestionResult] = useState<'correct' | 'wrong' | null>(null);
+  const [lastEarned, setLastEarned] = useState<(LiveQuizPointBreakdown & { streak: number }) | null>(
+    null,
+  );
+  const [studentCountdownSec, setStudentCountdownSec] = useState(
+    DEFAULT_LIVE_QUIZ_SETTINGS.secondsPerQuestion,
+  );
   const questionShownAtRef = useRef<number>(Date.now());
   const answerSubmittedAtRef = useRef<Record<string, number>>({});
   const awardedKeysRef = useRef<Set<string>>(new Set());
+  const streakRef = useRef(0);
 
   useEffect(() => {
     if (!zoomedImage) return;
@@ -126,6 +140,13 @@ export function StudentExamPortalPage() {
   const effectiveStudentCode = selectedRosterStudent
     ? selectedRosterStudent.student_code
     : manualCode.trim();
+  const liveSettings = useMemo(
+    () => resolveLiveQuizSettings(joinData?.session?.exam_payload?.liveQuizSettings),
+    [joinData?.session?.exam_payload?.liveQuizSettings],
+  );
+  const effectiveNickname =
+    liveSettings.identityDisplayMode === 'real_name' ? null : nickname.trim() || null;
+  const studentDisplayName = effectiveNickname || effectiveStudentName;
 
   const filteredRoster = useMemo(() => {
     const list = joinData?.students || [];
@@ -146,7 +167,7 @@ export function StudentExamPortalPage() {
         studentName: effectiveStudentName,
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
-        nickname,
+        nickname: effectiveNickname,
         answers: {},
         flaggedQuestions: [],
         livePoints: 0,
@@ -164,14 +185,7 @@ export function StudentExamPortalPage() {
     const refreshLive = async () => {
       const st = await getLiveQuizPublicState(activePin);
       if (!active || !st.found) return;
-      setLiveState((prev) => {
-        if (prev && prev.current_question_index !== st.current_question_index) {
-          questionShownAtRef.current = Date.now();
-          setLastQuestionResult(null);
-          setLiveTextDraft('');
-        }
-        return st;
-      });
+      setLiveState(st);
     };
 
     void refreshLive();
@@ -196,7 +210,36 @@ export function StudentExamPortalPage() {
     };
   }, [activePin, hasEnteredRoom, joinData?.session?.mode]);
 
-  // Score Live Quiz speed points safely when the teacher clicks Reveal ('revealed')
+  // Reset per-question timer, questionShownAt timestamp & feedback whenever a live question becomes active
+  const liveStatus = liveState?.status;
+  const liveQuestionIndex = liveState?.current_question_index;
+  const liveSecondsPerQuestion = liveSettings.secondsPerQuestion;
+  useEffect(() => {
+    if (joinData?.session?.mode !== 'live_quiz' || liveStatus !== 'active') return;
+    questionShownAtRef.current = Date.now();
+    setLastQuestionResult(null);
+    setLastEarned(null);
+    setLiveTextDraft('');
+
+    if (liveSecondsPerQuestion <= 0) {
+      setStudentCountdownSec(0);
+      return;
+    }
+
+    let remaining = liveSecondsPerQuestion;
+    setStudentCountdownSec(remaining);
+    const timer = window.setInterval(() => {
+      remaining = Math.max(0, remaining - 1);
+      setStudentCountdownSec(remaining);
+      if (remaining === 0) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [joinData?.session?.mode, liveStatus, liveQuestionIndex, liveSecondsPerQuestion]);
+
+  // Score Live Quiz speed points & streak safely when the teacher clicks Reveal ('revealed')
   useEffect(() => {
     if (
       !liveState ||
@@ -237,10 +280,18 @@ export function StudentExamPortalPage() {
     setLastQuestionResult(isCorrect ? 'correct' : 'wrong');
 
     if (isCorrect) {
+      const nextStreak = streakRef.current + 1;
+      streakRef.current = nextStreak;
       const answeredAt = answerSubmittedAtRef.current[qNumKey] || Date.now();
       const elapsed = Math.max(0, answeredAt - questionShownAtRef.current);
-      const earned = Math.max(550, Math.round(1000 - Math.min(1, elapsed / 25000) * 450));
-      const nextPoints = livePoints + earned;
+      const breakdown = calculateLiveQuizQuestionPoints({
+        isCorrect: true,
+        elapsedMs: elapsed,
+        settings: liveSettings,
+        nextStreak,
+      });
+      setLastEarned({ ...breakdown, streak: nextStreak });
+      const nextPoints = livePoints + breakdown.totalEarned;
       setLivePoints(nextPoints);
 
       void submitOnlineExamAttempt({
@@ -248,23 +299,27 @@ export function StudentExamPortalPage() {
         studentName: effectiveStudentName,
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
-        nickname,
+        nickname: effectiveNickname,
         answers,
         flaggedQuestions: flagged,
         livePoints: nextPoints,
         finalize: false,
       });
+    } else {
+      streakRef.current = 0;
+      setLastEarned(null);
     }
   }, [
     activePin,
     answers,
+    effectiveNickname,
     effectiveStudentCode,
     effectiveStudentName,
     flagged,
     joinData?.session,
     livePoints,
+    liveSettings,
     liveState,
-    nickname,
     selectedRosterStudent?.id,
   ]);
 
@@ -423,26 +478,41 @@ export function StudentExamPortalPage() {
             />
           </div>
 
-          {sess.mode === 'live_quiz' && (
-            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-indigo-950">ชื่อเล่นบนกระดานอันดับ</label>
-                <button
-                  type="button"
-                  onClick={() => setNickname(generateCuteThaiNickname())}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
-                >
-                  <Sparkles size={12} /> สุ่มชื่อใหม่
-                </button>
+          {sess.mode === 'live_quiz' &&
+            (liveSettings.identityDisplayMode === 'real_name' ? (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs font-bold text-emerald-900">
+                ห้องนี้คุณครูตั้งค่าให้แสดง <strong>ชื่อจริงนักเรียน</strong> บนจอและกระดานอันดับ
               </div>
-              <input
-                type="text"
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-xl border border-indigo-200 bg-white px-3 text-sm font-black text-indigo-950 outline-none"
-              />
-            </div>
-          )}
+            ) : (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-indigo-950">ชื่อเล่นบนกระดานอันดับ</label>
+                  <button
+                    type="button"
+                    onClick={() => setNickname(generateCuteThaiNickname())}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                  >
+                    <Sparkles size={12} /> สุ่มชื่อใหม่
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  readOnly={!liveSettings.allowCustomNickname}
+                  value={nickname}
+                  onChange={(e) => {
+                    if (liveSettings.allowCustomNickname) setNickname(e.target.value);
+                  }}
+                  className={`mt-1.5 h-10 w-full rounded-xl border border-indigo-200 px-3 text-sm font-black text-indigo-950 outline-none ${
+                    liveSettings.allowCustomNickname ? 'bg-white' : 'bg-indigo-100/60 cursor-default'
+                  }`}
+                />
+                {!liveSettings.allowCustomNickname ? (
+                  <p className="mt-1 text-[11px] font-semibold text-indigo-700">
+                    ครูตั้งค่าให้ใช้ชื่อสุ่มจากระบบ (กดสุ่มชื่อใหม่ได้)
+                  </p>
+                ) : null}
+              </div>
+            ))}
 
           <button
             type="button"
@@ -463,11 +533,19 @@ export function StudentExamPortalPage() {
     const liveQuestion = questions[qIdx];
     const qNumKey = liveQuestion ? String(liveQuestion.number) : '';
     const mySelectedAns = qNumKey ? answers[qNumKey] : undefined;
+    const liveChoiceOrder = liveQuestion
+      ? getChoiceDisplayOrder(
+          activePin,
+          liveQuestion.number,
+          (liveQuestion.choices || []).length,
+          liveSettings.shuffleChoices,
+        )
+      : [];
 
     return (
       <main className="live-quiz-motion flex min-h-screen flex-col justify-between bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
         <header className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-2.5 text-xs font-bold">
-          <span>{nickname || effectiveStudentName}</span>
+          <span className="truncate">{studentDisplayName}</span>
           <span className="rounded-full bg-amber-400/20 px-3 py-1 font-mono font-black text-amber-200">
             {livePoints} แต้ม
           </span>
@@ -479,7 +557,7 @@ export function StudentExamPortalPage() {
               <QuizCarey />
               <h2 className="mt-3 font-display text-2xl font-black">เข้ามาในห้องแล้ว!</h2>
               <p className="mt-2 text-sm text-indigo-200">
-                ชื่อของคุณคือ <strong>{nickname}</strong>
+                ชื่อของคุณคือ <strong>{studentDisplayName}</strong>
               </p>
               <p className="mt-1 text-xs text-indigo-300">มองที่หน้าจอคุณครูเพื่อรอเริ่มข้อที่ 1...</p>
             </div>
@@ -488,9 +566,28 @@ export function StudentExamPortalPage() {
           {liveState?.status === 'active' && liveQuestion && (
             <div key={qIdx} className="quiz-enter space-y-4">
               <div className="space-y-3 rounded-2xl bg-white p-4 text-center text-slate-900">
-                <p className="text-xs font-bold text-indigo-600">
-                  ข้อ {qIdx + 1} / {questions.length}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-indigo-600">
+                    ข้อ {qIdx + 1} / {questions.length}
+                  </p>
+                  {liveSettings.secondsPerQuestion > 0 ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black tabular-nums ${
+                        studentCountdownSec <= 5
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      <Clock size={11} aria-hidden="true" />
+                      <span>{studentCountdownSec} วินาที</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                      <Clock size={11} aria-hidden="true" />
+                      <span>ไม่จำกัดเวลา</span>
+                    </span>
+                  )}
+                </div>
                 <h2 className="mt-1 text-lg font-extrabold">{liveQuestion.prompt || `ข้อที่ ${liveQuestion.number}`}</h2>
                 {isSafeExamImageUrl(liveQuestion.imageUrl) ? (
                   <figure className="mx-auto flex flex-col items-center justify-center">
@@ -526,12 +623,13 @@ export function StudentExamPortalPage() {
 
               {(liveQuestion.choices || []).length > 0 ? (
                 <div className="grid gap-3">
-                  {(liveQuestion.choices || []).map((choiceText, cIdx) => {
-                    const code = normalizeChoiceKey(cIdx);
+                  {liveChoiceOrder.map((origIdx, visualIdx) => {
+                    const choiceText = (liveQuestion.choices || [])[origIdx] || '';
+                    const code = normalizeChoiceKey(origIdx);
                     const picked = mySelectedAns === code;
                     return (
                       <button
-                        key={`${liveQuestion.id}-btn-${cIdx}`}
+                        key={`${liveQuestion.id}-btn-${origIdx}`}
                         type="button"
                         disabled={Boolean(mySelectedAns)}
                         onClick={() => {
@@ -543,7 +641,7 @@ export function StudentExamPortalPage() {
                             studentName: effectiveStudentName,
                             studentCode: effectiveStudentCode || null,
                             studentId: selectedRosterStudent?.id || null,
-                            nickname,
+                            nickname: effectiveNickname,
                             answers: nextAns,
                             flaggedQuestions: flagged,
                             livePoints,
@@ -551,11 +649,11 @@ export function StudentExamPortalPage() {
                           });
                         }}
                         className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-4 py-3 text-left font-black shadow-lg quiz-choice transition-[opacity,scale] ${
-                          QUIZ_BTN_STYLES[cIdx % QUIZ_BTN_STYLES.length]
+                          QUIZ_BTN_STYLES[visualIdx % QUIZ_BTN_STYLES.length]
                         } ${mySelectedAns && !picked ? 'opacity-40' : ''} ${picked ? 'ring-4 ring-white' : ''}`}
                       >
                         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-black/25 text-sm">
-                          {getChoiceDisplayLabel(payload.choiceLabelType, cIdx)}
+                          {getChoiceDisplayLabel(payload.choiceLabelType, visualIdx)}
                         </span>
                         <span className="flex-1 text-sm">{choiceText}</span>
                         {picked ? <Check size={20} /> : null}
@@ -578,7 +676,7 @@ export function StudentExamPortalPage() {
                       studentName: effectiveStudentName,
                       studentCode: effectiveStudentCode || null,
                       studentId: selectedRosterStudent?.id || null,
-                      nickname,
+                      nickname: effectiveNickname,
                       answers: nextAns,
                       flaggedQuestions: flagged,
                       livePoints,
@@ -622,6 +720,24 @@ export function StudentExamPortalPage() {
                   <h2 className="text-xl font-black text-emerald-800">
                     {liveState.revealed_correct?.isBonus ? 'ข้อนี้แจกคะแนนฟรี!' : 'ตอบถูกต้อง! เก่งมาก!'}
                   </h2>
+                  {lastEarned ? (
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
+                        +{lastEarned.totalEarned} แต้ม
+                      </span>
+                      {liveSettings.scoringMode === 'speed_bonus' && lastEarned.speedPoints > 0 ? (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">
+                          เร็ว +{lastEarned.speedPoints}
+                        </span>
+                      ) : null}
+                      {lastEarned.streakBonus > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-[11px] font-bold text-orange-800">
+                          <Flame size={12} aria-hidden="true" />
+                          <span>ติดกัน {lastEarned.streak} ข้อ (+{lastEarned.streakBonus})</span>
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -644,8 +760,13 @@ export function StudentExamPortalPage() {
                       if (rawKeys.length === 0) return '-';
                       return rawKeys
                         .map((k) => {
-                          const idx = ['A', 'B', 'C', 'D', 'E'].indexOf(k.trim().toUpperCase());
-                          return idx >= 0 ? getChoiceDisplayLabel(payload.choiceLabelType, idx) : k;
+                          const origIdx = ['A', 'B', 'C', 'D', 'E'].indexOf(k.trim().toUpperCase());
+                          if (origIdx < 0) return k;
+                          const mappedVisualIdx = liveChoiceOrder.indexOf(origIdx);
+                          return getChoiceDisplayLabel(
+                            payload.choiceLabelType,
+                            mappedVisualIdx >= 0 ? mappedVisualIdx : origIdx,
+                          );
                         })
                         .join(' / ');
                     })()}
@@ -654,7 +775,7 @@ export function StudentExamPortalPage() {
               )}
               <p className="text-xs font-bold text-slate-500">คะแนนสะสมตอนนี้: {livePoints} แต้ม</p>
 
-              {liveState.leaderboard.length > 0 && (
+              {liveSettings.showLeaderboardBetweenQuestions && liveState.leaderboard.length > 0 && (
                 <div className="mt-3 border-t border-slate-100 pt-3 text-left space-y-1.5">
                   <p className="text-xs font-black text-slate-700">อันดับ Top 5</p>
                   {liveState.leaderboard.slice(0, 5).map((item, idx) => (
@@ -851,8 +972,14 @@ export function StudentExamPortalPage() {
 
             {(activeQ.type === 'single_choice' || activeQ.type === 'multiple_choice') && (
               <div className="space-y-2.5 pt-1">
-                {(activeQ.choices || []).map((choiceText, cIdx) => {
-                  const code = normalizeChoiceKey(cIdx);
+                {getChoiceDisplayOrder(
+                  activePin,
+                  activeQ.number,
+                  (activeQ.choices || []).length,
+                  liveSettings.shuffleChoices,
+                ).map((origIdx, visualIdx) => {
+                  const choiceText = (activeQ.choices || [])[origIdx] || '';
+                  const code = normalizeChoiceKey(origIdx);
                   const isSelected =
                     activeQ.type === 'single_choice'
                       ? activeAns === code
@@ -860,7 +987,7 @@ export function StudentExamPortalPage() {
 
                   return (
                     <button
-                      key={`${activeQ.id}-ans-${cIdx}`}
+                      key={`${activeQ.id}-ans-${origIdx}`}
                       type="button"
                       onClick={() => {
                         if (activeQ.type === 'single_choice') {
@@ -884,7 +1011,7 @@ export function StudentExamPortalPage() {
                           isSelected ? 'bg-[#2f7d5b] text-white' : 'bg-white border border-[#dce3d7] text-[#55615a]'
                         }`}
                       >
-                        {getChoiceDisplayLabel(payload.choiceLabelType, cIdx)}
+                        {getChoiceDisplayLabel(payload.choiceLabelType, visualIdx)}
                       </span>
                       <span className="flex-1 text-sm font-bold">{choiceText}</span>
                       {isSelected ? <Check size={17} className="shrink-0 text-[#2f7d5b]" /> : null}

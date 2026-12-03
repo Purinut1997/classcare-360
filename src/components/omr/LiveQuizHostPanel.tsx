@@ -9,6 +9,8 @@ import {
   Copy,
   DatabaseZap,
   ExternalLink,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Maximize2,
   Minimize2,
@@ -17,6 +19,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  SlidersHorizontal,
   Smartphone,
   StopCircle,
   Trophy,
@@ -30,15 +33,21 @@ import { isDemoSession } from '../../lib/auth';
 import { isSafeExamImageUrl } from '../../lib/examQuestionImages';
 import { computeEffectiveExamScore } from '../../lib/examReadiness';
 import {
+  DEFAULT_LIVE_QUIZ_SETTINGS,
   HYBRID_EXAM_CHANNEL_NAME,
+  LIVE_QUIZ_TIME_PRESETS,
   buildDefaultQuestionsFromOmrConfig,
   createOnlineExamSession,
   fetchOnlineExamSubmissions,
   getChoiceDisplayLabel,
+  getChoiceDisplayOrder,
   getLiveQuizPublicState,
   markSubmissionsSynced,
   normalizeChoiceKey,
+  resolveDisplayNameForLiveQuiz,
+  resolveLiveQuizSettings,
   updateOnlineExamSessionState,
+  type LiveQuizSettings,
   type OnlineExamMode,
   type OnlineExamSessionRecord,
   type OnlineExamSubmissionRecord,
@@ -48,7 +57,17 @@ import type { AnswerSheetConfig, ExamScoreBand } from '../../types/omr';
 import { QuizCarey } from './QuizCarey';
 import type { OmrAssessmentOption } from './OmrScanner';
 
-const QUESTION_SECONDS = 25;
+const LIVE_QUIZ_SETTINGS_STORAGE_KEY = 'classcare_live_quiz_settings_v1';
+
+function loadSavedLiveQuizSettings(): LiveQuizSettings {
+  try {
+    const raw = window.localStorage.getItem(LIVE_QUIZ_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_LIVE_QUIZ_SETTINGS;
+    return resolveLiveQuizSettings(JSON.parse(raw) as Partial<LiveQuizSettings>);
+  } catch {
+    return DEFAULT_LIVE_QUIZ_SETTINGS;
+  }
+}
 
 interface LiveQuizHostPanelProps {
   config: AnswerSheetConfig;
@@ -107,7 +126,13 @@ export function LiveQuizHostPanel({
   const [copiedPin, setCopiedPin] = useState(false);
   const [submissions, setSubmissions] = useState<OnlineExamSubmissionRecord[]>([]);
   const [answeredCount, setAnsweredCount] = useState(0);
-  const [countdownSec, setCountdownSec] = useState(QUESTION_SECONDS);
+  const [liveQuizSettings, setLiveQuizSettings] = useState<LiveQuizSettings>(() =>
+    loadSavedLiveQuizSettings(),
+  );
+  const [mobileShowScoreImmediately, setMobileShowScoreImmediately] = useState(true);
+  const [mobileShuffleChoices, setMobileShuffleChoices] = useState(false);
+  const [hostShowRealNamesOverride, setHostShowRealNamesOverride] = useState(false);
+  const [countdownSec, setCountdownSec] = useState(() => loadSavedLiveQuizSettings().secondsPerQuestion);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isSyncingScores, setIsSyncingScores] = useState(false);
   const [isCreatingAssess, setIsCreatingAssess] = useState(false);
@@ -115,6 +140,19 @@ export function LiveQuizHostPanel({
   const [zoomedImage, setZoomedImage] = useState<{ src: string; caption?: string; title: string } | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const autoRevealedKeyRef = useRef<string | null>(null);
+
+  const updateLiveQuizSettings = (patch: Partial<LiveQuizSettings>) => {
+    setLiveQuizSettings((prev) => {
+      const next = resolveLiveQuizSettings({ ...prev, ...patch });
+      try {
+        window.localStorage.setItem(LIVE_QUIZ_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!zoomedImage) return;
@@ -203,26 +241,76 @@ export function LiveQuizHostPanel({
     };
   }, [activeSession, isLocalFallback, session?.workspace?.id]);
 
-  // Countdown tick during live quiz 'active' question
+  const activeLiveSettings = useMemo(
+    () => resolveLiveQuizSettings(activeSession?.exam_payload?.liveQuizSettings),
+    [activeSession?.exam_payload?.liveQuizSettings],
+  );
+
+  // Countdown tick + optional auto-reveal during live quiz 'active' question
   const activeSessionId = activeSession?.id;
   const activeSessionMode = activeSession?.mode;
   const activeSessionStatus = activeSession?.status;
   const activeSessionQuestionIdx = activeSession?.current_question_index;
+  const activeSecondsPerQuestion = activeLiveSettings.secondsPerQuestion;
+  const activeAutoReveal = activeLiveSettings.autoRevealOnTimeout;
+  const activeWorkspaceId = session?.workspace?.id || '';
+  const activeSessionPin = activeSession?.pin_code || '';
+
   useEffect(() => {
     if (!activeSessionId || activeSessionMode !== 'live_quiz' || activeSessionStatus !== 'active') {
       return;
     }
-    setCountdownSec(QUESTION_SECONDS);
+    if (activeSecondsPerQuestion <= 0) {
+      setCountdownSec(0);
+      return;
+    }
+    const qIndex = activeSessionQuestionIdx ?? 0;
+    const revealKey = `${activeSessionId}:${qIndex}`;
+    let remaining = activeSecondsPerQuestion;
+    setCountdownSec(remaining);
+
     const timer = window.setInterval(() => {
-      setCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
+      remaining = Math.max(0, remaining - 1);
+      setCountdownSec(remaining);
+      if (remaining === 0) {
+        window.clearInterval(timer);
+        if (activeAutoReveal && autoRevealedKeyRef.current !== revealKey) {
+          autoRevealedKeyRef.current = revealKey;
+          setActiveSession((prev) => (prev ? { ...prev, status: 'revealed' } : prev));
+          void updateOnlineExamSessionState({
+            sessionId: activeSessionId,
+            workspaceId: activeWorkspaceId,
+            pinCode: activeSessionPin,
+            status: 'revealed',
+            isLocalFallback,
+          });
+        }
+      }
     }, 1000);
+
     return () => window.clearInterval(timer);
-  }, [activeSessionId, activeSessionMode, activeSessionStatus, activeSessionQuestionIdx]);
+  }, [
+    activeSessionId,
+    activeSessionMode,
+    activeSessionStatus,
+    activeSessionQuestionIdx,
+    activeSecondsPerQuestion,
+    activeAutoReveal,
+    activeWorkspaceId,
+    activeSessionPin,
+    isLocalFallback,
+  ]);
 
   const handleLaunchSession = async (targetMode: OnlineExamMode = launchMode) => {
     setIsLaunching(true);
     setToastMsg(null);
+    setHostShowRealNamesOverride(false);
+    autoRevealedKeyRef.current = null;
     const activeRoom = classrooms.find((c) => c.id === activeClassroomId);
+    const sessionSettings: LiveQuizSettings =
+      targetMode === 'live_quiz'
+        ? resolveLiveQuizSettings(liveQuizSettings)
+        : { ...DEFAULT_LIVE_QUIZ_SETTINGS, shuffleChoices: mobileShuffleChoices };
     try {
       const res = await createOnlineExamSession({
         workspaceId: session?.workspace?.id || '',
@@ -235,7 +323,8 @@ export function LiveQuizHostPanel({
         questions: authoredQuestions,
         students: studentsInActiveRoom,
         isDemo: Boolean(session && isDemoSession(session)),
-        showScoreImmediately: true,
+        showScoreImmediately: targetMode === 'mobile_exam' ? mobileShowScoreImmediately : true,
+        liveQuizSettings: sessionSettings,
       });
 
       if (res.session) {
@@ -519,6 +608,219 @@ export function LiveQuizHostPanel({
           </div>
         </div>
 
+        {/* Teacher Settings Panel */}
+        {launchMode === 'live_quiz' ? (
+          <div className="rounded-2xl border border-[#e3e0f3] bg-[#faf9ff] p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal size={14} className="text-[#6d28d9]" aria-hidden="true" />
+                <h3 className="text-xs font-extrabold text-[#2b1f5c]">ตั้งค่าควิซสดก่อนเปิดห้อง</h3>
+              </div>
+              {activeSession ? (
+                <span className="text-[11px] font-semibold text-[#6b5ca5]">
+                  ปรับแล้วกด "สร้าง PIN ห้องใหม่" เพื่อให้มีผลกับห้องใหม่
+                </span>
+              ) : null}
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              {/* Time per question */}
+              <div className="rounded-xl border border-[#ece9f8] bg-white p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-[#1f2924]">เวลาต่อข้อ</span>
+                  <span className="text-[11px] font-bold text-[#6d28d9]">
+                    {liveQuizSettings.secondsPerQuestion > 0
+                      ? `${liveQuizSettings.secondsPerQuestion} วินาที/ข้อ`
+                      : 'ไม่จำกัดเวลา'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {LIVE_QUIZ_TIME_PRESETS.map((sec) => {
+                    const active = liveQuizSettings.secondsPerQuestion === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => updateLiveQuizSettings({ secondsPerQuestion: sec })}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                          active
+                            ? 'bg-[#6d28d9] text-white shadow-2xs'
+                            : 'bg-[#f4f2fb] text-[#4c456e] hover:bg-[#e9e4f8]'
+                        }`}
+                      >
+                        {sec === 0 ? 'ไม่จำกัด' : `${sec} วิ`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <label
+                  className={`flex items-center gap-2 pt-0.5 text-[11px] font-semibold ${
+                    liveQuizSettings.secondsPerQuestion === 0
+                      ? 'cursor-not-allowed text-[#a3a9a5]'
+                      : 'cursor-pointer text-[#4c5751]'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={liveQuizSettings.secondsPerQuestion === 0}
+                    checked={liveQuizSettings.autoRevealOnTimeout}
+                    onChange={(e) =>
+                      updateLiveQuizSettings({ autoRevealOnTimeout: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 accent-[#6d28d9]"
+                  />
+                  <span>เฉลยอัตโนมัติทันทีเมื่อหมดเวลา</span>
+                </label>
+              </div>
+
+              {/* Identity display */}
+              <div className="rounded-xl border border-[#ece9f8] bg-white p-3 space-y-2">
+                <span className="block text-[11px] font-extrabold text-[#1f2924]">
+                  ชื่อที่แสดงบนจอ &amp; กระดานอันดับ
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 rounded-full bg-[#f4f2fb] p-1">
+                  <button
+                    type="button"
+                    onClick={() => updateLiveQuizSettings({ identityDisplayMode: 'nickname' })}
+                    className={`h-7 rounded-full text-[11px] font-extrabold transition ${
+                      liveQuizSettings.identityDisplayMode === 'nickname'
+                        ? 'bg-white text-[#6d28d9] shadow-2xs'
+                        : 'text-[#5c5678]'
+                    }`}
+                  >
+                    ชื่อเล่นสุ่ม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateLiveQuizSettings({ identityDisplayMode: 'real_name' })}
+                    className={`h-7 rounded-full text-[11px] font-extrabold transition ${
+                      liveQuizSettings.identityDisplayMode === 'real_name'
+                        ? 'bg-white text-[#6d28d9] shadow-2xs'
+                        : 'text-[#5c5678]'
+                    }`}
+                  >
+                    แสดงชื่อจริง
+                  </button>
+                </div>
+                {liveQuizSettings.identityDisplayMode === 'nickname' ? (
+                  <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] font-semibold text-[#4c5751]">
+                    <input
+                      type="checkbox"
+                      checked={liveQuizSettings.allowCustomNickname}
+                      onChange={(e) =>
+                        updateLiveQuizSettings({ allowCustomNickname: e.target.checked })
+                      }
+                      className="h-3.5 w-3.5 accent-[#6d28d9]"
+                    />
+                    <span>ให้นักเรียนพิมพ์แก้ชื่อเล่นเองได้ (ปิด = ใช้ชื่อสุ่มจากระบบ)</span>
+                  </label>
+                ) : (
+                  <p className="pt-0.5 text-[11px] font-medium text-[#6b5ca5]">
+                    นักเรียนจะเห็นชื่อ-นามสกุลจริงบนจอโปรเจกเตอร์และอันดับ Top 5 ทันที
+                  </p>
+                )}
+              </div>
+
+              {/* Scoring mode */}
+              <div className="rounded-xl border border-[#ece9f8] bg-white p-3 space-y-2">
+                <span className="block text-[11px] font-extrabold text-[#1f2924]">
+                  การคิดแต้มเกมควิซสด
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 rounded-full bg-[#f4f2fb] p-1">
+                  <button
+                    type="button"
+                    onClick={() => updateLiveQuizSettings({ scoringMode: 'speed_bonus' })}
+                    className={`h-7 rounded-full text-[11px] font-extrabold transition ${
+                      liveQuizSettings.scoringMode === 'speed_bonus'
+                        ? 'bg-white text-[#6d28d9] shadow-2xs'
+                        : 'text-[#5c5678]'
+                    }`}
+                  >
+                    ตอบเร็วได้แต้มเพิ่ม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateLiveQuizSettings({ scoringMode: 'fixed_points' })}
+                    className={`h-7 rounded-full text-[11px] font-extrabold transition ${
+                      liveQuizSettings.scoringMode === 'fixed_points'
+                        ? 'bg-white text-[#6d28d9] shadow-2xs'
+                        : 'text-[#5c5678]'
+                    }`}
+                  >
+                    ตอบถูกได้แต้มเท่ากัน
+                  </button>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] font-semibold text-[#4c5751]">
+                  <input
+                    type="checkbox"
+                    checked={liveQuizSettings.streakBonusEnabled}
+                    onChange={(e) =>
+                      updateLiveQuizSettings({ streakBonusEnabled: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 accent-[#6d28d9]"
+                  />
+                  <span>โบนัสตอบถูกต่อเนื่อง (Streak +100 ถึง +500 แต้ม)</span>
+                </label>
+                <p className="text-[10px] font-medium text-[#75827a]">
+                  * คะแนนเข้า ปพ.๕ ยังคิดจากจำนวนข้อที่ตอบถูกจริงเสมอ
+                </p>
+              </div>
+
+              {/* Extra room options */}
+              <div className="rounded-xl border border-[#ece9f8] bg-white p-3 space-y-2">
+                <span className="block text-[11px] font-extrabold text-[#1f2924]">ตัวเลือกเพิ่มเติม</span>
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-[#4c5751]">
+                  <input
+                    type="checkbox"
+                    checked={liveQuizSettings.showLeaderboardBetweenQuestions}
+                    onChange={(e) =>
+                      updateLiveQuizSettings({
+                        showLeaderboardBetweenQuestions: e.target.checked,
+                      })
+                    }
+                    className="h-3.5 w-3.5 accent-[#6d28d9]"
+                  />
+                  <span>แสดงอันดับคะแนน Top 5 หลังเฉลยแต่ละข้อ</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-[#4c5751]">
+                  <input
+                    type="checkbox"
+                    checked={liveQuizSettings.shuffleChoices}
+                    onChange={(e) => updateLiveQuizSettings({ shuffleChoices: e.target.checked })}
+                    className="h-3.5 w-3.5 accent-[#6d28d9]"
+                  />
+                  <span>สลับลำดับตัวเลือก (ป้องกันลอกตำแหน่ง ก/ข/ค/ง)</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#e5e8e1] bg-[#fafbf9] px-4 py-3 text-xs font-semibold text-[#4c5751]">
+            <span className="inline-flex items-center gap-1.5 font-extrabold text-[#1c573d]">
+              <SlidersHorizontal size={13} aria-hidden="true" />
+              <span>ตั้งค่าสอบบนมือถือ:</span>
+            </span>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mobileShowScoreImmediately}
+                onChange={(e) => setMobileShowScoreImmediately(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#2f7d5b]"
+              />
+              <span>แสดงคะแนนให้นักเรียนเห็นทันทีหลังส่ง</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mobileShuffleChoices}
+                onChange={(e) => setMobileShuffleChoices(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#2f7d5b]"
+              />
+              <span>สลับลำดับตัวเลือก</span>
+            </label>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#eff1ec] pt-3">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#75827a]">
             <span>
@@ -583,6 +885,37 @@ export function LiveQuizHostPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-indigo-100">
+                  {activeLiveSettings.secondsPerQuestion > 0
+                    ? `${activeLiveSettings.secondsPerQuestion} วิ/ข้อ`
+                    : 'ไม่จำกัดเวลา'}
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-indigo-100">
+                  {activeLiveSettings.scoringMode === 'speed_bonus' ? 'เร็วได้แต้มเพิ่ม' : 'แต้มเท่ากัน'}
+                </span>
+                {activeLiveSettings.identityDisplayMode === 'real_name' ? (
+                  <span className="rounded-full bg-emerald-400/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200">
+                    แสดงชื่อจริง
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setHostShowRealNamesOverride((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                      hostShowRealNamesOverride
+                        ? 'bg-emerald-400/25 text-emerald-100 ring-1 ring-emerald-300/40'
+                        : 'bg-white/15 hover:bg-white/25'
+                    }`}
+                    title="สลับดูชื่อจริงหรือชื่อเล่นบนหน้าจอครู"
+                  >
+                    {hostShowRealNamesOverride ? (
+                      <EyeOff size={13} aria-hidden="true" />
+                    ) : (
+                      <Eye size={13} aria-hidden="true" />
+                    )}
+                    <span>{hostShowRealNamesOverride ? 'ใช้ชื่อเล่น' : 'ดูชื่อจริง'}</span>
+                  </button>
+                )}
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold">
                   <QrCode size={14} aria-hidden="true" />
                   PIN: <strong className="font-mono text-sm tracking-widest text-amber-300">{activeSession.pin_code}</strong>
@@ -662,7 +995,11 @@ export function LiveQuizHostPanel({
                           key={s.id}
                           className="rounded-full border border-white/20 bg-white/15 px-3.5 py-1.5 text-xs font-bold"
                         >
-                          {s.nickname || s.student_name}
+                          {resolveDisplayNameForLiveQuiz(
+                            s,
+                            activeLiveSettings.identityDisplayMode,
+                            hostShowRealNamesOverride,
+                          )}
                         </span>
                       ))}
                     </div>
@@ -684,10 +1021,17 @@ export function LiveQuizHostPanel({
                   </span>
                   {activeSession.status === 'active' ? (
                     <div className="flex items-center gap-3">
-                      <span className={`inline-flex min-w-24 items-center gap-1 rounded-full px-3 py-1 text-xs font-black tabular-nums ${countdownSec <= 5 ? 'bg-rose-400/20 text-rose-100' : 'bg-amber-400/20 text-amber-200'}`}>
-                        <Clock size={13} aria-hidden="true" />
-                        {countdownSec} วินาที
-                      </span>
+                      {activeLiveSettings.secondsPerQuestion > 0 ? (
+                        <span className={`inline-flex min-w-24 items-center gap-1 rounded-full px-3 py-1 text-xs font-black tabular-nums ${countdownSec <= 5 ? 'bg-rose-400/20 text-rose-100' : 'bg-amber-400/20 text-amber-200'}`}>
+                          <Clock size={13} aria-hidden="true" />
+                          {countdownSec} วินาที
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-black text-amber-200">
+                          <Clock size={13} aria-hidden="true" />
+                          ไม่จำกัดเวลา
+                        </span>
+                      )}
                       <span className="rounded-full bg-emerald-400/20 px-3 py-1 text-xs font-black text-emerald-200">
                         รับคำตอบแล้ว {answeredCount} / {Math.max(1, submissions.length)} คน
                       </span>
@@ -700,11 +1044,11 @@ export function LiveQuizHostPanel({
                   )}
                 </div>
 
-                {activeSession.status === 'active' && (
+                {activeSession.status === 'active' && activeLiveSettings.secondsPerQuestion > 0 && (
                   <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-white/15">
                     <div key={activeSession.current_question_index}
                       className={`quiz-clock-fill h-full rounded-full ${countdownSec <= 5 ? 'bg-rose-300' : 'bg-amber-300'}`}
-                      style={{ transform: `scaleX(${countdownSec / QUESTION_SECONDS})` }} />
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, countdownSec / activeLiveSettings.secondsPerQuestion))})` }} />
                   </div>
                 )}
 
@@ -761,20 +1105,26 @@ export function LiveQuizHostPanel({
                 {/* Options Grid or Short-Answer Reveal Banner */}
                 {(currentQuestion.choices || []).length > 0 ? (
                   <div className="grid gap-3 sm:grid-cols-2">
-                    {(currentQuestion.choices || []).map((choiceText, idx) => {
-                      const code = normalizeChoiceKey(idx);
+                    {getChoiceDisplayOrder(
+                      activeSession.pin_code,
+                      currentQuestion.number,
+                      (currentQuestion.choices || []).length,
+                      activeLiveSettings.shuffleChoices,
+                    ).map((origIdx, visualIdx) => {
+                      const choiceText = (currentQuestion.choices || [])[origIdx] || '';
+                      const code = normalizeChoiceKey(origIdx);
                       const isCorrectOption = isRevealed && (isCurrentBonus || revealedCorrectKeys.has(code));
                       const dimmed = Boolean(isRevealed && !isCurrentBonus && revealedCorrectKeys.size > 0 && !isCorrectOption);
                       return (
                         <div
-                          key={`${currentQuestion.id}-opt-${idx}`}
+                          key={`${currentQuestion.id}-opt-${origIdx}`}
                           className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 font-extrabold shadow-md transition-opacity motion-reduce:transition-none ${
-                            OPTION_COLORS[idx % OPTION_COLORS.length]
+                            OPTION_COLORS[visualIdx % OPTION_COLORS.length]
                           } ${dimmed ? 'opacity-35' : ''} ${isCorrectOption ? 'ring-4 ring-white' : ''}`}
                         >
                           <div className="flex items-center gap-3">
                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-black/25 text-sm font-black">
-                              {getChoiceDisplayLabel(config.choiceLabelType, idx)}
+                              {getChoiceDisplayLabel(config.choiceLabelType, visualIdx)}
                             </span>
                             <span className="text-base">{choiceText}</span>
                           </div>
@@ -803,51 +1153,60 @@ export function LiveQuizHostPanel({
                 ) : null}
 
                 {/* Revealed Leaderboard Card */}
-                {activeSession.status === 'revealed' && (
-                  <div className="rounded-2xl bg-white p-5 text-slate-900 shadow-lg">
-                    <div className="flex items-center justify-between">
-                      <h4 className="flex items-center gap-2 text-base font-black">
-                        <Trophy size={18} className="text-amber-500" aria-hidden="true" />
-                        อันดับคะแนนล่าสุด (Top 5)
-                      </h4>
-                    </div>
-                    <div className="quiz-rows mt-3 space-y-2.5">
-                      {submissions.slice(0, 5).map((sub, idx) => {
-                        const pts = sub.live_points || Math.round(sub.score * 100);
-                        const scoreRatio = Math.min(1, Math.max(0, pts / maxLeaderboardPts));
-                        return (
-                          <div key={sub.id} className="flex items-center gap-3">
-                            <span
-                              className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-black ${
-                                idx === 0
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : idx === 1
-                                    ? 'bg-slate-200 text-slate-700'
-                                    : idx === 2
-                                      ? 'bg-orange-100 text-orange-800'
-                                      : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
-                            <span className="w-36 truncate text-sm font-extrabold">
-                              {sub.nickname || sub.student_name}
-                            </span>
-                            <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
-                              <div
-                                className={`quiz-rank-fill h-full rounded-full ${
-                                  idx === 0 ? 'bg-amber-400' : idx === 1 ? 'bg-emerald-500' : 'bg-sky-500'
+                {activeSession.status === 'revealed' &&
+                  (activeLiveSettings.showLeaderboardBetweenQuestions ? (
+                    <div className="rounded-2xl bg-white p-5 text-slate-900 shadow-lg">
+                      <div className="flex items-center justify-between">
+                        <h4 className="flex items-center gap-2 text-base font-black">
+                          <Trophy size={18} className="text-amber-500" aria-hidden="true" />
+                          อันดับคะแนนล่าสุด (Top 5)
+                        </h4>
+                      </div>
+                      <div className="quiz-rows mt-3 space-y-2.5">
+                        {submissions.slice(0, 5).map((sub, idx) => {
+                          const pts = sub.live_points || Math.round(sub.score * 100);
+                          const scoreRatio = Math.min(1, Math.max(0, pts / maxLeaderboardPts));
+                          return (
+                            <div key={sub.id} className="flex items-center gap-3">
+                              <span
+                                className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-black ${
+                                  idx === 0
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : idx === 1
+                                      ? 'bg-slate-200 text-slate-700'
+                                      : idx === 2
+                                        ? 'bg-orange-100 text-orange-800'
+                                        : 'bg-slate-100 text-slate-600'
                                 }`}
-                                style={{ transform: `scaleX(${scoreRatio})` }}
-                              />
+                              >
+                                {idx + 1}
+                              </span>
+                              <span className="w-36 truncate text-sm font-extrabold">
+                                {resolveDisplayNameForLiveQuiz(
+                                  sub,
+                                  activeLiveSettings.identityDisplayMode,
+                                  hostShowRealNamesOverride,
+                                )}
+                              </span>
+                              <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className={`quiz-rank-fill h-full rounded-full ${
+                                    idx === 0 ? 'bg-amber-400' : idx === 1 ? 'bg-emerald-500' : 'bg-sky-500'
+                                  }`}
+                                  style={{ transform: `scaleX(${scoreRatio})` }}
+                                />
+                              </div>
+                              <span className="w-16 text-right font-mono text-sm font-black">{pts}</span>
                             </div>
-                            <span className="w-16 text-right font-mono text-sm font-black">{pts}</span>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className="rounded-2xl border border-white/15 bg-white/10 px-4 py-3 text-center text-xs font-bold text-indigo-100">
+                      ซ่อนอันดับระหว่างข้อไว้ · จะสรุปอันดับทั้งหมดเมื่อจบควิซ
+                    </div>
+                  ))}
 
                 {/* Host Controls Footer */}
                 <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
@@ -895,7 +1254,13 @@ export function LiveQuizHostPanel({
                   {submissions.slice(0, 3).map((sub, idx) => (
                     <div key={sub.id} className="rounded-2xl border border-white/20 bg-white/10 p-4">
                       <p className="text-xs font-bold text-amber-300">อันดับที่ {idx + 1}</p>
-                      <p className="mt-1 truncate text-base font-black">{sub.nickname || sub.student_name}</p>
+                      <p className="mt-1 truncate text-base font-black">
+                        {resolveDisplayNameForLiveQuiz(
+                          sub,
+                          activeLiveSettings.identityDisplayMode,
+                          hostShowRealNamesOverride,
+                        )}
+                      </p>
                       <p className="mt-1 font-mono text-xl font-black text-emerald-300">
                         {sub.live_points || Math.round(sub.score * 100)} แต้ม
                       </p>
