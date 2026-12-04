@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  CalendarClock,
   Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Copy,
   DatabaseZap,
@@ -13,16 +15,19 @@ import {
   EyeOff,
   Image as ImageIcon,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
   MonitorPlay,
   Play,
   Plus,
   QrCode,
   RefreshCw,
+  ShieldAlert,
   SlidersHorizontal,
   Smartphone,
   StopCircle,
   Trophy,
+  Unlock,
   Users,
   Volume2,
   VolumeX,
@@ -41,20 +46,40 @@ import {
   buildDefaultQuestionsFromOmrConfig,
   createOnlineExamSession,
   fetchOnlineExamSubmissions,
+  formatThaiDateTimeShort,
+  formatViolationEventLabel,
   getChoiceDisplayLabel,
   getChoiceDisplayOrder,
   getLiveQuizPublicState,
   markSubmissionsSynced,
   normalizeChoiceKey,
+  pushProctorToBehaviorRecords,
   resolveDisplayNameForLiveQuiz,
   resolveLiveQuizSettings,
   resolveStudentMascot,
+  saveTeacherProctorNote,
+  teacherUnlockExamSubmission,
   updateOnlineExamSessionState,
   type LiveQuizSettings,
   type OnlineExamMode,
   type OnlineExamSessionRecord,
   type OnlineExamSubmissionRecord,
 } from '../../lib/hybridExamService';
+
+const MOBILE_TIME_LIMIT_PRESETS = [0, 15, 30, 45, 60] as const;
+
+function toLocalDateTimeInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function parseLocalDateTimeInputToIso(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
 import { playLiveQuizSound } from '../../lib/liveQuizSounds';
 import type { AppSessionContext } from '../../types/core';
 import type { AnswerSheetConfig, ExamScoreBand } from '../../types/omr';
@@ -145,6 +170,14 @@ export function LiveQuizHostPanel({
   );
   const [mobileShowScoreImmediately, setMobileShowScoreImmediately] = useState(true);
   const [mobileShuffleChoices, setMobileShuffleChoices] = useState(false);
+  const [mobileTimeLimitMinutes, setMobileTimeLimitMinutes] = useState(0);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [availableFromLocal, setAvailableFromLocal] = useState('');
+  const [availableUntilLocal, setAvailableUntilLocal] = useState('');
+  const [antiCheatEnabled, setAntiCheatEnabled] = useState(true);
+  const [proctorPanelOpen, setProctorPanelOpen] = useState(false);
+  const [proctorNoteDrafts, setProctorNoteDrafts] = useState<Record<string, string>>({});
+  const [busyProctorSubId, setBusyProctorSubId] = useState<string | null>(null);
   const [hostShowRealNamesOverride, setHostShowRealNamesOverride] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(() => loadSavedSoundEnabled());
   const [countdownSec, setCountdownSec] = useState(() => loadSavedLiveQuizSettings().secondsPerQuestion);
@@ -370,16 +403,56 @@ export function LiveQuizHostPanel({
     playLiveQuizSound(countdownSec <= 3 ? 'tick_urgent' : 'tick', soundEnabled);
   }, [activeSessionMode, activeSessionStatus, activeSecondsPerQuestion, countdownSec, soundEnabled]);
 
+  const applySchedulePreset = (preset: '30m' | '60m' | '120m' | 'today_17') => {
+    const now = new Date();
+    const end = new Date(now);
+    if (preset === '30m') end.setMinutes(end.getMinutes() + 30);
+    else if (preset === '60m') end.setMinutes(end.getMinutes() + 60);
+    else if (preset === '120m') end.setMinutes(end.getMinutes() + 120);
+    else {
+      end.setHours(17, 0, 0, 0);
+      if (end.getTime() <= now.getTime()) {
+        end.setDate(end.getDate() + 1);
+      }
+    }
+    setScheduleEnabled(true);
+    setAvailableFromLocal(toLocalDateTimeInputValue(now));
+    setAvailableUntilLocal(toLocalDateTimeInputValue(end));
+  };
+
+  const scheduleValidationError = useMemo(() => {
+    if (!scheduleEnabled) return null;
+    const fromIso = parseLocalDateTimeInputToIso(availableFromLocal);
+    const untilIso = parseLocalDateTimeInputToIso(availableUntilLocal);
+    if (availableFromLocal && !fromIso) return 'รูปแบบเวลาเริ่มไม่ถูกต้อง';
+    if (availableUntilLocal && !untilIso) return 'รูปแบบเวลาสิ้นสุดไม่ถูกต้อง';
+    if (fromIso && untilIso && Date.parse(untilIso) <= Date.parse(fromIso)) {
+      return 'เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มเปิดสอบ';
+    }
+    if (!fromIso && !untilIso) {
+      return 'กรุณากำหนดอย่างน้อยเวลาเริ่มหรือเวลาปิดสอบ (หรือกดปิดสวิตช์ตั้งเวลา)';
+    }
+    return null;
+  }, [scheduleEnabled, availableFromLocal, availableUntilLocal]);
+
   const handleLaunchSession = async (targetMode: OnlineExamMode = launchMode) => {
+    if (scheduleValidationError) {
+      setToastMsg(scheduleValidationError);
+      return;
+    }
     setIsLaunching(true);
     setToastMsg(null);
     setHostShowRealNamesOverride(false);
+    setProctorPanelOpen(false);
     autoRevealedKeyRef.current = null;
     const activeRoom = classrooms.find((c) => c.id === activeClassroomId);
     const sessionSettings: LiveQuizSettings =
       targetMode === 'live_quiz'
         ? resolveLiveQuizSettings(liveQuizSettings)
         : { ...DEFAULT_LIVE_QUIZ_SETTINGS, shuffleChoices: mobileShuffleChoices };
+    const availableFrom = scheduleEnabled ? parseLocalDateTimeInputToIso(availableFromLocal) : null;
+    const availableUntil = scheduleEnabled ? parseLocalDateTimeInputToIso(availableUntilLocal) : null;
+    const timeLimitMinutes = targetMode === 'mobile_exam' ? mobileTimeLimitMinutes : 0;
     try {
       const res = await createOnlineExamSession({
         workspaceId: session?.workspace?.id || '',
@@ -392,8 +465,16 @@ export function LiveQuizHostPanel({
         questions: authoredQuestions,
         students: studentsInActiveRoom,
         isDemo: Boolean(session && isDemoSession(session)),
+        timeLimitMinutes,
         showScoreImmediately: targetMode === 'mobile_exam' ? mobileShowScoreImmediately : true,
         liveQuizSettings: sessionSettings,
+        examSecurity: {
+          availableFrom,
+          availableUntil,
+          timeLimitMinutes,
+          antiCheatEnabled,
+          maxViolations: 2,
+        },
       });
 
       if (res.session) {
@@ -407,6 +488,116 @@ export function LiveQuizHostPanel({
       setIsLaunching(false);
     }
   };
+
+  const handleManualRefreshSubmissions = async () => {
+    if (!activeSession) return;
+    const fresh = await fetchOnlineExamSubmissions({
+      sessionId: activeSession.id,
+      workspaceId: session?.workspace?.id || '',
+      pinCode: activeSession.pin_code,
+      isLocalFallback,
+    });
+    setSubmissions(fresh);
+  };
+
+  const handleUnlockStudent = async (sub: OnlineExamSubmissionRecord, resetAnswers: boolean) => {
+    if (!activeSession) return;
+    setBusyProctorSubId(sub.id);
+    try {
+      const note = proctorNoteDrafts[sub.id];
+      const res = await teacherUnlockExamSubmission({
+        workspaceId: session?.workspace?.id || '',
+        sessionId: activeSession.id,
+        pinCode: activeSession.pin_code,
+        submission: sub,
+        resetAnswers,
+        teacherNote: note,
+        isLocalFallback,
+      });
+      if (res.ok) {
+        setToastMsg(
+          resetAnswers
+            ? `เปิดสิทธิ์ให้ ${sub.student_name} เริ่มทำข้อสอบใหม่แล้ว`
+            : `เปิดสิทธิ์ให้ ${sub.student_name} ทำข้อสอบต่อจากเดิมแล้ว`,
+        );
+        await handleManualRefreshSubmissions();
+      } else {
+        setToastMsg(res.error || 'ไม่สามารถปลดล็อกสิทธิ์ได้');
+      }
+    } finally {
+      setBusyProctorSubId(null);
+    }
+  };
+
+  const handleSaveProctorNote = async (sub: OnlineExamSubmissionRecord) => {
+    if (!activeSession) return;
+    const note = (proctorNoteDrafts[sub.id] || '').trim();
+    if (!note) return;
+    setBusyProctorSubId(sub.id);
+    try {
+      const res = await saveTeacherProctorNote({
+        workspaceId: session?.workspace?.id || '',
+        sessionId: activeSession.id,
+        pinCode: activeSession.pin_code,
+        submission: sub,
+        teacherNote: note,
+        isLocalFallback,
+      });
+      if (res.ok) {
+        setToastMsg(`บันทึกหมายเหตุพฤติกรรมของ ${sub.student_name} แล้ว`);
+        setProctorNoteDrafts((prev) => ({ ...prev, [sub.id]: '' }));
+        await handleManualRefreshSubmissions();
+      } else {
+        setToastMsg(res.error || 'ไม่สามารถบันทึกหมายเหตุได้');
+      }
+    } finally {
+      setBusyProctorSubId(null);
+    }
+  };
+
+  const handlePushToBehaviorBoard = async (sub: OnlineExamSubmissionRecord) => {
+    if (!activeSession) return;
+    setBusyProctorSubId(sub.id);
+    try {
+      const customNote = (proctorNoteDrafts[sub.id] || '').trim();
+      const res = await pushProctorToBehaviorRecords({
+        workspaceId: session?.workspace?.id || '',
+        sessionId: activeSession.id,
+        pinCode: activeSession.pin_code,
+        sessionTitle: activeSession.title,
+        recordedBy: session?.profile?.id || null,
+        submission: sub,
+        customDescription: customNote || undefined,
+        isLocalFallback,
+      });
+      if (res.ok) {
+        setToastMsg(`ส่งบันทึกพฤติกรรมของ ${sub.student_name} ไปหน้า "พฤติกรรม" แล้ว`);
+        await handleManualRefreshSubmissions();
+      } else {
+        setToastMsg(res.error || 'ไม่สามารถบันทึกลงสมุดพฤติกรรมได้');
+      }
+    } finally {
+      setBusyProctorSubId(null);
+    }
+  };
+
+  const suspendedSubmissions = useMemo(
+    () => submissions.filter((s) => s.proctor_status === 'suspended'),
+    [submissions],
+  );
+  const warnedSubmissions = useMemo(
+    () => submissions.filter((s) => s.proctor_status === 'warned'),
+    [submissions],
+  );
+  const proctorSortedSubmissions = useMemo(() => {
+    const rank = (status?: string) =>
+      status === 'suspended' ? 0 : status === 'warned' ? 1 : 2;
+    return [...submissions].sort(
+      (a, b) =>
+        rank(a.proctor_status) - rank(b.proctor_status) ||
+        (b.violation_count || 0) - (a.violation_count || 0),
+    );
+  }, [submissions]);
 
   const handleUpdateState = async (patch: {
     status?: OnlineExamSessionRecord['status'];
@@ -864,31 +1055,156 @@ export function LiveQuizHostPanel({
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[#e5e8e1] bg-[#fafbf9] px-4 py-3 text-xs font-semibold text-[#4c5751]">
-            <span className="inline-flex items-center gap-1.5 font-extrabold text-[#1c573d]">
-              <SlidersHorizontal size={13} aria-hidden="true" />
-              <span>ตั้งค่าสอบบนมือถือ:</span>
-            </span>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={mobileShowScoreImmediately}
-                onChange={(e) => setMobileShowScoreImmediately(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[#2f7d5b]"
-              />
-              <span>แสดงคะแนนให้นักเรียนเห็นทันทีหลังส่ง</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={mobileShuffleChoices}
-                onChange={(e) => setMobileShuffleChoices(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[#2f7d5b]"
-              />
-              <span>สลับลำดับตัวเลือก</span>
-            </label>
+          <div className="rounded-2xl border border-[#e5e8e1] bg-[#fafbf9] p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-[#4c5751]">
+              <span className="inline-flex items-center gap-1.5 font-extrabold text-[#1c573d]">
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                <span>ตั้งค่าสอบบนมือถือ:</span>
+              </span>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={mobileShowScoreImmediately}
+                  onChange={(e) => setMobileShowScoreImmediately(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#2f7d5b]"
+                />
+                <span>แสดงคะแนนให้นักเรียนเห็นทันทีหลังส่ง</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={mobileShuffleChoices}
+                  onChange={(e) => setMobileShuffleChoices(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#2f7d5b]"
+                />
+                <span>สลับลำดับตัวเลือก</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#eceee9] pt-2.5 text-xs">
+              <span className="font-extrabold text-[#1f2924]">เวลาในการทำข้อสอบ:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {MOBILE_TIME_LIMIT_PRESETS.map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => setMobileTimeLimitMinutes(mins)}
+                    className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                      mobileTimeLimitMinutes === mins
+                        ? 'bg-[#2f7d5b] text-white shadow-2xs'
+                        : 'bg-white text-[#4c5751] ring-1 ring-[#dce3d7] hover:bg-[#f0f3ee]'
+                    }`}
+                  >
+                    {mins === 0 ? 'ไม่จำกัดเวลา' : `${mins} นาที`}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5c6861]">
+                <span>กำหนดเอง (นาที):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={360}
+                  value={mobileTimeLimitMinutes}
+                  onChange={(e) =>
+                    setMobileTimeLimitMinutes(Math.max(0, Math.min(360, Number(e.target.value) || 0)))
+                  }
+                  className="h-7 w-16 rounded-lg border border-[#dce3d7] bg-white px-2 text-center font-mono text-xs font-bold text-[#1f2924] outline-none"
+                />
+              </label>
+            </div>
           </div>
         )}
+
+        {/* Shared Schedule Window & Anti-Cheat Protection Card */}
+        <div className="rounded-2xl border border-[#dce6dc] bg-[#f8fbf8] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CalendarClock size={15} className="text-[#1c573d]" aria-hidden="true" />
+              <h3 className="text-xs font-extrabold text-[#1c342b]">
+                กำหนดห้วงเวลาสอบ &amp; ป้องกันสลับหน้าจอ
+              </h3>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1c573d]">
+              <input
+                type="checkbox"
+                checked={scheduleEnabled}
+                onChange={(e) => setScheduleEnabled(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#2f7d5b]"
+              />
+              <span>เปิดใช้ห้วงเวลาเปิด–ปิดห้องสอบ</span>
+            </label>
+          </div>
+
+          {scheduleEnabled ? (
+            <div className="space-y-2.5 rounded-xl border border-[#dce6dc] bg-white p-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-[#5c6861]">ช่วงเวลาด่วน:</span>
+                {[
+                  { id: '30m' as const, label: 'เปิด 30 นาที' },
+                  { id: '60m' as const, label: 'เปิด 1 ชม.' },
+                  { id: '120m' as const, label: 'เปิด 2 ชม.' },
+                  { id: 'today_17' as const, label: 'ถึง 17:00 น. วันนี้' },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applySchedulePreset(p.id)}
+                    className="rounded-full bg-[#eaf5ef] px-2.5 py-0.5 text-[11px] font-bold text-[#1c573d] hover:bg-[#d8eee1]"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#5c6861]">
+                    เริ่มเปิดเข้าสอบได้ตั้งแต่
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={availableFromLocal}
+                    onChange={(e) => setAvailableFromLocal(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#5c6861]">
+                    ปิดรับการเข้าสอบเวลา
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={availableUntilLocal}
+                    onChange={(e) => setAvailableUntilLocal(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-xl border border-[#dce3d7] bg-[#fafbf9] px-3 text-xs font-bold text-[#1f2924] outline-none"
+                  />
+                </div>
+              </div>
+              {scheduleValidationError ? (
+                <p className="text-[11px] font-bold text-rose-600">{scheduleValidationError}</p>
+              ) : (
+                <p className="text-[11px] font-medium text-[#5c6861]">
+                  นอกเหนือช่วงเวลานี้หรือเมื่อครูปิดห้อง นักเรียนจะเข้าลิงก์/PIN เพื่อดูข้อสอบไม่ได้
+                </p>
+              )}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1f2924]">
+              <input
+                type="checkbox"
+                checked={antiCheatEnabled}
+                onChange={(e) => setAntiCheatEnabled(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#2f7d5b]"
+              />
+              <ShieldAlert size={14} className="text-amber-600" aria-hidden="true" />
+              <span>
+                ป้องกันสลับจอ / พับแอป / ออกจากหน้าสอบ (ครั้งที่ 1 เตือน · ครั้งที่ 2 ระงับสิทธิ์ทันที)
+              </span>
+            </label>
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#eff1ec] pt-3">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#75827a]">
@@ -956,6 +1272,29 @@ export function LiveQuizHostPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {activeSession.available_until || activeSession.exam_payload?.examSecurity?.availableUntil ? (
+                  <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-amber-200">
+                    ปิด {formatThaiDateTimeShort(activeSession.available_until || activeSession.exam_payload?.examSecurity?.availableUntil)}
+                  </span>
+                ) : null}
+                {(suspendedSubmissions.length > 0 || warnedSubmissions.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setProctorPanelOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-black transition ${
+                      suspendedSubmissions.length > 0
+                        ? 'bg-rose-500 text-white shadow-sm animate-pulse'
+                        : 'bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    <ShieldAlert size={13} aria-hidden="true" />
+                    <span>
+                      {suspendedSubmissions.length > 0
+                        ? `ถูกระงับ ${suspendedSubmissions.length} คน`
+                        : `เตือนแล้ว ${warnedSubmissions.length} คน`}
+                    </span>
+                  </button>
+                )}
                 <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-indigo-100">
                   {activeLiveSettings.secondsPerQuestion > 0
                     ? `${activeLiveSettings.secondsPerQuestion} วิ/ข้อ`
@@ -1022,6 +1361,17 @@ export function LiveQuizHostPanel({
                 >
                   {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                 </button>
+                {activeSession.status !== 'closed' ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateState({ status: 'closed' })}
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-500/80 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500"
+                    title="ปิดห้องควิซสดทันที"
+                  >
+                    <StopCircle size={13} aria-hidden="true" />
+                    <span>ปิดห้อง</span>
+                  </button>
+                ) : null}
               </div>
             </div>
 
@@ -1471,7 +1821,15 @@ export function LiveQuizHostPanel({
                               {sub.score} / {sub.max_score}
                             </td>
                             <td className="py-2.5 text-right">
-                              {sub.synced_to_gradebook ? (
+                              {sub.proctor_status === 'suspended' ? (
+                                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-black text-rose-700">
+                                  ถูกระงับสิทธิ์ ({sub.violation_count || 2}/2)
+                                </span>
+                              ) : sub.proctor_status === 'warned' && !sub.submitted_at ? (
+                                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-800">
+                                  เตือน ({sub.violation_count || 1}/2)
+                                </span>
+                              ) : sub.synced_to_gradebook ? (
                                 <span className="rounded-full bg-[#e6f4ec] px-2.5 py-0.5 text-[10px] font-bold text-[#1c573d]">
                                   ลง ปพ.5 แล้ว
                                 </span>
@@ -1499,6 +1857,223 @@ export function LiveQuizHostPanel({
             </div>
           </div>
         )
+      ) : null}
+
+      {/* Teacher Proctoring, Unlock & Behavior Log Console (shared for Live Quiz & Mobile Exam) */}
+      {activeSession &&
+      (activeSession.mode === 'mobile_exam' ||
+        proctorPanelOpen ||
+        suspendedSubmissions.length > 0 ||
+        warnedSubmissions.length > 0) ? (
+        <div className="exam-bento-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eff1ec] pb-3">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`grid h-8 w-8 place-items-center rounded-xl ${
+                  suspendedSubmissions.length > 0
+                    ? 'bg-rose-100 text-rose-700'
+                    : warnedSubmissions.length > 0
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-[#eaf5ef] text-[#1c573d]'
+                }`}
+              >
+                <ShieldAlert size={16} aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="text-sm font-extrabold text-[#1f2924]">
+                  ติดตามพฤติกรรม ป้องกันทุจริต &amp; เปิดสิทธิ์สอบต่อ
+                </h3>
+                <p className="text-xs font-medium text-[#75827a]">
+                  แจ้งเตือน {warnedSubmissions.length} คน · ถูกระงับสิทธิ์ {suspendedSubmissions.length} คน
+                  {(activeSession.available_from ||
+                    activeSession.available_until ||
+                    activeSession.exam_payload?.examSecurity?.availableFrom ||
+                    activeSession.exam_payload?.examSecurity?.availableUntil) && (
+                    <>
+                      {' '}
+                      · ห้วงเวลา{' '}
+                      {formatThaiDateTimeShort(
+                        activeSession.available_from ||
+                          activeSession.exam_payload?.examSecurity?.availableFrom,
+                      )}{' '}
+                      –{' '}
+                      {formatThaiDateTimeShort(
+                        activeSession.available_until ||
+                          activeSession.exam_payload?.examSecurity?.availableUntil,
+                      )}
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {proctorSortedSubmissions.filter(
+            (s) =>
+              s.proctor_status === 'suspended' ||
+              s.proctor_status === 'warned' ||
+              (s.proctor_logs && s.proctor_logs.length > 0) ||
+              Boolean(s.teacher_note),
+          ).length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#dce3d7] bg-[#fafbf9] p-5 text-center text-xs font-medium text-[#75827a]">
+              ยังไม่มีการแจ้งเตือนสลับหน้าจอหรือระงับสิทธิ์ในห้องนี้
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {proctorSortedSubmissions
+                .filter(
+                  (s) =>
+                    s.proctor_status === 'suspended' ||
+                    s.proctor_status === 'warned' ||
+                    (s.proctor_logs && s.proctor_logs.length > 0) ||
+                    Boolean(s.teacher_note),
+                )
+                .map((sub) => {
+                  const isSuspended = sub.proctor_status === 'suspended';
+                  const isWarned = sub.proctor_status === 'warned';
+                  const busy = busyProctorSubId === sub.id;
+                  const logs = (sub.proctor_logs || []).slice(0, 5);
+                  return (
+                    <div
+                      key={`proctor-${sub.id}`}
+                      className={`rounded-2xl border p-4 space-y-3 ${
+                        isSuspended
+                          ? 'border-rose-200 bg-rose-50/60'
+                          : isWarned
+                            ? 'border-amber-200 bg-amber-50/50'
+                            : 'border-[#e5e8e1] bg-[#fafbf9]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                              isSuspended
+                                ? 'bg-rose-600 text-white'
+                                : isWarned
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {isSuspended
+                              ? `ถูกระงับสิทธิ์ (${sub.violation_count || 0}/2)`
+                              : isWarned
+                                ? `แจ้งเตือน (${sub.violation_count || 1}/2)`
+                                : `ปกติ (ปลดล็อก ${sub.unlock_count || 0} ครั้ง)`}
+                          </span>
+                          <span className="truncate text-sm font-extrabold text-[#1f2924]">
+                            {sub.student_code ? `#${sub.student_code} ` : ''}
+                            {sub.student_name}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleUnlockStudent(sub, false)}
+                            className="inline-flex h-8 items-center gap-1 rounded-full bg-[#2f7d5b] px-3 text-[11px] font-extrabold text-white hover:brightness-105 disabled:opacity-50"
+                          >
+                            <Unlock size={12} aria-hidden="true" />
+                            <span>เปิดสิทธิ์ให้ทำต่อ</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleUnlockStudent(sub, true)}
+                            className="inline-flex h-8 items-center gap-1 rounded-full border border-[#dce3d7] bg-white px-3 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee] disabled:opacity-50"
+                          >
+                            <RefreshCw size={12} aria-hidden="true" />
+                            <span>เริ่มทำใหม่</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !sub.student_id || Boolean(sub.synced_behavior_record_id)}
+                            onClick={() => void handlePushToBehaviorBoard(sub)}
+                            className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-extrabold transition ${
+                              sub.synced_behavior_record_id
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'border border-amber-300 bg-amber-100 text-amber-950 hover:bg-amber-200 disabled:opacity-45'
+                            }`}
+                          >
+                            <ClipboardList size={12} aria-hidden="true" />
+                            <span>
+                              {sub.synced_behavior_record_id
+                                ? 'บันทึกเข้าหน้าพฤติกรรมแล้ว'
+                                : 'บันทึกลงสมุดพฤติกรรม'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {logs.length > 0 ? (
+                        <div className="space-y-1 rounded-xl border border-black/5 bg-white/80 p-2.5 text-xs">
+                          {logs.map((log) => (
+                            <div
+                              key={log.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1f2924]">
+                                <span className="text-rose-700">
+                                  {formatViolationEventLabel(log.eventType)}
+                                </span>
+                                {log.questionNumber ? (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-black text-slate-700">
+                                    ข้อ {log.questionNumber}
+                                  </span>
+                                ) : null}
+                                {log.questionPrompt ? (
+                                  <span className="max-w-[260px] truncate font-medium text-[#5c6861]">
+                                    "{log.questionPrompt}"
+                                  </span>
+                                ) : null}
+                                {log.teacherNote ? (
+                                  <span className="font-medium text-[#1c573d]">
+                                    · {log.teacherNote}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <span className="text-[10px] font-medium text-[#75827a]">
+                                {formatThaiDateTimeShort(log.createdAt)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={proctorNoteDrafts[sub.id] ?? ''}
+                          onChange={(e) =>
+                            setProctorNoteDrafts((prev) => ({
+                              ...prev,
+                              [sub.id]: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            sub.teacher_note
+                              ? `หมายเหตุล่าสุด: ${sub.teacher_note}`
+                              : 'บันทึกพฤติกรรมเพิ่มเติม (เช่น แอบสลับแอปตอนทำข้อ 4)...'
+                          }
+                          className="h-8 min-w-[220px] flex-1 rounded-full border border-[#dce3d7] bg-white px-3 text-xs font-medium text-[#1f2924] outline-none focus:border-[#2f7d5b]"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || !(proctorNoteDrafts[sub.id] || '').trim()}
+                          onClick={() => void handleSaveProctorNote(sub)}
+                          className="inline-flex h-8 items-center gap-1 rounded-full border border-[#dce3d7] bg-white px-3 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee] disabled:opacity-45"
+                        >
+                          <MessageSquarePlus size={12} aria-hidden="true" />
+                          <span>บันทึกหมายเหตุ</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
       ) : null}
 
       {/* Fullscreen Image Zoom Lightbox */}

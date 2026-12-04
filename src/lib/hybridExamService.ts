@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient';
+import { getBangkokDate } from './date';
 import { computeEffectiveExamScore, roundScoreTo2Decimals } from './examReadiness';
 import { isSafeExamImageUrl, resolveQuestionImagesForOnlineExam } from './examQuestionImages';
 import {
@@ -19,6 +20,28 @@ import {
   type LiveQuizScoringMode,
   type LiveQuizSettings,
 } from './liveQuizSettings';
+import {
+  DEFAULT_EXAM_SECURITY_CONFIG,
+  PROCTOR_ANSWER_META_KEY,
+  computeRemainingExamSeconds,
+  computeStudentIdentityKey,
+  evaluateExamScheduleWindow,
+  extractSubmissionProctorState,
+  formatCountdownDuration,
+  formatThaiDateTimeShort,
+  formatViolationEventLabel,
+  mergeResumeAnswers,
+  resolveExamSecurityConfig,
+  stripInternalAnswerMeta,
+  withProctorMetadata,
+  type ExamProctorLogEntry,
+  type ExamProctorStatus,
+  type ExamScheduleStatus,
+  type ExamSecurityConfig,
+  type ExamUnlockToken,
+  type ExamViolationEventType,
+  type SubmissionProctorState,
+} from './onlineExamSecurity';
 import type {
   AnswerSheetConfig,
   ChoiceLabelType,
@@ -28,23 +51,43 @@ import type {
 
 export {
   AVATAR_ANSWER_META_KEY,
+  DEFAULT_EXAM_SECURITY_CONFIG,
   DEFAULT_LIVE_QUIZ_SETTINGS,
   LIVE_QUIZ_AVATAR_IDS,
   LIVE_QUIZ_TIME_PRESETS,
+  PROCTOR_ANSWER_META_KEY,
   calculateLiveQuizQuestionPoints,
+  computeRemainingExamSeconds,
+  computeStudentIdentityKey,
+  evaluateExamScheduleWindow,
+  extractSubmissionProctorState,
+  formatCountdownDuration,
+  formatThaiDateTimeShort,
+  formatViolationEventLabel,
   getChoiceDisplayOrder,
   isValidLiveQuizAvatar,
+  mergeResumeAnswers,
   resolveDisplayNameForLiveQuiz,
+  resolveExamSecurityConfig,
   resolveLiveQuizSettings,
   resolveStudentMascot,
+  stripInternalAnswerMeta,
   withAvatarMetadata,
+  withProctorMetadata,
 };
 export type {
+  ExamProctorLogEntry,
+  ExamProctorStatus,
+  ExamScheduleStatus,
+  ExamSecurityConfig,
+  ExamUnlockToken,
+  ExamViolationEventType,
   LiveQuizAvatarId,
   LiveQuizIdentityMode,
   LiveQuizPointBreakdown,
   LiveQuizScoringMode,
   LiveQuizSettings,
+  SubmissionProctorState,
 };
 
 export type OnlineExamMode = 'mobile_exam' | 'live_quiz';
@@ -72,6 +115,7 @@ export interface OnlineExamPayload {
   totalScore: number;
   questions: PublicExamQuestion[];
   liveQuizSettings?: LiveQuizSettings;
+  examSecurity?: ExamSecurityConfig;
 }
 
 export interface OnlineExamSessionRecord {
@@ -88,6 +132,10 @@ export interface OnlineExamSessionRecord {
   exam_payload: OnlineExamPayload;
   time_limit_minutes: number;
   show_score_immediately: boolean;
+  available_from?: string | null;
+  available_until?: string | null;
+  anti_cheat_enabled?: boolean;
+  max_violations?: number;
   created_at: string;
 }
 
@@ -107,6 +155,15 @@ export interface OnlineExamSubmissionRecord {
   synced_to_gradebook: boolean;
   submitted_at: string | null;
   created_at: string;
+  started_at?: string | null;
+  last_question_index?: number;
+  proctor_status?: ExamProctorStatus;
+  violation_count?: number;
+  unlock_count?: number;
+  unlocked_at?: string | null;
+  proctor_logs?: ExamProctorLogEntry[];
+  teacher_note?: string | null;
+  synced_behavior_record_id?: string | null;
 }
 
 export interface LiveQuizLeaderboardEntry {
@@ -131,6 +188,12 @@ export interface JoinExamResult {
     exam_payload: OnlineExamPayload;
     time_limit_minutes: number;
     show_score_immediately: boolean;
+    available_from?: string | null;
+    available_until?: string | null;
+    anti_cheat_enabled?: boolean;
+    max_violations?: number;
+    schedule_status?: ExamScheduleStatus;
+    server_now?: string | null;
   };
   students: Array<{
     id: string;
@@ -454,6 +517,7 @@ function buildPublicAndKeyPayloads(
   questions: ExamQuestionItem[],
   resolvedImages?: Record<string, string>,
   liveQuizSettings?: LiveQuizSettings,
+  examSecurity?: ExamSecurityConfig,
 ) {
   const rawTotal = questions.reduce((s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1), 0);
   const hasScaledTarget =
@@ -492,6 +556,7 @@ function buildPublicAndKeyPayloads(
     totalScore: hasScaledTarget ? roundScoreTo2Decimals(Number(config.scaledMaxScore)) : roundScoreTo2Decimals(rawTotal),
     questions: publicQuestions,
     ...(liveQuizSettings ? { liveQuizSettings } : {}),
+    ...(examSecurity ? { examSecurity } : {}),
   };
 
   const answerKeyPayload = {
@@ -589,18 +654,94 @@ function writeLocalSubmissions(map: Record<string, OnlineExamSubmissionRecord[]>
   }
 }
 
-function shouldFallbackToLocal(error: { code?: string; message?: string } | null): boolean {
+function isMissingSchemaFeature(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   const msg = error.message || '';
   return (
     error.code === '42P01' ||
+    error.code === '42703' ||
     error.code === 'PGRST202' ||
+    error.code === 'PGRST204' ||
     error.code === 'PGRST205' ||
     msg.includes('does not exist') ||
     msg.includes('schema cache') ||
-    msg.includes('Could not find') ||
-    msg.includes('Failed to fetch')
+    msg.includes('Could not find')
   );
+}
+
+function shouldFallbackToLocal(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const msg = error.message || '';
+  return isMissingSchemaFeature(error) || msg.includes('Failed to fetch');
+}
+
+export interface LocalExamDraft {
+  answers: Record<string, string | string[]>;
+  flaggedQuestions: number[];
+  lastQuestionIndex: number;
+  livePoints: number;
+  startedAt: string;
+  proctorState: SubmissionProctorState;
+  submittedAt: string | null;
+  updatedAt: string;
+}
+
+function getExamDraftStorageKey(pin: string, identityKey: string): string {
+  return `classcare_exam_resume_v1:${pin.trim()}:${identityKey.trim().toLowerCase()}`;
+}
+
+export function saveLocalExamDraft(
+  pin: string,
+  identityKey: string,
+  draft: LocalExamDraft,
+): void {
+  if (!pin.trim() || !identityKey.trim()) return;
+  try {
+    window.localStorage.setItem(getExamDraftStorageKey(pin, identityKey), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadLocalExamDraft(pin: string, identityKey: string): LocalExamDraft | null {
+  if (!pin.trim() || !identityKey.trim()) return null;
+  try {
+    const raw = window.localStorage.getItem(getExamDraftStorageKey(pin, identityKey));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalExamDraft>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      answers: stripInternalAnswerMeta(parsed.answers as Record<string, unknown>),
+      flaggedQuestions: Array.isArray(parsed.flaggedQuestions)
+        ? parsed.flaggedQuestions.filter((n): n is number => typeof n === 'number')
+        : [],
+      lastQuestionIndex:
+        typeof parsed.lastQuestionIndex === 'number' && Number.isFinite(parsed.lastQuestionIndex)
+          ? Math.max(0, parsed.lastQuestionIndex)
+          : 0,
+      livePoints:
+        typeof parsed.livePoints === 'number' && Number.isFinite(parsed.livePoints)
+          ? Math.max(0, parsed.livePoints)
+          : 0,
+      startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : new Date().toISOString(),
+      proctorState: extractSubmissionProctorState({
+        answers: parsed.proctorState ? { [PROCTOR_ANSWER_META_KEY]: parsed.proctorState } : undefined,
+      }),
+      submittedAt: typeof parsed.submittedAt === 'string' ? parsed.submittedAt : null,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearLocalExamDraft(pin: string, identityKey: string): void {
+  if (!pin.trim() || !identityKey.trim()) return;
+  try {
+    window.localStorage.removeItem(getExamDraftStorageKey(pin, identityKey));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export async function createOnlineExamSession(params: {
@@ -617,6 +758,7 @@ export async function createOnlineExamSession(params: {
   timeLimitMinutes?: number;
   showScoreImmediately?: boolean;
   liveQuizSettings?: Partial<LiveQuizSettings>;
+  examSecurity?: Partial<ExamSecurityConfig>;
 }): Promise<{ session: OnlineExamSessionRecord | null; error?: string; isLocalFallback?: boolean }> {
   const pinCode = generateSixDigitPin();
   let resolvedImages: Record<string, string> | undefined;
@@ -633,11 +775,18 @@ export async function createOnlineExamSession(params: {
   const normalizedSettings = params.liveQuizSettings
     ? resolveLiveQuizSettings(params.liveQuizSettings)
     : undefined;
+  const normalizedSecurity = resolveExamSecurityConfig(
+    params.examSecurity,
+    params.timeLimitMinutes ?? 0,
+  );
+  const effectiveTimeLimit = normalizedSecurity.timeLimitMinutes;
+
   const { examPayload, answerKeyPayload } = buildPublicAndKeyPayloads(
     params.config,
     params.questions,
     resolvedImages,
     normalizedSettings,
+    normalizedSecurity,
   );
   const nowIso = new Date().toISOString();
 
@@ -655,8 +804,12 @@ export async function createOnlineExamSession(params: {
     subject_name: params.config.subjectName || 'วิชาทั่วไป',
     exam_payload: examPayload,
     answer_key_payload: answerKeyPayload,
-    time_limit_minutes: params.timeLimitMinutes ?? 0,
+    time_limit_minutes: effectiveTimeLimit,
     show_score_immediately: params.showScoreImmediately ?? true,
+    available_from: normalizedSecurity.availableFrom,
+    available_until: normalizedSecurity.availableUntil,
+    anti_cheat_enabled: normalizedSecurity.antiCheatEnabled,
+    max_violations: normalizedSecurity.maxViolations,
     created_at: nowIso,
     students: params.students || [],
   };
@@ -669,29 +822,49 @@ export async function createOnlineExamSession(params: {
     return { session: localFallbackSession, isLocalFallback: true };
   }
 
+  const baseInsertPayload = {
+    workspace_id: params.workspaceId,
+    classroom_id: params.classroomId || null,
+    assessment_id: params.assessmentId || null,
+    pin_code: pinCode,
+    mode: params.mode,
+    status: params.mode === 'live_quiz' ? 'lobby' : 'active',
+    current_question_index: 0,
+    title: params.config.title || 'แบบทดสอบ',
+    subject_name: params.config.subjectName || 'วิชาทั่วไป',
+    exam_payload: examPayload,
+    answer_key_payload: answerKeyPayload,
+    time_limit_minutes: effectiveTimeLimit,
+    show_score_immediately: params.showScoreImmediately ?? true,
+    created_by: params.createdBy || null,
+  };
+
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('online_exam_sessions')
       .insert({
-        workspace_id: params.workspaceId,
-        classroom_id: params.classroomId || null,
-        assessment_id: params.assessmentId || null,
-        pin_code: pinCode,
-        mode: params.mode,
-        status: params.mode === 'live_quiz' ? 'lobby' : 'active',
-        current_question_index: 0,
-        title: params.config.title || 'แบบทดสอบ',
-        subject_name: params.config.subjectName || 'วิชาทั่วไป',
-        exam_payload: examPayload,
-        answer_key_payload: answerKeyPayload,
-        time_limit_minutes: params.timeLimitMinutes ?? 0,
-        show_score_immediately: params.showScoreImmediately ?? true,
-        created_by: params.createdBy || null,
+        ...baseInsertPayload,
+        available_from: normalizedSecurity.availableFrom,
+        available_until: normalizedSecurity.availableUntil,
+        anti_cheat_enabled: normalizedSecurity.antiCheatEnabled,
+        max_violations: normalizedSecurity.maxViolations,
       })
       .select(
-        'id, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, created_at',
+        'id, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, available_from, available_until, anti_cheat_enabled, max_violations, created_at',
       )
       .single();
+
+    if (error && isMissingSchemaFeature(error)) {
+      const legacyRes = await supabase
+        .from('online_exam_sessions')
+        .insert(baseInsertPayload)
+        .select(
+          'id, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, created_at',
+        )
+        .single();
+      data = legacyRes.data as typeof data;
+      error = legacyRes.error;
+    }
 
     if (error || !data) {
       if (shouldFallbackToLocal(error)) {
@@ -757,6 +930,32 @@ export async function updateOnlineExamSessionState(params: {
   broadcastExamEvent(params.pinCode);
 }
 
+function normalizeSubmissionRecord(
+  sub: OnlineExamSubmissionRecord,
+  logsBySubmission?: Map<string, ExamProctorLogEntry[]>,
+): OnlineExamSubmissionRecord {
+  const proctor = extractSubmissionProctorState(sub);
+  const dbLogs = logsBySubmission?.get(sub.id) || [];
+  const mergedLogs = dbLogs.length > 0 ? dbLogs : proctor.logs;
+  const noteFromLogs =
+    mergedLogs.find((l) => l.teacherNote && l.teacherNote.trim())?.teacherNote || null;
+  const syncedFromLogs =
+    mergedLogs.find((l) => l.syncedBehaviorRecordId)?.syncedBehaviorRecordId || null;
+
+  return {
+    ...sub,
+    started_at: sub.started_at ?? proctor.startedAt,
+    last_question_index: sub.last_question_index ?? proctor.lastQuestionIndex,
+    proctor_status: proctor.status,
+    violation_count: proctor.violationCount,
+    unlock_count: proctor.unlockCount,
+    unlocked_at: sub.unlocked_at ?? proctor.unlockedAt,
+    proctor_logs: mergedLogs,
+    teacher_note: proctor.teacherNote ?? noteFromLogs,
+    synced_behavior_record_id: proctor.syncedBehaviorRecordId ?? syncedFromLogs,
+  };
+}
+
 export async function fetchOnlineExamSubmissions(params: {
   sessionId: string;
   workspaceId: string;
@@ -765,26 +964,85 @@ export async function fetchOnlineExamSubmissions(params: {
 }): Promise<OnlineExamSubmissionRecord[]> {
   if (params.isLocalFallback || !supabase || !params.workspaceId) {
     const subs = readLocalSubmissions();
-    return [...(subs[params.pinCode] || [])].sort(
-      (a, b) => b.live_points - a.live_points || b.score - a.score,
-    );
+    return [...(subs[params.pinCode] || [])]
+      .map((s) => normalizeSubmissionRecord(s))
+      .sort((a, b) => b.live_points - a.live_points || b.score - a.score);
   }
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('online_exam_submissions')
     .select(
-      'id, workspace_id, session_id, student_id, student_code, student_name, nickname, answers, flagged_questions, score, max_score, live_points, synced_to_gradebook, submitted_at, created_at',
+      'id, workspace_id, session_id, student_id, student_code, student_name, nickname, answers, flagged_questions, score, max_score, live_points, synced_to_gradebook, submitted_at, created_at, started_at, last_question_index, proctor_status, violation_count, unlock_count, unlocked_at',
     )
     .eq('workspace_id', params.workspaceId)
     .eq('session_id', params.sessionId)
     .order('live_points', { ascending: false })
     .order('score', { ascending: false });
 
+  if (error && isMissingSchemaFeature(error)) {
+    const legacyRes = await supabase
+      .from('online_exam_submissions')
+      .select(
+        'id, workspace_id, session_id, student_id, student_code, student_name, nickname, answers, flagged_questions, score, max_score, live_points, synced_to_gradebook, submitted_at, created_at',
+      )
+      .eq('workspace_id', params.workspaceId)
+      .eq('session_id', params.sessionId)
+      .order('live_points', { ascending: false })
+      .order('score', { ascending: false });
+    data = legacyRes.data as typeof data;
+    error = legacyRes.error;
+  }
+
   if (error || !data) {
     const subs = readLocalSubmissions();
-    return subs[params.pinCode] || [];
+    return (subs[params.pinCode] || []).map((s) => normalizeSubmissionRecord(s));
   }
-  return data as OnlineExamSubmissionRecord[];
+
+  const logsBySubmission = new Map<string, ExamProctorLogEntry[]>();
+  try {
+    const { data: logRows, error: logErr } = await supabase
+      .from('online_exam_proctor_logs')
+      .select(
+        'id, submission_id, event_type, question_number, question_prompt, violation_index, teacher_note, synced_behavior_record_id, created_at',
+      )
+      .eq('workspace_id', params.workspaceId)
+      .eq('session_id', params.sessionId)
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    if (!logErr && Array.isArray(logRows)) {
+      for (const row of logRows as Array<{
+        id: string;
+        submission_id: string;
+        event_type: ExamViolationEventType;
+        question_number: number | null;
+        question_prompt: string | null;
+        violation_index: number;
+        teacher_note: string | null;
+        synced_behavior_record_id: string | null;
+        created_at: string;
+      }>) {
+        const list = logsBySubmission.get(row.submission_id) || [];
+        list.push({
+          id: row.id,
+          eventType: row.event_type,
+          questionNumber: row.question_number,
+          questionPrompt: row.question_prompt,
+          violationIndex: row.violation_index,
+          teacherNote: row.teacher_note,
+          syncedBehaviorRecordId: row.synced_behavior_record_id,
+          createdAt: row.created_at,
+        });
+        logsBySubmission.set(row.submission_id, list);
+      }
+    }
+  } catch {
+    // Table may not exist yet prior to migration 0107
+  }
+
+  return (data as OnlineExamSubmissionRecord[]).map((sub) =>
+    normalizeSubmissionRecord(sub, logsBySubmission),
+  );
 }
 
 export async function markSubmissionsSynced(params: {
@@ -815,6 +1073,41 @@ export async function markSubmissionsSynced(params: {
     .in('id', params.submissionIds);
 }
 
+function applyScheduleGateToJoinResult(res: JoinExamResult): JoinExamResult {
+  if (!res.found || !res.session) return res;
+  const security = resolveExamSecurityConfig(
+    res.session.exam_payload?.examSecurity,
+    res.session.time_limit_minutes,
+  );
+  const availableFrom = res.session.available_from ?? security.availableFrom;
+  const availableUntil = res.session.available_until ?? security.availableUntil;
+  const nowMs = res.session.server_now ? Date.parse(res.session.server_now) : Date.now();
+  const evalWindow = evaluateExamScheduleWindow({
+    status: res.session.status,
+    availableFrom,
+    availableUntil,
+    nowMs: Number.isFinite(nowMs) ? nowMs : Date.now(),
+  });
+
+  const guardedPayload = evalWindow.allowed
+    ? res.session.exam_payload
+    : { ...res.session.exam_payload, questions: [] };
+
+  return {
+    ...res,
+    session: {
+      ...res.session,
+      exam_payload: guardedPayload,
+      available_from: availableFrom,
+      available_until: availableUntil,
+      anti_cheat_enabled: res.session.anti_cheat_enabled ?? security.antiCheatEnabled,
+      max_violations: res.session.max_violations ?? security.maxViolations,
+      schedule_status: res.session.schedule_status ?? evalWindow.status,
+    },
+    students: evalWindow.allowed ? res.students || [] : [],
+  };
+}
+
 export async function joinOnlineExamByPin(pin: string): Promise<JoinExamResult> {
   const cleanPin = pin.trim();
   if (!cleanPin) return { found: false, error: 'กรุณากรอกรหัส PIN 6 หลัก', students: [] };
@@ -827,7 +1120,7 @@ export async function joinOnlineExamByPin(pin: string): Promise<JoinExamResult> 
       const { data, error } = await supabase.rpc('join_online_exam_by_pin', { p_pin: cleanPin });
       if (!error && data && typeof data === 'object') {
         const res = data as JoinExamResult;
-        if (res.found) return res;
+        if (res.found) return applyScheduleGateToJoinResult(res);
         if (!localSess) return { ...res, students: res.students || [] };
       } else if (error && !shouldFallbackToLocal(error) && !localSess) {
         return { found: false, error: error.message, students: [] };
@@ -840,11 +1133,8 @@ export async function joinOnlineExamByPin(pin: string): Promise<JoinExamResult> 
   if (!localSess) {
     return { found: false, error: 'ไม่พบห้องสอบจากรหัส PIN นี้ (หรือห้องสอบถูกปิดไปแล้ว)', students: [] };
   }
-  if (localSess.status === 'closed') {
-    return { found: false, error: 'ห้องสอบนี้ปิดรับคำตอบแล้ว', students: [] };
-  }
 
-  return {
+  return applyScheduleGateToJoinResult({
     found: true,
     session: {
       id: localSess.id,
@@ -858,9 +1148,14 @@ export async function joinOnlineExamByPin(pin: string): Promise<JoinExamResult> 
       exam_payload: localSess.exam_payload,
       time_limit_minutes: localSess.time_limit_minutes,
       show_score_immediately: localSess.show_score_immediately,
+      available_from: localSess.available_from ?? localSess.exam_payload?.examSecurity?.availableFrom ?? null,
+      available_until: localSess.available_until ?? localSess.exam_payload?.examSecurity?.availableUntil ?? null,
+      anti_cheat_enabled: localSess.anti_cheat_enabled ?? localSess.exam_payload?.examSecurity?.antiCheatEnabled ?? true,
+      max_violations: localSess.max_violations ?? localSess.exam_payload?.examSecurity?.maxViolations ?? 2,
+      server_now: new Date().toISOString(),
     },
     students: localSess.students || [],
-  };
+  });
 }
 
 export async function submitOnlineExamAttempt(params: {
@@ -869,7 +1164,7 @@ export async function submitOnlineExamAttempt(params: {
   studentCode?: string | null;
   studentId?: string | null;
   nickname?: string | null;
-  answers: Record<string, string | string[]>;
+  answers: Record<string, unknown>;
   flaggedQuestions: number[];
   livePoints?: number;
   finalize?: boolean;
@@ -879,6 +1174,8 @@ export async function submitOnlineExamAttempt(params: {
   maxScore: number;
   livePoints: number;
   leaderboard: LiveQuizLeaderboardEntry[];
+  suspended?: boolean;
+  error?: string;
 }> {
   const cleanPin = params.pin.trim();
   const localSessions = readLocalSessions();
@@ -914,12 +1211,41 @@ export async function submitOnlineExamAttempt(params: {
           leaderboard: res.leaderboard || [],
         };
       }
+      if (error) {
+        const msg = error.message || '';
+        if (msg.includes('exam_submission_suspended')) {
+          return {
+            submissionId: '',
+            score: null,
+            maxScore: 0,
+            livePoints: 0,
+            leaderboard: [],
+            suspended: true,
+            error: 'คุณถูกระงับสิทธิ์การสอบ กรุณาติดต่อคุณครูเพื่อเปิดสิทธิ์',
+          };
+        }
+        if (
+          msg.includes('exam_session_closed') ||
+          msg.includes('exam_session_expired') ||
+          msg.includes('exam_session_not_started')
+        ) {
+          return {
+            submissionId: '',
+            score: null,
+            maxScore: 0,
+            livePoints: 0,
+            leaderboard: [],
+            error: msg,
+          };
+        }
+      }
     } catch {
-      // Fallback below
+      // Fallback below when offline or RPC unavailable
     }
   }
 
   // Local grading fallback (also active in demo/local preview sessions)
+  const cleanAnswers = stripInternalAnswerMeta(params.answers);
   const keyQuestions: Array<ExamQuestionItem & { isBonus?: boolean }> = (localSess?.answer_key_payload?.questions || []).map(
     (kq, idx) => ({
       id: `k-${idx}`,
@@ -939,7 +1265,7 @@ export async function submitOnlineExamAttempt(params: {
   );
   const strictness = localSess?.answer_key_payload?.strictness || 'normal';
   const scaledMaxScore = localSess?.answer_key_payload?.scaledMaxScore ?? null;
-  const graded = gradeExamAnswers(keyQuestions, params.answers, strictness, undefined, scaledMaxScore);
+  const graded = gradeExamAnswers(keyQuestions, cleanAnswers, strictness, undefined, scaledMaxScore);
 
   const allSubs = readLocalSubmissions();
   const list = allSubs[cleanPin] || [];
@@ -947,12 +1273,24 @@ export async function submitOnlineExamAttempt(params: {
   const existingIdx = list.findIndex(
     (s) => ((s.student_code?.trim() || s.student_name.trim()).toLowerCase() === identityKey),
   );
+  if (existingIdx >= 0 && list[existingIdx].proctor_status === 'suspended') {
+    return {
+      submissionId: list[existingIdx].id,
+      score: null,
+      maxScore: graded.maxScore,
+      livePoints: list[existingIdx].live_points,
+      leaderboard: [],
+      suspended: true,
+      error: 'คุณถูกระงับสิทธิ์การสอบ กรุณาติดต่อคุณครูเพื่อเปิดสิทธิ์',
+    };
+  }
   const nowIso = new Date().toISOString();
   const subId = existingIdx >= 0 ? list[existingIdx].id : `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const nextPoints = Math.max(
     existingIdx >= 0 ? list[existingIdx].live_points : 0,
     params.livePoints || 0,
   );
+  const incomingProctor = extractSubmissionProctorState({ answers: params.answers });
 
   const nextRecord: OnlineExamSubmissionRecord = {
     id: subId,
@@ -962,7 +1300,7 @@ export async function submitOnlineExamAttempt(params: {
     student_code: params.studentCode || null,
     student_name: params.studentName.trim(),
     nickname: params.nickname || null,
-    answers: params.answers,
+    answers: params.answers as Record<string, string | string[]>,
     flagged_questions: params.flaggedQuestions,
     score: graded.score,
     max_score: graded.maxScore,
@@ -970,6 +1308,11 @@ export async function submitOnlineExamAttempt(params: {
     synced_to_gradebook: existingIdx >= 0 ? list[existingIdx].synced_to_gradebook : false,
     submitted_at: params.finalize !== false ? nowIso : existingIdx >= 0 ? list[existingIdx].submitted_at : null,
     created_at: existingIdx >= 0 ? list[existingIdx].created_at : nowIso,
+    started_at: existingIdx >= 0 ? list[existingIdx].started_at ?? nowIso : nowIso,
+    proctor_status: incomingProctor.status,
+    violation_count: incomingProctor.violationCount,
+    unlock_count: incomingProctor.unlockCount,
+    unlocked_at: incomingProctor.unlockedAt,
   };
 
   if (existingIdx >= 0) list[existingIdx] = nextRecord;
@@ -1074,4 +1417,894 @@ export async function getLiveQuizPublicState(pin: string): Promise<LiveQuizPubli
     revealed_correct: revealedCorrect,
     leaderboard,
   };
+}
+
+/** Syncs in-progress mobile/live answers and proctor metadata without finalizing submission. */
+export async function syncOnlineExamProgress(params: {
+  pin: string;
+  studentName: string;
+  studentCode?: string | null;
+  studentId?: string | null;
+  nickname?: string | null;
+  answers: Record<string, string | string[]>;
+  flaggedQuestions: number[];
+  livePoints?: number;
+  lastQuestionIndex?: number;
+  proctorState?: SubmissionProctorState;
+  avatar?: LiveQuizAvatarId;
+}) {
+  const identityKey = computeStudentIdentityKey(params.studentCode, params.studentName);
+  const existingDraft = loadLocalExamDraft(params.pin, identityKey);
+  const nextProctor: SubmissionProctorState = {
+    ...(params.proctorState ??
+      existingDraft?.proctorState ?? {
+        status: 'active',
+        violationCount: 0,
+        unlockCount: 0,
+        unlockedAt: null,
+        startedAt: new Date().toISOString(),
+        lastQuestionIndex: 0,
+        teacherNote: null,
+        syncedBehaviorRecordId: null,
+        logs: [],
+      }),
+    lastQuestionIndex: params.lastQuestionIndex ?? params.proctorState?.lastQuestionIndex ?? 0,
+  };
+
+  let payloadAnswers: Record<string, unknown> = params.avatar
+    ? withAvatarMetadata(params.answers, params.avatar)
+    : { ...params.answers };
+  payloadAnswers = withProctorMetadata(payloadAnswers, nextProctor);
+
+  saveLocalExamDraft(params.pin, identityKey, {
+    answers: stripInternalAnswerMeta(params.answers),
+    flaggedQuestions: params.flaggedQuestions,
+    lastQuestionIndex: nextProctor.lastQuestionIndex,
+    livePoints: params.livePoints ?? existingDraft?.livePoints ?? 0,
+    startedAt: nextProctor.startedAt ?? existingDraft?.startedAt ?? new Date().toISOString(),
+    proctorState: nextProctor,
+    submittedAt: existingDraft?.submittedAt ?? null,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return submitOnlineExamAttempt({
+    pin: params.pin,
+    studentName: params.studentName,
+    studentCode: params.studentCode,
+    studentId: params.studentId,
+    nickname: params.nickname,
+    answers: payloadAnswers,
+    flaggedQuestions: params.flaggedQuestions,
+    livePoints: params.livePoints,
+    finalize: false,
+  });
+}
+
+/** Starts a new attempt or restores an interrupted exam/quiz attempt seamlessly. */
+export async function resumeOrStartOnlineExamAttempt(params: {
+  pin: string;
+  studentName: string;
+  studentCode?: string | null;
+  studentId?: string | null;
+  nickname?: string | null;
+  avatar?: LiveQuizAvatarId;
+  sessionSecurity?: ExamSecurityConfig | null;
+}): Promise<{
+  submissionId: string;
+  answers: Record<string, string | string[]>;
+  flaggedQuestions: number[];
+  livePoints: number;
+  startedAt: string;
+  lastQuestionIndex: number;
+  proctorStatus: ExamProctorStatus;
+  violationCount: number;
+  unlockCount: number;
+  unlockedAt: string | null;
+  proctorLogs: ExamProctorLogEntry[];
+  submittedAt: string | null;
+  score: number | null;
+  maxScore: number;
+  isResumed: boolean;
+}> {
+  const cleanPin = params.pin.trim();
+  const identityKey = computeStudentIdentityKey(params.studentCode, params.studentName);
+  const localDraft = loadLocalExamDraft(cleanPin, identityKey);
+  const localSessions = readLocalSessions();
+  const localSess = localSessions[cleanPin];
+  const nowIso = new Date().toISOString();
+
+  if (supabase && !localSess) {
+    try {
+      const { data, error } = await supabase.rpc('resume_or_start_online_exam_attempt', {
+        p_pin: cleanPin,
+        p_student_name: params.studentName.trim(),
+        p_student_code: params.studentCode || null,
+        p_student_id: params.studentId || null,
+        p_nickname: params.nickname || null,
+        p_avatar: params.avatar || null,
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const res = data as {
+          submission_id: string;
+          answers: Record<string, unknown>;
+          flagged_questions: number[];
+          live_points: number;
+          started_at: string;
+          last_question_index: number;
+          proctor_status: ExamProctorStatus;
+          violation_count: number;
+          unlock_count: number;
+          unlocked_at: string | null;
+          submitted_at: string | null;
+          score: number | null;
+          max_score: number;
+          is_resumed: boolean;
+        };
+
+        const serverAnswers = stripInternalAnswerMeta(res.answers);
+        const serverProctor = extractSubmissionProctorState({
+          answers: res.answers,
+          proctor_status: res.proctor_status,
+          violation_count: res.violation_count,
+          unlock_count: res.unlock_count,
+          unlocked_at: res.unlocked_at,
+          started_at: res.started_at,
+          last_question_index: res.last_question_index,
+        });
+        const unlockToken = params.sessionSecurity?.unlocks?.[identityKey];
+        const unlockedReset = Boolean(
+          unlockToken &&
+            unlockToken.resetAnswers &&
+            unlockToken.unlockCount > (localDraft?.proctorState.unlockCount ?? 0),
+        );
+        const mergedAnswers = unlockedReset
+          ? serverAnswers
+          : mergeResumeAnswers(serverAnswers, localDraft?.answers ?? {});
+        const resolvedLastIdx = Math.max(
+          serverProctor.lastQuestionIndex,
+          unlockedReset ? 0 : localDraft?.lastQuestionIndex ?? 0,
+        );
+        const resolvedPoints = Math.max(
+          Number(res.live_points || 0),
+          unlockedReset ? 0 : localDraft?.livePoints ?? 0,
+        );
+
+        saveLocalExamDraft(cleanPin, identityKey, {
+          answers: mergedAnswers,
+          flaggedQuestions: Array.isArray(res.flagged_questions)
+            ? res.flagged_questions
+            : localDraft?.flaggedQuestions ?? [],
+          lastQuestionIndex: resolvedLastIdx,
+          livePoints: resolvedPoints,
+          startedAt: res.started_at || localDraft?.startedAt || nowIso,
+          proctorState: serverProctor,
+          submittedAt: res.submitted_at,
+          updatedAt: nowIso,
+        });
+
+        return {
+          submissionId: res.submission_id,
+          answers: mergedAnswers,
+          flaggedQuestions: Array.isArray(res.flagged_questions)
+            ? res.flagged_questions
+            : localDraft?.flaggedQuestions ?? [],
+          livePoints: resolvedPoints,
+          startedAt: res.started_at || localDraft?.startedAt || nowIso,
+          lastQuestionIndex: resolvedLastIdx,
+          proctorStatus: serverProctor.status,
+          violationCount: serverProctor.violationCount,
+          unlockCount: serverProctor.unlockCount,
+          unlockedAt: serverProctor.unlockedAt,
+          proctorLogs: serverProctor.logs,
+          submittedAt: res.submitted_at,
+          score: res.score,
+          maxScore: Number(res.max_score || 0),
+          isResumed: Boolean(
+            res.is_resumed && (Object.keys(mergedAnswers).length > 0 || resolvedPoints > 0),
+          ),
+        };
+      }
+    } catch {
+      // Fall back to pre-0107 compatibility mode below
+    }
+  }
+
+  // Fallback path (Demo mode OR pre-0107 live Supabase)
+  const unlockToken = params.sessionSecurity?.unlocks?.[identityKey];
+  const localProctor = localDraft?.proctorState ?? {
+    status: 'active' as ExamProctorStatus,
+    violationCount: 0,
+    unlockCount: 0,
+    unlockedAt: null,
+    startedAt: nowIso,
+    lastQuestionIndex: 0,
+    teacherNote: null,
+    syncedBehaviorRecordId: null,
+    logs: [],
+  };
+
+  let effectiveProctor = localProctor;
+  let effectiveAnswers = localDraft?.answers ?? {};
+  let effectiveFlagged = localDraft?.flaggedQuestions ?? [];
+  let effectiveLastIdx = localDraft?.lastQuestionIndex ?? 0;
+  let effectivePoints = localDraft?.livePoints ?? 0;
+  let effectiveStartedAt = localDraft?.startedAt ?? nowIso;
+
+  if (unlockToken && unlockToken.unlockCount > localProctor.unlockCount) {
+    effectiveProctor = {
+      ...localProctor,
+      status: 'active',
+      violationCount: 0,
+      unlockCount: unlockToken.unlockCount,
+      unlockedAt: unlockToken.unlockedAt,
+      startedAt: unlockToken.resetAnswers ? nowIso : effectiveStartedAt,
+      logs: [
+        {
+          id: `unlock-${Date.now()}`,
+          eventType: 'teacher_unlock',
+          violationIndex: 0,
+          teacherNote: unlockToken.teacherNote ?? 'ครูเปิดสิทธิ์ให้สอบต่อ',
+          createdAt: unlockToken.unlockedAt,
+        },
+        ...localProctor.logs,
+      ],
+    };
+    if (unlockToken.resetAnswers) {
+      effectiveAnswers = {};
+      effectiveFlagged = [];
+      effectiveLastIdx = 0;
+      effectivePoints = 0;
+      effectiveStartedAt = nowIso;
+    }
+  }
+
+  saveLocalExamDraft(cleanPin, identityKey, {
+    answers: effectiveAnswers,
+    flaggedQuestions: effectiveFlagged,
+    lastQuestionIndex: effectiveLastIdx,
+    livePoints: effectivePoints,
+    startedAt: effectiveStartedAt,
+    proctorState: effectiveProctor,
+    submittedAt: localDraft?.submittedAt ?? null,
+    updatedAt: nowIso,
+  });
+
+  // Register/sync initial entry unless already suspended
+  let submissionId = `local-${identityKey}`;
+  if (effectiveProctor.status !== 'suspended') {
+    const syncRes = await syncOnlineExamProgress({
+      pin: cleanPin,
+      studentName: params.studentName,
+      studentCode: params.studentCode,
+      studentId: params.studentId,
+      nickname: params.nickname,
+      answers: effectiveAnswers,
+      flaggedQuestions: effectiveFlagged,
+      livePoints: effectivePoints,
+      lastQuestionIndex: effectiveLastIdx,
+      proctorState: effectiveProctor,
+      avatar: params.avatar,
+    });
+    if (syncRes.submissionId) {
+      submissionId = syncRes.submissionId;
+    }
+    if (syncRes.suspended) {
+      effectiveProctor = { ...effectiveProctor, status: 'suspended' };
+    }
+  }
+
+  const allSubs = readLocalSubmissions();
+  const localMatch = (allSubs[cleanPin] || []).find(
+    (s) => computeStudentIdentityKey(s.student_code, s.student_name) === identityKey,
+  );
+  if (localMatch && Object.keys(effectiveAnswers).length === 0) {
+    effectiveAnswers = stripInternalAnswerMeta(localMatch.answers);
+  }
+
+  return {
+    submissionId,
+    answers: effectiveAnswers,
+    flaggedQuestions: effectiveFlagged,
+    livePoints: Math.max(effectivePoints, localMatch?.live_points ?? 0),
+    startedAt: effectiveStartedAt,
+    lastQuestionIndex: effectiveLastIdx,
+    proctorStatus: effectiveProctor.status,
+    violationCount: effectiveProctor.violationCount,
+    unlockCount: effectiveProctor.unlockCount,
+    unlockedAt: effectiveProctor.unlockedAt,
+    proctorLogs: effectiveProctor.logs,
+    submittedAt: localDraft?.submittedAt ?? localMatch?.submitted_at ?? null,
+    score: localMatch?.score ?? null,
+    maxScore: localMatch?.max_score ?? 0,
+    isResumed: Boolean(
+      localDraft &&
+        (Object.keys(effectiveAnswers).length > 0 ||
+          effectivePoints > 0 ||
+          effectiveProctor.violationCount > 0),
+    ),
+  };
+}
+
+/** Reports a screen-switch / background violation and applies 1st-warning / 2nd-suspension escalation. */
+export async function reportOnlineExamViolation(params: {
+  pin: string;
+  studentName: string;
+  studentCode?: string | null;
+  studentId?: string | null;
+  nickname?: string | null;
+  avatar?: LiveQuizAvatarId;
+  answers?: Record<string, string | string[]>;
+  flaggedQuestions?: number[];
+  livePoints?: number;
+  lastQuestionIndex?: number;
+  eventType: ExamViolationEventType;
+  questionNumber?: number | null;
+  questionPrompt?: string | null;
+  maxViolations?: number;
+}): Promise<{
+  proctorStatus: ExamProctorStatus;
+  violationCount: number;
+  maxViolations: number;
+  logEntry: ExamProctorLogEntry;
+}> {
+  const cleanPin = params.pin.trim();
+  const identityKey = computeStudentIdentityKey(params.studentCode, params.studentName);
+  const localDraft = loadLocalExamDraft(cleanPin, identityKey);
+  const maxViolations = Math.max(1, params.maxViolations ?? 2);
+  const nowIso = new Date().toISOString();
+  const localSessions = readLocalSessions();
+  const localSess = localSessions[cleanPin];
+
+  if (supabase && !localSess) {
+    try {
+      const { data, error } = await supabase.rpc('report_online_exam_violation', {
+        p_pin: cleanPin,
+        p_student_name: params.studentName.trim(),
+        p_student_code: params.studentCode || null,
+        p_event_type: params.eventType,
+        p_question_number: params.questionNumber ?? null,
+        p_question_prompt: params.questionPrompt ? params.questionPrompt.slice(0, 180) : null,
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const res = data as {
+          proctor_status: ExamProctorStatus;
+          violation_count: number;
+          max_violations: number;
+          log_id: string | null;
+        };
+        const logEntry: ExamProctorLogEntry = {
+          id: res.log_id || `vlog-${Date.now()}`,
+          eventType: params.eventType,
+          questionNumber: params.questionNumber ?? null,
+          questionPrompt: params.questionPrompt ? params.questionPrompt.slice(0, 180) : null,
+          violationIndex: res.violation_count,
+          createdAt: nowIso,
+        };
+        const prevProctor = localDraft?.proctorState ?? {
+          status: 'active' as ExamProctorStatus,
+          violationCount: 0,
+          unlockCount: 0,
+          unlockedAt: null,
+          startedAt: nowIso,
+          lastQuestionIndex: params.lastQuestionIndex ?? 0,
+          teacherNote: null,
+          syncedBehaviorRecordId: null,
+          logs: [],
+        };
+        saveLocalExamDraft(cleanPin, identityKey, {
+          answers: stripInternalAnswerMeta(params.answers ?? localDraft?.answers),
+          flaggedQuestions: params.flaggedQuestions ?? localDraft?.flaggedQuestions ?? [],
+          lastQuestionIndex: params.lastQuestionIndex ?? localDraft?.lastQuestionIndex ?? 0,
+          livePoints: params.livePoints ?? localDraft?.livePoints ?? 0,
+          startedAt: prevProctor.startedAt ?? nowIso,
+          proctorState: {
+            ...prevProctor,
+            status: res.proctor_status,
+            violationCount: res.violation_count,
+            logs: [logEntry, ...prevProctor.logs].slice(0, 30),
+          },
+          submittedAt: localDraft?.submittedAt ?? null,
+          updatedAt: nowIso,
+        });
+        broadcastExamEvent(cleanPin);
+        return {
+          proctorStatus: res.proctor_status,
+          violationCount: res.violation_count,
+          maxViolations: res.max_violations || maxViolations,
+          logEntry,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  // Fallback path (pre-0107 Supabase or local demo)
+  const prevProctor = localDraft?.proctorState ?? {
+    status: 'active' as ExamProctorStatus,
+    violationCount: 0,
+    unlockCount: 0,
+    unlockedAt: null,
+    startedAt: nowIso,
+    lastQuestionIndex: params.lastQuestionIndex ?? 0,
+    teacherNote: null,
+    syncedBehaviorRecordId: null,
+    logs: [],
+  };
+  const nextCount =
+    prevProctor.status === 'suspended' ? prevProctor.violationCount : prevProctor.violationCount + 1;
+  const nextStatus: ExamProctorStatus = nextCount >= maxViolations ? 'suspended' : 'warned';
+  const logEntry: ExamProctorLogEntry = {
+    id: `vlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    eventType: params.eventType,
+    questionNumber: params.questionNumber ?? null,
+    questionPrompt: params.questionPrompt ? params.questionPrompt.slice(0, 180) : null,
+    violationIndex: nextCount,
+    createdAt: nowIso,
+  };
+  const nextProctor: SubmissionProctorState = {
+    ...prevProctor,
+    status: nextStatus,
+    violationCount: nextCount,
+    lastQuestionIndex: params.lastQuestionIndex ?? prevProctor.lastQuestionIndex,
+    logs: [logEntry, ...prevProctor.logs].slice(0, 30),
+  };
+
+  await syncOnlineExamProgress({
+    pin: cleanPin,
+    studentName: params.studentName,
+    studentCode: params.studentCode,
+    studentId: params.studentId,
+    nickname: params.nickname,
+    answers: params.answers ?? localDraft?.answers ?? {},
+    flaggedQuestions: params.flaggedQuestions ?? localDraft?.flaggedQuestions ?? [],
+    livePoints: params.livePoints ?? localDraft?.livePoints ?? 0,
+    lastQuestionIndex: params.lastQuestionIndex ?? localDraft?.lastQuestionIndex ?? 0,
+    proctorState: nextProctor,
+    avatar: params.avatar,
+  });
+
+  return {
+    proctorStatus: nextStatus,
+    violationCount: nextCount,
+    maxViolations,
+    logEntry,
+  };
+}
+
+/** Polls server proctor & schedule state so suspended students automatically unlock when teacher approves. */
+export async function checkOnlineExamProctorStatus(params: {
+  pin: string;
+  studentName: string;
+  studentCode?: string | null;
+}): Promise<{
+  found: boolean;
+  proctorStatus: ExamProctorStatus;
+  violationCount: number;
+  unlockCount: number;
+  unlockedAt: string | null;
+  resetAnswers?: boolean;
+  sessionStatus: OnlineExamStatus;
+  scheduleStatus: ExamScheduleStatus;
+}> {
+  const cleanPin = params.pin.trim();
+  const identityKey = computeStudentIdentityKey(params.studentCode, params.studentName);
+  const localSessions = readLocalSessions();
+  const localSess = localSessions[cleanPin];
+
+  if (supabase && !localSess) {
+    try {
+      const { data, error } = await supabase.rpc('check_online_exam_proctor_status', {
+        p_pin: cleanPin,
+        p_student_name: params.studentName.trim(),
+        p_student_code: params.studentCode || null,
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const res = data as {
+          found: boolean;
+          proctor_status?: ExamProctorStatus;
+          violation_count?: number;
+          unlock_count?: number;
+          unlocked_at?: string | null;
+          session_status?: OnlineExamStatus;
+          schedule_status?: ExamScheduleStatus;
+        };
+        if (res.found) {
+          return {
+            found: true,
+            proctorStatus: res.proctor_status ?? 'active',
+            violationCount: res.violation_count ?? 0,
+            unlockCount: res.unlock_count ?? 0,
+            unlockedAt: res.unlocked_at ?? null,
+            sessionStatus: res.session_status ?? 'active',
+            scheduleStatus: res.schedule_status ?? 'open',
+          };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  const joined = await joinOnlineExamByPin(cleanPin);
+  const unlockToken = joined.session?.exam_payload?.examSecurity?.unlocks?.[identityKey];
+  const localDraft = loadLocalExamDraft(cleanPin, identityKey);
+  const localProctor = localDraft?.proctorState;
+
+  if (unlockToken && unlockToken.unlockCount > (localProctor?.unlockCount ?? 0)) {
+    return {
+      found: joined.found,
+      proctorStatus: 'active',
+      violationCount: 0,
+      unlockCount: unlockToken.unlockCount,
+      unlockedAt: unlockToken.unlockedAt,
+      resetAnswers: unlockToken.resetAnswers,
+      sessionStatus: joined.session?.status ?? 'active',
+      scheduleStatus: joined.session?.schedule_status ?? 'open',
+    };
+  }
+
+  return {
+    found: joined.found,
+    proctorStatus: localProctor?.status ?? 'active',
+    violationCount: localProctor?.violationCount ?? 0,
+    unlockCount: localProctor?.unlockCount ?? 0,
+    unlockedAt: localProctor?.unlockedAt ?? null,
+    sessionStatus: joined.session?.status ?? 'active',
+    scheduleStatus: joined.session?.schedule_status ?? 'open',
+  };
+}
+
+/** Unlocks a suspended/warned student submission from the teacher console. */
+export async function teacherUnlockExamSubmission(params: {
+  workspaceId: string;
+  sessionId: string;
+  pinCode: string;
+  submission: OnlineExamSubmissionRecord;
+  resetAnswers: boolean;
+  teacherNote?: string | null;
+  isLocalFallback?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const cleanPin = params.pinCode.trim();
+  const identityKey = computeStudentIdentityKey(
+    params.submission.student_code,
+    params.submission.student_name,
+  );
+  const nowIso = new Date().toISOString();
+  const prevProctor = extractSubmissionProctorState(params.submission);
+  const nextUnlockCount = prevProctor.unlockCount + 1;
+  const noteText =
+    params.teacherNote?.trim() ||
+    (params.resetAnswers
+      ? 'ครูเปิดสิทธิ์ให้เริ่มทำข้อสอบใหม่'
+      : 'ครูเปิดสิทธิ์ให้ทำข้อสอบต่อจากเดิม');
+
+  const unlockLog: ExamProctorLogEntry = {
+    id: `unlock-${Date.now()}`,
+    eventType: 'teacher_unlock',
+    violationIndex: 0,
+    teacherNote: noteText,
+    createdAt: nowIso,
+  };
+
+  const nextProctor: SubmissionProctorState = {
+    ...prevProctor,
+    status: 'active',
+    violationCount: 0,
+    unlockCount: nextUnlockCount,
+    unlockedAt: nowIso,
+    startedAt: params.resetAnswers ? nowIso : prevProctor.startedAt,
+    teacherNote: params.teacherNote?.trim() || prevProctor.teacherNote,
+    logs: [unlockLog, ...prevProctor.logs].slice(0, 30),
+  };
+
+  const avatar = resolveStudentMascot(params.submission.answers);
+  const baseAnswers = params.resetAnswers
+    ? withAvatarMetadata({}, avatar)
+    : params.submission.answers;
+  const updatedAnswers = withProctorMetadata(baseAnswers, nextProctor);
+
+  // Sync local demo stores if present
+  const localSessions = readLocalSessions();
+  if (localSessions[cleanPin]) {
+    const prevSec = resolveExamSecurityConfig(localSessions[cleanPin].exam_payload?.examSecurity);
+    localSessions[cleanPin] = {
+      ...localSessions[cleanPin],
+      exam_payload: {
+        ...localSessions[cleanPin].exam_payload,
+        examSecurity: {
+          ...prevSec,
+          unlocks: {
+            ...(prevSec.unlocks || {}),
+            [identityKey]: {
+              unlockCount: nextUnlockCount,
+              unlockedAt: nowIso,
+              resetAnswers: params.resetAnswers,
+              teacherNote: noteText,
+            },
+          },
+        },
+      },
+    };
+    writeLocalSessions(localSessions);
+  }
+
+  const allSubs = readLocalSubmissions();
+  if (allSubs[cleanPin]) {
+    allSubs[cleanPin] = allSubs[cleanPin].map((s) =>
+      s.id === params.submission.id
+        ? {
+            ...s,
+            answers: updatedAnswers as Record<string, string | string[]>,
+            flagged_questions: params.resetAnswers ? [] : s.flagged_questions,
+            score: params.resetAnswers ? 0 : s.score,
+            live_points: params.resetAnswers ? 0 : s.live_points,
+            submitted_at: params.resetAnswers ? null : s.submitted_at,
+            proctor_status: 'active',
+            violation_count: 0,
+            unlock_count: nextUnlockCount,
+            unlocked_at: nowIso,
+            proctor_logs: nextProctor.logs,
+          }
+        : s,
+    );
+    writeLocalSubmissions(allSubs);
+  }
+
+  broadcastExamEvent(cleanPin);
+
+  if (params.isLocalFallback || !supabase || !params.workspaceId) {
+    return { ok: true };
+  }
+
+  try {
+    const { error: rpcError } = await supabase.rpc('teacher_unlock_exam_submission', {
+      p_workspace_id: params.workspaceId,
+      p_session_id: params.sessionId,
+      p_submission_id: params.submission.id,
+      p_reset_answers: params.resetAnswers,
+      p_teacher_note: params.teacherNote?.trim() || null,
+    });
+
+    if (!rpcError) {
+      broadcastExamEvent(cleanPin);
+      return { ok: true };
+    }
+
+    if (!isMissingSchemaFeature(rpcError)) {
+      return { ok: false, error: rpcError.message };
+    }
+  } catch {
+    // Fall back to direct update below prior to migration 0107
+  }
+
+  // Pre-0107 fallback: update submission answers.__proctor AND session exam_payload.examSecurity.unlocks
+  const subPatch: Record<string, unknown> = {
+    answers: updatedAnswers,
+  };
+  if (params.resetAnswers) {
+    subPatch.flagged_questions = [];
+    subPatch.score = 0;
+    subPatch.live_points = 0;
+    subPatch.submitted_at = null;
+  }
+
+  const { error: subErr } = await supabase
+    .from('online_exam_submissions')
+    .update(subPatch)
+    .eq('workspace_id', params.workspaceId)
+    .eq('id', params.submission.id);
+
+  if (subErr) {
+    return { ok: false, error: subErr.message };
+  }
+
+  const { data: sessRow } = await supabase
+    .from('online_exam_sessions')
+    .select('exam_payload, time_limit_minutes')
+    .eq('workspace_id', params.workspaceId)
+    .eq('id', params.sessionId)
+    .single();
+
+  if (sessRow) {
+    const curPayload = (sessRow.exam_payload || {}) as OnlineExamPayload;
+    const prevSec = resolveExamSecurityConfig(
+      curPayload.examSecurity,
+      sessRow.time_limit_minutes || 0,
+    );
+    await supabase
+      .from('online_exam_sessions')
+      .update({
+        exam_payload: {
+          ...curPayload,
+          examSecurity: {
+            ...prevSec,
+            unlocks: {
+              ...(prevSec.unlocks || {}),
+              [identityKey]: {
+                unlockCount: nextUnlockCount,
+                unlockedAt: nowIso,
+                resetAnswers: params.resetAnswers,
+                teacherNote: noteText,
+              },
+            },
+          },
+        },
+      })
+      .eq('workspace_id', params.workspaceId)
+      .eq('id', params.sessionId);
+  }
+
+  broadcastExamEvent(cleanPin);
+  return { ok: true };
+}
+
+/** Saves a teacher behavior note on an exam submission and its proctor log. */
+export async function saveTeacherProctorNote(params: {
+  workspaceId: string;
+  sessionId: string;
+  pinCode: string;
+  submission: OnlineExamSubmissionRecord;
+  teacherNote: string;
+  isLocalFallback?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const cleanNote = params.teacherNote.trim();
+  if (!cleanNote) return { ok: false, error: 'กรุณาระบุรายละเอียดพฤติกรรม' };
+
+  const nowIso = new Date().toISOString();
+  const prevProctor = extractSubmissionProctorState(params.submission);
+  const noteLog: ExamProctorLogEntry = {
+    id: `note-${Date.now()}`,
+    eventType: 'teacher_note',
+    violationIndex: prevProctor.violationCount,
+    teacherNote: cleanNote,
+    createdAt: nowIso,
+  };
+  const nextProctor: SubmissionProctorState = {
+    ...prevProctor,
+    teacherNote: cleanNote,
+    logs: [noteLog, ...(params.submission.proctor_logs || prevProctor.logs)].slice(0, 30),
+  };
+  const updatedAnswers = withProctorMetadata(params.submission.answers, nextProctor);
+
+  const allSubs = readLocalSubmissions();
+  if (allSubs[params.pinCode]) {
+    allSubs[params.pinCode] = allSubs[params.pinCode].map((s) =>
+      s.id === params.submission.id
+        ? {
+            ...s,
+            answers: updatedAnswers as Record<string, string | string[]>,
+            proctor_logs: nextProctor.logs,
+            teacher_note: cleanNote,
+          }
+        : s,
+    );
+    writeLocalSubmissions(allSubs);
+  }
+
+  if (params.isLocalFallback || !supabase || !params.workspaceId) {
+    return { ok: true };
+  }
+
+  try {
+    await supabase.from('online_exam_proctor_logs').insert({
+      workspace_id: params.workspaceId,
+      session_id: params.sessionId,
+      submission_id: params.submission.id,
+      student_id: params.submission.student_id || null,
+      event_type: 'teacher_note',
+      violation_index: prevProctor.violationCount,
+      teacher_note: cleanNote,
+    });
+  } catch {
+    // Ignore when table 0107 isn't deployed yet
+  }
+
+  const { error } = await supabase
+    .from('online_exam_submissions')
+    .update({ answers: updatedAnswers })
+    .eq('workspace_id', params.workspaceId)
+    .eq('id', params.submission.id);
+
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+/** Pushes a proctoring / integrity incident directly into the student's behavior_records board. */
+export async function pushProctorToBehaviorRecords(params: {
+  workspaceId: string;
+  sessionId: string;
+  pinCode: string;
+  sessionTitle: string;
+  recordedBy: string | null;
+  submission: OnlineExamSubmissionRecord;
+  customDescription?: string;
+  isLocalFallback?: boolean;
+}): Promise<{ ok: boolean; recordId?: string; error?: string }> {
+  if (!params.submission.student_id) {
+    return { ok: false, error: 'นักเรียนคนนี้ไม่ได้เลือกชื่อจากรายชื่อห้อง จึงยังบันทึกเข้าสมุดพฤติกรรมไม่ได้' };
+  }
+
+  const logs = (params.submission.proctor_logs || []).filter(
+    (l) =>
+      l.eventType === 'tab_switch' ||
+      l.eventType === 'app_background' ||
+      l.eventType === 'window_blur' ||
+      l.eventType === 'page_leave',
+  );
+  const questionSummary = logs
+    .map((l) =>
+      `${formatViolationEventLabel(l.eventType)}${l.questionNumber ? ` (ข้อ ${l.questionNumber})` : ''}`,
+    )
+    .join(', ');
+  const teacherNotePart = params.submission.teacher_note
+    ? ` · หมายเหตุครู: ${params.submission.teacher_note}`
+    : '';
+  const description =
+    params.customDescription?.trim() ||
+    `การสอบออนไลน์ "${params.sessionTitle}" (PIN ${params.pinCode}): พบพฤติกรรมเสี่ยง ${params.submission.violation_count || logs.length} ครั้ง${questionSummary ? ` — ${questionSummary}` : ''}${teacherNotePart}`;
+
+  if (params.isLocalFallback || !supabase || !params.workspaceId) {
+    return { ok: true, recordId: `local-behavior-${Date.now()}` };
+  }
+
+  const { data: inserted, error } = await supabase
+    .from('behavior_records')
+    .insert({
+      workspace_id: params.workspaceId,
+      student_id: params.submission.student_id,
+      tone: 'discipline',
+      category: 'ความซื่อสัตย์ในการสอบ',
+      description,
+      points: 0,
+      follow_up_status: 'watch',
+      behavior_date: getBangkokDate(),
+      recorded_by: params.recordedBy,
+      metadata: {
+        source: 'online_exam_proctor',
+        session_id: params.sessionId,
+        pin_code: params.pinCode,
+        violation_count: params.submission.violation_count || logs.length,
+        logs: logs.slice(0, 10),
+      },
+    })
+    .select('id')
+    .single();
+
+  if (error || !inserted) {
+    return { ok: false, error: error?.message || 'ไม่สามารถบันทึกลงสมุดพฤติกรรมได้' };
+  }
+
+  const recordId = String((inserted as { id: string }).id);
+  const prevProctor = extractSubmissionProctorState(params.submission);
+  const nextProctor: SubmissionProctorState = {
+    ...prevProctor,
+    syncedBehaviorRecordId: recordId,
+    logs: (params.submission.proctor_logs || prevProctor.logs).map((l) => ({
+      ...l,
+      syncedBehaviorRecordId: recordId,
+    })),
+  };
+  const updatedAnswers = withProctorMetadata(params.submission.answers, nextProctor);
+
+  await supabase
+    .from('online_exam_submissions')
+    .update({ answers: updatedAnswers })
+    .eq('workspace_id', params.workspaceId)
+    .eq('id', params.submission.id);
+
+  try {
+    await supabase
+      .from('online_exam_proctor_logs')
+      .update({ synced_behavior_record_id: recordId })
+      .eq('workspace_id', params.workspaceId)
+      .eq('submission_id', params.submission.id);
+  } catch {
+    // Ignore prior to migration 0107
+  }
+
+  return { ok: true, recordId };
 }

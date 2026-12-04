@@ -1,18 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CalendarClock,
   Check,
   Clock,
   Flag,
   Flame,
   LayoutGrid,
+  Lock,
+  RefreshCw,
   Send,
+  ShieldAlert,
   Sparkles,
   UserCheck,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -29,6 +35,13 @@ import {
   DEFAULT_LIVE_QUIZ_SETTINGS,
   HYBRID_EXAM_CHANNEL_NAME,
   calculateLiveQuizQuestionPoints,
+  checkOnlineExamProctorStatus,
+  computeRemainingExamSeconds,
+  computeStudentIdentityKey,
+  evaluateExamScheduleWindow,
+  formatCountdownDuration,
+  formatThaiDateTimeShort,
+  formatViolationEventLabel,
   generateCuteThaiNickname,
   getChoiceDisplayLabel,
   getChoiceDisplayOrder,
@@ -37,13 +50,25 @@ import {
   joinOnlineExamByPin,
   normalizeAnswerText,
   normalizeChoiceKey,
+  reportOnlineExamViolation,
+  resolveExamSecurityConfig,
   resolveLiveQuizSettings,
   resolveStudentMascot,
+  resumeOrStartOnlineExamAttempt,
+  saveLocalExamDraft,
+  stripInternalAnswerMeta,
   submitOnlineExamAttempt,
+  syncOnlineExamProgress,
   withAvatarMetadata,
+  withProctorMetadata,
+  type ExamProctorLogEntry,
+  type ExamProctorStatus,
+  type ExamScheduleStatus,
+  type ExamViolationEventType,
   type JoinExamResult,
   type LiveQuizPointBreakdown,
   type LiveQuizPublicState,
+  type SubmissionProctorState,
 } from '../../lib/hybridExamService';
 import { playLiveQuizSound } from '../../lib/liveQuizSounds';
 
@@ -92,7 +117,30 @@ export function StudentExamPortalPage() {
   );
   const [studentSoundEnabled, setStudentSoundEnabled] = useState(() => loadSavedStudentSound());
   const [studentSearch, setStudentSearch] = useState('');
+  const [hasAcceptedRules, setHasAcceptedRules] = useState(false);
+  const [isEnteringRoom, setIsEnteringRoom] = useState(false);
   const [hasEnteredRoom, setHasEnteredRoom] = useState(false);
+  const [resumedNotice, setResumedNotice] = useState(false);
+
+  // Network, Schedule, Anti-Cheat & Resume state
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+  const [scheduleClockMs, setScheduleClockMs] = useState(() => Date.now());
+  const [examStartedAt, setExamStartedAt] = useState<string | null>(null);
+  const [mobileRemainingSec, setMobileRemainingSec] = useState<number | null>(null);
+  const [proctorStatus, setProctorStatus] = useState<ExamProctorStatus>('active');
+  const [violationCount, setViolationCount] = useState(0);
+  const [unlockCount, setUnlockCount] = useState(0);
+  const [proctorLogs, setProctorLogs] = useState<ExamProctorLogEntry[]>([]);
+  const [roomClosedReason, setRoomClosedReason] = useState<ExamScheduleStatus | null>(null);
+  const [warningModalInfo, setWarningModalInfo] = useState<{
+    violationCount: number;
+    maxViolations: number;
+    eventLabel: string;
+    questionNumber?: number | null;
+  } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Mobile Exam state
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -123,6 +171,9 @@ export function StudentExamPortalPage() {
   const awardedKeysRef = useRef<Set<string>>(new Set());
   const streakRef = useRef(0);
   const closedSoundPlayedRef = useRef(false);
+  const autoSubmittedRef = useRef(false);
+  const lastViolationAtRef = useRef(0);
+  const syncTimerRef = useRef<number | null>(null);
 
   const handleSelectMascot = (mascot: MascotAvatarType) => {
     setSelectedMascot(mascot);
@@ -199,6 +250,20 @@ export function StudentExamPortalPage() {
     () => resolveLiveQuizSettings(joinData?.session?.exam_payload?.liveQuizSettings),
     [joinData?.session?.exam_payload?.liveQuizSettings],
   );
+  const examSecurity = useMemo(() => {
+    const base = resolveExamSecurityConfig(
+      joinData?.session?.exam_payload?.examSecurity,
+      joinData?.session?.time_limit_minutes ?? 0,
+    );
+    return {
+      ...base,
+      availableFrom: joinData?.session?.available_from ?? base.availableFrom,
+      availableUntil: joinData?.session?.available_until ?? base.availableUntil,
+      antiCheatEnabled: joinData?.session?.anti_cheat_enabled ?? base.antiCheatEnabled,
+      maxViolations: joinData?.session?.max_violations ?? base.maxViolations,
+    };
+  }, [joinData?.session]);
+
   const effectiveNickname =
     liveSettings.identityDisplayMode === 'real_name' ? null : nickname.trim() || null;
   const studentDisplayName = effectiveNickname || effectiveStudentName;
@@ -214,25 +279,211 @@ export function StudentExamPortalPage() {
     );
   }, [joinData?.students, studentSearch]);
 
+  const buildCurrentProctorState = useCallback(
+    (): SubmissionProctorState => ({
+      status: proctorStatus,
+      violationCount,
+      unlockCount,
+      unlockedAt: null,
+      startedAt: examStartedAt,
+      lastQuestionIndex:
+        joinData?.session?.mode === 'live_quiz'
+          ? liveState?.current_question_index ?? 0
+          : currentIdx,
+      teacherNote: null,
+      syncedBehaviorRecordId: null,
+      logs: proctorLogs,
+    }),
+    [
+      proctorStatus,
+      violationCount,
+      unlockCount,
+      examStartedAt,
+      joinData?.session?.mode,
+      liveState?.current_question_index,
+      currentIdx,
+      proctorLogs,
+    ],
+  );
+
   const handleEnterExamRoom = async () => {
-    if (!effectiveStudentName || !activePin || !joinData?.session) return;
+    if (!effectiveStudentName || !activePin || !joinData?.session || !hasAcceptedRules) return;
+    setIsEnteringRoom(true);
     closedSoundPlayedRef.current = false;
-    if (joinData.session.mode === 'live_quiz') {
-      playLiveQuizSound('join', studentSoundEnabled);
-      await submitOnlineExamAttempt({
+    autoSubmittedRef.current = false;
+    try {
+      const resumed = await resumeOrStartOnlineExamAttempt({
         pin: activePin,
         studentName: effectiveStudentName,
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
         nickname: effectiveNickname,
-        answers: withAvatarMetadata({}, selectedMascot),
-        flaggedQuestions: [],
-        livePoints: 0,
-        finalize: false,
+        avatar: selectedMascot,
+        sessionSecurity: examSecurity,
       });
+
+      setAnswers(resumed.answers);
+      setFlagged(resumed.flaggedQuestions);
+      setLivePoints(resumed.livePoints);
+      setExamStartedAt(resumed.startedAt);
+      setProctorStatus(resumed.proctorStatus);
+      setViolationCount(resumed.violationCount);
+      setUnlockCount(resumed.unlockCount);
+      setProctorLogs(resumed.proctorLogs);
+      if (joinData.session.mode === 'mobile_exam' && resumed.lastQuestionIndex > 0) {
+        const maxIdx = Math.max(0, (joinData.session.exam_payload.questions?.length || 1) - 1);
+        setCurrentIdx(Math.min(maxIdx, resumed.lastQuestionIndex));
+      }
+      if (resumed.isResumed) {
+        setResumedNotice(true);
+      }
+      if (resumed.submittedAt && joinData.session.mode === 'mobile_exam') {
+        setSubmittedResult({
+          score: resumed.score,
+          maxScore: resumed.maxScore,
+        });
+      }
+      if (joinData.session.mode === 'live_quiz') {
+        playLiveQuizSound('join', studentSoundEnabled);
+      }
+      setHasEnteredRoom(true);
+    } finally {
+      setIsEnteringRoom(false);
     }
-    setHasEnteredRoom(true);
   };
+
+  // Schedule countdown ticker (ticks when room not yet started so countdown updates smoothly)
+  useEffect(() => {
+    if (!joinData?.session || hasEnteredRoom) return;
+    const timer = window.setInterval(() => setScheduleClockMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [joinData?.session, hasEnteredRoom]);
+
+  // Network online / offline monitoring + automatic flush when returning online
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => {
+      setIsOffline(false);
+      if (
+        hasEnteredRoom &&
+        !submittedResult &&
+        activePin &&
+        effectiveStudentName &&
+        proctorStatus !== 'suspended'
+      ) {
+        void syncOnlineExamProgress({
+          pin: activePin,
+          studentName: effectiveStudentName,
+          studentCode: effectiveStudentCode || null,
+          studentId: selectedRosterStudent?.id || null,
+          nickname: effectiveNickname,
+          answers,
+          flaggedQuestions: flagged,
+          livePoints,
+          lastQuestionIndex: currentIdx,
+          proctorState: buildCurrentProctorState(),
+          avatar: selectedMascot,
+        });
+        setStatusNotice('เชื่อมต่ออินเทอร์เน็ตกลับมาแล้ว · ซิงก์คำตอบที่สำรองไว้เรียบร้อย');
+        window.setTimeout(() => setStatusNotice(null), 4000);
+      }
+    };
+
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [
+    hasEnteredRoom,
+    submittedResult,
+    activePin,
+    effectiveStudentName,
+    effectiveStudentCode,
+    selectedRosterStudent?.id,
+    effectiveNickname,
+    answers,
+    flagged,
+    livePoints,
+    currentIdx,
+    proctorStatus,
+    buildCurrentProctorState,
+    selectedMascot,
+  ]);
+
+  // Instant local draft backup + debounced server progress auto-sync for seamless reconnect
+  useEffect(() => {
+    if (!hasEnteredRoom || submittedResult || !activePin || !effectiveStudentName) return;
+    const identityKey = computeStudentIdentityKey(effectiveStudentCode, effectiveStudentName);
+    const qIdxNow =
+      joinData?.session?.mode === 'live_quiz'
+        ? liveState?.current_question_index ?? 0
+        : currentIdx;
+
+    saveLocalExamDraft(activePin, identityKey, {
+      answers: stripInternalAnswerMeta(answers),
+      flaggedQuestions: flagged,
+      lastQuestionIndex: qIdxNow,
+      livePoints,
+      startedAt: examStartedAt ?? new Date().toISOString(),
+      proctorState: buildCurrentProctorState(),
+      submittedAt: null,
+      updatedAt: new Date().toISOString(),
+    });
+
+    if (
+      joinData?.session?.mode !== 'mobile_exam' ||
+      isOffline ||
+      proctorStatus === 'suspended'
+    ) {
+      return;
+    }
+
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      void syncOnlineExamProgress({
+        pin: activePin,
+        studentName: effectiveStudentName,
+        studentCode: effectiveStudentCode || null,
+        studentId: selectedRosterStudent?.id || null,
+        nickname: effectiveNickname,
+        answers,
+        flaggedQuestions: flagged,
+        livePoints,
+        lastQuestionIndex: qIdxNow,
+        proctorState: buildCurrentProctorState(),
+        avatar: selectedMascot,
+      }).then((res) => {
+        if (res.suspended) setProctorStatus('suspended');
+      });
+    }, 2200);
+
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, [
+    hasEnteredRoom,
+    submittedResult,
+    activePin,
+    effectiveStudentName,
+    effectiveStudentCode,
+    selectedRosterStudent?.id,
+    effectiveNickname,
+    joinData?.session?.mode,
+    liveState?.current_question_index,
+    currentIdx,
+    answers,
+    flagged,
+    livePoints,
+    examStartedAt,
+    isOffline,
+    proctorStatus,
+    buildCurrentProctorState,
+    selectedMascot,
+  ]);
 
   // Live Quiz Polling + Sync
   useEffect(() => {
@@ -358,7 +609,10 @@ export function StudentExamPortalPage() {
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
         nickname: effectiveNickname,
-        answers: withAvatarMetadata(answers, selectedMascot),
+        answers: withProctorMetadata(
+          withAvatarMetadata(answers, selectedMascot),
+          buildCurrentProctorState(),
+        ),
         flaggedQuestions: flagged,
         livePoints: nextPoints,
         finalize: false,
@@ -371,6 +625,7 @@ export function StudentExamPortalPage() {
   }, [
     activePin,
     answers,
+    buildCurrentProctorState,
     effectiveNickname,
     effectiveStudentCode,
     effectiveStudentName,
@@ -395,18 +650,41 @@ export function StudentExamPortalPage() {
     }
   }, [joinData?.session?.mode, liveStatus, studentSoundEnabled]);
 
-  const handleSubmitMobileExam = async () => {
+  const handleSubmitMobileExam = useCallback(async () => {
     if (!joinData?.session || !effectiveStudentName) return;
     setIsSubmitting(true);
     try {
+      const payloadAnswers = withProctorMetadata(
+        withAvatarMetadata(answers, selectedMascot),
+        buildCurrentProctorState(),
+      );
       const res = await submitOnlineExamAttempt({
         pin: activePin,
         studentName: effectiveStudentName,
         studentCode: effectiveStudentCode || null,
         studentId: selectedRosterStudent?.id || null,
-        answers: withAvatarMetadata(answers, selectedMascot),
+        answers: payloadAnswers,
         flaggedQuestions: flagged,
         finalize: true,
+      });
+      if (res.suspended) {
+        setProctorStatus('suspended');
+        return;
+      }
+      if (res.error) {
+        setStatusNotice(res.error);
+        return;
+      }
+      const identityKey = computeStudentIdentityKey(effectiveStudentCode, effectiveStudentName);
+      saveLocalExamDraft(activePin, identityKey, {
+        answers: stripInternalAnswerMeta(answers),
+        flaggedQuestions: flagged,
+        lastQuestionIndex: currentIdx,
+        livePoints,
+        startedAt: examStartedAt ?? new Date().toISOString(),
+        proctorState: buildCurrentProctorState(),
+        submittedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       });
       playLiveQuizSound('podium', studentSoundEnabled);
       setSubmittedResult({
@@ -416,7 +694,227 @@ export function StudentExamPortalPage() {
     } finally {
       setIsSubmitting(false);
     }
-  };
+  }, [
+    joinData?.session,
+    effectiveStudentName,
+    answers,
+    selectedMascot,
+    buildCurrentProctorState,
+    activePin,
+    effectiveStudentCode,
+    selectedRosterStudent?.id,
+    flagged,
+    currentIdx,
+    livePoints,
+    examStartedAt,
+    studentSoundEnabled,
+  ]);
+
+  // Mobile Exam countdown & auto-submit on expiry
+  useEffect(() => {
+    if (
+      !hasEnteredRoom ||
+      joinData?.session?.mode !== 'mobile_exam' ||
+      submittedResult ||
+      proctorStatus === 'suspended'
+    ) {
+      return;
+    }
+
+    const tick = () => {
+      const remaining = computeRemainingExamSeconds(
+        examStartedAt,
+        examSecurity.timeLimitMinutes,
+        examSecurity.availableUntil,
+      );
+      setMobileRemainingSec(remaining);
+      if (remaining !== null && remaining <= 0 && !autoSubmittedRef.current) {
+        autoSubmittedRef.current = true;
+        setStatusNotice('หมดเวลาสอบแล้ว · ระบบกำลังส่งคำตอบอัตโนมัติ...');
+        void handleSubmitMobileExam();
+      }
+    };
+
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [
+    hasEnteredRoom,
+    joinData?.session?.mode,
+    submittedResult,
+    proctorStatus,
+    examStartedAt,
+    examSecurity.timeLimitMinutes,
+    examSecurity.availableUntil,
+    handleSubmitMobileExam,
+  ]);
+
+  // Anti-cheat listener: 1st warning modal -> 2nd immediate suspension + question log
+  useEffect(() => {
+    const sessMode = joinData?.session?.mode;
+    if (
+      !hasEnteredRoom ||
+      submittedResult ||
+      (sessMode === 'live_quiz' && liveState?.status === 'closed') ||
+      !examSecurity.antiCheatEnabled ||
+      proctorStatus === 'suspended' ||
+      !activePin ||
+      !effectiveStudentName
+    ) {
+      return;
+    }
+
+    const questionsList = joinData?.session?.exam_payload?.questions || [];
+    const triggerViolation = (eventType: ExamViolationEventType) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (zoomedImage || isSubmitConfirmOpen) return;
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < 1200) return;
+      lastViolationAtRef.current = now;
+
+      const qIdxNow =
+        sessMode === 'live_quiz'
+          ? liveState?.current_question_index ?? 0
+          : currentIdx;
+      const activeQuestion = questionsList[qIdxNow];
+
+      void reportOnlineExamViolation({
+        pin: activePin,
+        studentName: effectiveStudentName,
+        studentCode: effectiveStudentCode || null,
+        studentId: selectedRosterStudent?.id || null,
+        nickname: effectiveNickname,
+        avatar: selectedMascot,
+        answers,
+        flaggedQuestions: flagged,
+        livePoints,
+        lastQuestionIndex: qIdxNow,
+        eventType,
+        questionNumber: activeQuestion?.number ?? qIdxNow + 1,
+        questionPrompt: activeQuestion?.prompt ?? null,
+        maxViolations: examSecurity.maxViolations,
+      }).then((res) => {
+        setProctorStatus(res.proctorStatus);
+        setViolationCount(res.violationCount);
+        setProctorLogs((prev) => [res.logEntry, ...prev].slice(0, 30));
+        if (res.proctorStatus === 'suspended') {
+          setWarningModalInfo(null);
+          playLiveQuizSound('wrong', studentSoundEnabled);
+        } else {
+          setWarningModalInfo({
+            violationCount: res.violationCount,
+            maxViolations: res.maxViolations,
+            eventLabel: formatViolationEventLabel(eventType),
+            questionNumber: activeQuestion?.number ?? qIdxNow + 1,
+          });
+          playLiveQuizSound('tick_urgent', studentSoundEnabled);
+        }
+      });
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        triggerViolation('app_background');
+      }
+    };
+    const onBlur = () => {
+      if (!document.hidden) {
+        triggerViolation('window_blur');
+      }
+    };
+    const onPageHide = () => {
+      triggerViolation('page_leave');
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [
+    hasEnteredRoom,
+    submittedResult,
+    joinData?.session?.mode,
+    joinData?.session?.exam_payload?.questions,
+    liveState?.status,
+    liveState?.current_question_index,
+    examSecurity.antiCheatEnabled,
+    examSecurity.maxViolations,
+    proctorStatus,
+    activePin,
+    effectiveStudentName,
+    effectiveStudentCode,
+    selectedRosterStudent?.id,
+    effectiveNickname,
+    selectedMascot,
+    answers,
+    flagged,
+    livePoints,
+    currentIdx,
+    zoomedImage,
+    isSubmitConfirmOpen,
+    studentSoundEnabled,
+  ]);
+
+  // Poll teacher unlock & session status while suspended or periodically during active exam
+  useEffect(() => {
+    if (!hasEnteredRoom || submittedResult || !activePin || !effectiveStudentName) return;
+    if (proctorStatus !== 'suspended' && joinData?.session?.mode !== 'mobile_exam') return;
+
+    const pollIntervalMs = proctorStatus === 'suspended' ? 3000 : 10000;
+    const refreshProctor = async () => {
+      const res = await checkOnlineExamProctorStatus({
+        pin: activePin,
+        studentName: effectiveStudentName,
+        studentCode: effectiveStudentCode || null,
+      });
+      if (!res.found) return;
+      if (res.sessionStatus === 'closed' || res.scheduleStatus === 'closed') {
+        setRoomClosedReason('closed');
+      } else if (res.scheduleStatus === 'expired') {
+        setRoomClosedReason('expired');
+      }
+      if (proctorStatus === 'suspended' && res.proctorStatus === 'active') {
+        setProctorStatus('active');
+        setViolationCount(res.violationCount);
+        setUnlockCount(res.unlockCount);
+        setWarningModalInfo(null);
+        const resumed = await resumeOrStartOnlineExamAttempt({
+          pin: activePin,
+          studentName: effectiveStudentName,
+          studentCode: effectiveStudentCode || null,
+          studentId: selectedRosterStudent?.id || null,
+          nickname: effectiveNickname,
+          avatar: selectedMascot,
+          sessionSecurity: examSecurity,
+        });
+        setAnswers(resumed.answers);
+        setFlagged(resumed.flaggedQuestions);
+        setLivePoints(resumed.livePoints);
+        setExamStartedAt(resumed.startedAt);
+        setStatusNotice('คุณครูเปิดสิทธิ์ให้เข้าสอบต่อแล้ว! กรุณาตั้งใจทำต่อโดยไม่สลับหน้าจอ');
+        window.setTimeout(() => setStatusNotice(null), 5000);
+      }
+    };
+
+    const timer = window.setInterval(() => void refreshProctor(), pollIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [
+    hasEnteredRoom,
+    submittedResult,
+    activePin,
+    effectiveStudentName,
+    effectiveStudentCode,
+    proctorStatus,
+    joinData?.session?.mode,
+    selectedRosterStudent?.id,
+    effectiveNickname,
+    selectedMascot,
+    examSecurity,
+  ]);
 
   // ==================== 1. JOIN BY PIN SCREEN ====================
   if (!joinData?.session) {
@@ -466,6 +964,125 @@ export function StudentExamPortalPage() {
   const sess = joinData.session;
   const payload = sess.exam_payload;
   const questions = payload.questions || [];
+  const scheduleEval = evaluateExamScheduleWindow({
+    status: roomClosedReason === 'closed' ? 'closed' : sess.status,
+    availableFrom: examSecurity.availableFrom,
+    availableUntil: examSecurity.availableUntil,
+    nowMs: scheduleClockMs,
+  });
+
+  const handleManualCheckUnlock = async () => {
+    if (!activePin || !effectiveStudentName) return;
+    const res = await checkOnlineExamProctorStatus({
+      pin: activePin,
+      studentName: effectiveStudentName,
+      studentCode: effectiveStudentCode || null,
+    });
+    if (res.proctorStatus === 'active') {
+      setProctorStatus('active');
+      setViolationCount(res.violationCount);
+      setUnlockCount(res.unlockCount);
+      setWarningModalInfo(null);
+      const resumed = await resumeOrStartOnlineExamAttempt({
+        pin: activePin,
+        studentName: effectiveStudentName,
+        studentCode: effectiveStudentCode || null,
+        studentId: selectedRosterStudent?.id || null,
+        nickname: effectiveNickname,
+        avatar: selectedMascot,
+        sessionSecurity: examSecurity,
+      });
+      setAnswers(resumed.answers);
+      setFlagged(resumed.flaggedQuestions);
+      setLivePoints(resumed.livePoints);
+      setExamStartedAt(resumed.startedAt);
+      setStatusNotice('คุณครูเปิดสิทธิ์ให้เข้าสอบต่อแล้ว!');
+      window.setTimeout(() => setStatusNotice(null), 5000);
+    } else {
+      setStatusNotice('ยังไม่พบการเปิดสิทธิ์จากคุณครู กรุณาแจ้งคุณครูและลองใหม่อีกครั้ง');
+      window.setTimeout(() => setStatusNotice(null), 4000);
+    }
+  };
+
+  // ==================== 1B. SCHEDULE GATE BLOCKED SCREEN ====================
+  if (!hasEnteredRoom && (!scheduleEval.allowed || (sess.schedule_status && sess.schedule_status !== 'open'))) {
+    const blockedStatus =
+      !scheduleEval.allowed ? scheduleEval.status : sess.schedule_status || 'closed';
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f6f8f5] p-4">
+        <div className="w-full max-w-md rounded-3xl border border-[#dce3d7] bg-white p-7 text-center shadow-sm space-y-4">
+          <span
+            className={`mx-auto grid h-16 w-16 place-items-center rounded-2xl ${
+              blockedStatus === 'not_started'
+                ? 'bg-amber-100 text-amber-700'
+                : 'bg-rose-100 text-rose-700'
+            }`}
+          >
+            {blockedStatus === 'not_started' ? (
+              <CalendarClock size={32} aria-hidden="true" />
+            ) : (
+              <Lock size={32} aria-hidden="true" />
+            )}
+          </span>
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#75827a]">
+              PIN {sess.pin_code} · {sess.subject_name}
+            </p>
+            <h1 className="mt-1 font-display text-xl font-black text-[#1f2924]">{sess.title}</h1>
+          </div>
+
+          <div
+            className={`rounded-2xl border p-4 text-xs font-bold ${
+              blockedStatus === 'not_started'
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+          >
+            {blockedStatus === 'not_started'
+              ? 'ยังไม่ถึงเวลาเปิดสอบ'
+              : blockedStatus === 'expired'
+                ? 'หมดเวลาการสอบตามกำหนดแล้ว'
+                : 'คุณครูปิดการสอบ / ห้องควิซนี้แล้ว'}
+          </div>
+
+          {blockedStatus === 'not_started' && scheduleEval.msUntilStart > 0 ? (
+            <div className="rounded-2xl bg-[#fafbf8] p-3">
+              <p className="text-[11px] font-bold text-[#75827a]">จะเปิดให้เข้าสอบได้ในอีก</p>
+              <p className="mt-0.5 font-mono text-2xl font-black text-[#1c573d]">
+                {formatCountdownDuration(scheduleEval.msUntilStart, 'ms')}
+              </p>
+            </div>
+          ) : null}
+
+          {(examSecurity.availableFrom || examSecurity.availableUntil) ? (
+            <p className="text-xs font-medium text-[#5c6861]">
+              กำหนดเปิดสอบ: {formatThaiDateTimeShort(examSecurity.availableFrom)} –{' '}
+              {formatThaiDateTimeShort(examSecurity.availableUntil)}
+            </p>
+          ) : null}
+
+          <div className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              disabled={isJoining}
+              onClick={() => void handleJoinPin(activePin)}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#1c342b] text-xs font-black text-white hover:bg-[#2f7d5b] disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isJoining ? 'animate-spin' : ''} />
+              <span>{isJoining ? 'กำลังตรวจสอบ...' : 'ตรวจสอบเวลาอีกครั้ง'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setJoinData(null)}
+              className="inline-flex h-10 w-full items-center justify-center rounded-2xl border border-[#dce3d7] bg-white text-xs font-bold text-[#4c5751]"
+            >
+              เปลี่ยนรหัส PIN
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   // ==================== 2. STUDENT IDENTITY SCREEN ====================
   if (!hasEnteredRoom) {
@@ -620,14 +1237,152 @@ export function StudentExamPortalPage() {
             </div>
           </div>
 
+          {/* Pre-Exam Conditions, Anti-Cheat Rules & Offline Auto-Save Consent */}
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2 text-xs text-amber-950">
+            <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
+              <ShieldAlert size={15} className="text-amber-700" aria-hidden="true" />
+              <span>กติกาและเงื่อนไขก่อนเริ่ม{sess.mode === 'live_quiz' ? 'ควิซสด' : 'ทำข้อสอบ'}</span>
+            </div>
+            <ul className="space-y-1 pl-4 text-[11px] font-semibold leading-relaxed list-disc text-amber-900">
+              {(examSecurity.availableFrom || examSecurity.availableUntil) ? (
+                <li>
+                  ห้วงเวลาเปิดห้อง: {formatThaiDateTimeShort(examSecurity.availableFrom)} –{' '}
+                  {formatThaiDateTimeShort(examSecurity.availableUntil)}
+                </li>
+              ) : null}
+              {sess.mode === 'mobile_exam' ? (
+                <li>
+                  เวลาทำข้อสอบ:{' '}
+                  <strong>
+                    {examSecurity.timeLimitMinutes > 0
+                      ? `${examSecurity.timeLimitMinutes} นาที (นับต่อเนื่องบนระบบ)`
+                      : 'ไม่จำกัดเวลา'}
+                  </strong>
+                </li>
+              ) : (
+                <li>
+                  เวลาตอบแต่ละข้อ:{' '}
+                  <strong>
+                    {liveSettings.secondsPerQuestion > 0
+                      ? `${liveSettings.secondsPerQuestion} วินาที/ข้อ`
+                      : 'ไม่จำกัดเวลา'}
+                  </strong>
+                </li>
+              )}
+              {examSecurity.antiCheatEnabled ? (
+                <li className="text-rose-800">
+                  <strong>ห้ามสลับหน้าจอ พับแอป หรือออกจากหน้าสอบ:</strong> ครั้งที่ 1 ระบบจะแจ้งเตือนและส่งประวัติให้คุณครู · ครั้งที่ 2 จะถูก <strong>ระงับสิทธิ์ทันที</strong> (ต้องให้คุณครูเปิดสิทธิ์ให้จึงจะทำต่อได้)
+                </li>
+              ) : null}
+              <li>
+                หากอินเทอร์เน็ตหลุด ระบบจะสำรองคำตอบและประวัติไว้ให้อัตโนมัติ สามารถเข้า PIN เดิมเพื่อทำต่อได้
+              </li>
+            </ul>
+            <label className="flex cursor-pointer items-start gap-2 rounded-xl bg-white/80 px-3 py-2 text-[11px] font-extrabold text-[#1f2924] ring-1 ring-amber-200">
+              <input
+                type="checkbox"
+                checked={hasAcceptedRules}
+                onChange={(e) => setHasAcceptedRules(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2f7d5b]"
+              />
+              <span>ฉันรับทราบกติกาและเงื่อนไขทั้งหมดแล้ว พร้อมเริ่มทำแบบทดสอบโดยซื่อสัตย์</span>
+            </label>
+          </div>
+
           <button
             type="button"
-            disabled={!effectiveStudentName}
+            disabled={!effectiveStudentName || !hasAcceptedRules || isEnteringRoom}
             onClick={() => void handleEnterExamRoom()}
             className="h-12 w-full rounded-2xl bg-[#1c342b] text-sm font-black text-white shadow-sm transition hover:bg-[#2f7d5b] disabled:opacity-40"
           >
-            {sess.mode === 'live_quiz' ? 'เข้าร่วมควิซสดเลย!' : 'เริ่มทำแบบทดสอบ'}
+            {isEnteringRoom
+              ? 'กำลังเตรียมห้องสอบ...'
+              : sess.mode === 'live_quiz'
+                ? 'เข้าร่วมควิซสดเลย!'
+                : 'เริ่มทำแบบทดสอบ'}
           </button>
+        </div>
+      </main>
+    );
+  }
+
+  // ==================== 2B. ANTI-CHEAT SUSPENSION LOCK SCREEN ====================
+  if (hasEnteredRoom && !submittedResult && proctorStatus === 'suspended') {
+    const latestViolation = proctorLogs.find(
+      (l) =>
+        l.eventType === 'tab_switch' ||
+        l.eventType === 'app_background' ||
+        l.eventType === 'window_blur' ||
+        l.eventType === 'page_leave',
+    );
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-950 p-4 text-white">
+        <div className="w-full max-w-md rounded-3xl border border-rose-500/40 bg-slate-900 p-7 text-center shadow-2xl space-y-4">
+          <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-rose-500/20 text-rose-400">
+            <Lock size={34} aria-hidden="true" />
+          </span>
+          <h1 className="font-display text-2xl font-black text-rose-300">
+            ถูกระงับสิทธิ์การทดสอบชั่วคราว
+          </h1>
+          <p className="text-xs font-semibold leading-relaxed text-slate-300">
+            ระบบตรวจพบการสลับหน้าจอ / พับแอป / ออกจากหน้าสอบครบ {examSecurity.maxViolations} ครั้ง
+            กรุณาติดต่อคุณครูผู้คุมสอบเพื่อเปิดสิทธิ์ให้คุณกลับมาทำต่อ
+          </p>
+
+          {latestViolation ? (
+            <div className="rounded-2xl border border-rose-500/30 bg-rose-950/50 p-3 text-left text-xs space-y-1">
+              <p className="font-extrabold text-rose-200">
+                สาเหตุล่าสุด: {formatViolationEventLabel(latestViolation.eventType)}
+              </p>
+              {latestViolation.questionNumber ? (
+                <p className="text-[11px] font-semibold text-rose-300">
+                  เกิดขึ้นขณะทำข้อที่ {latestViolation.questionNumber}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {statusNotice ? (
+            <p className="rounded-xl bg-white/10 px-3 py-2 text-xs font-bold text-amber-200">
+              {statusNotice}
+            </p>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => void handleManualCheckUnlock()}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white text-xs font-black text-slate-950 hover:bg-slate-100"
+          >
+            <RefreshCw size={14} />
+            <span>ตรวจสอบการเปิดสิทธิ์จากคุณครู</span>
+          </button>
+          <p className="text-[11px] text-slate-400">
+            หน้าจอนี้จะปลดล็อกให้อัตโนมัติทันทีที่คุณครูกดเปิดสิทธิ์ให้ (คำตอบเดิมถูกบันทึกไว้แล้ว)
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  // ==================== 2C. TEACHER CLOSED OR EXPIRED MID-EXAM ====================
+  if (
+    hasEnteredRoom &&
+    !submittedResult &&
+    sess.mode === 'mobile_exam' &&
+    (roomClosedReason === 'closed' || roomClosedReason === 'expired')
+  ) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f6f8f5] p-4">
+        <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-7 text-center shadow-sm space-y-4">
+          <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-rose-100 text-rose-700">
+            <Lock size={32} aria-hidden="true" />
+          </span>
+          <h1 className="font-display text-xl font-black text-[#1f2924]">
+            {roomClosedReason === 'expired' ? 'หมดเวลาการสอบแล้ว' : 'คุณครูปิดการสอบนี้แล้ว'}
+          </h1>
+          <p className="text-xs font-medium text-[#5c6861]">
+            คำตอบที่ทำไว้ล่าสุดถูกบันทึกในระบบแล้ว
+          </p>
         </div>
       </main>
     );
@@ -673,6 +1428,17 @@ export function StudentExamPortalPage() {
         </header>
 
         <div className="relative z-10 mx-auto my-auto w-full max-w-md space-y-5 py-6">
+          {isOffline ? (
+            <div className="flex items-center gap-2 rounded-2xl border border-amber-300/40 bg-amber-500/20 px-3.5 py-2 text-xs font-bold text-amber-100">
+              <WifiOff size={14} aria-hidden="true" />
+              <span>อินเทอร์เน็ตหลุด · กำลังเก็บประวัติในเครื่องไว้ให้อัตโนมัติ</span>
+            </div>
+          ) : null}
+          {resumedNotice || statusNotice ? (
+            <div className="rounded-2xl border border-emerald-300/40 bg-emerald-500/20 px-3.5 py-2 text-xs font-bold text-emerald-100">
+              {statusNotice || 'กู้คืนประวัติเดิมแล้ว · กลับมาเล่นต่อจากจุดล่าสุด'}
+            </div>
+          ) : null}
           {(!liveState || liveState.status === 'lobby') && (
             <div className="quiz-enter rounded-3xl bg-white/10 p-8 text-center">
               <QuizCarey mascot={selectedMascot} mood="excited" size={76} speechBubble="พร้อมลุยแล้ว!" />
@@ -778,7 +1544,10 @@ export function StudentExamPortalPage() {
                             studentCode: effectiveStudentCode || null,
                             studentId: selectedRosterStudent?.id || null,
                             nickname: effectiveNickname,
-                            answers: withAvatarMetadata(nextAns, selectedMascot),
+                            answers: withProctorMetadata(
+                              withAvatarMetadata(nextAns, selectedMascot),
+                              buildCurrentProctorState(),
+                            ),
                             flaggedQuestions: flagged,
                             livePoints,
                             finalize: false,
@@ -813,7 +1582,10 @@ export function StudentExamPortalPage() {
                       studentCode: effectiveStudentCode || null,
                       studentId: selectedRosterStudent?.id || null,
                       nickname: effectiveNickname,
-                      answers: withAvatarMetadata(nextAns, selectedMascot),
+                      answers: withProctorMetadata(
+                        withAvatarMetadata(nextAns, selectedMascot),
+                        buildCurrentProctorState(),
+                      ),
                       flaggedQuestions: flagged,
                       livePoints,
                       finalize: false,
@@ -987,6 +1759,37 @@ export function StudentExamPortalPage() {
 
         <footer className="relative z-10 text-center text-[11px] text-indigo-200/70">ClassCare 360 Live Quiz</footer>
 
+        {warningModalInfo ? (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          >
+            <div className="w-full max-w-sm rounded-3xl border-2 border-amber-400 bg-white p-6 text-center text-slate-900 shadow-2xl space-y-3">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-amber-100 text-amber-700">
+                <AlertTriangle size={28} aria-hidden="true" />
+              </span>
+              <h3 className="font-display text-lg font-black text-rose-700">
+                แจ้งเตือนครั้งที่ {warningModalInfo.violationCount} / {warningModalInfo.maxViolations}
+              </h3>
+              <p className="text-xs font-bold text-slate-700">
+                พบพฤติกรรม: {warningModalInfo.eventLabel}
+                {warningModalInfo.questionNumber ? ` (ขณะทำข้อ ${warningModalInfo.questionNumber})` : ''}
+              </p>
+              <p className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
+                หากสลับหน้าจอหรือออกจากหน้านี้อีกครั้ง ระบบจะระงับสิทธิ์การทดสอบทันที
+              </p>
+              <button
+                type="button"
+                onClick={() => setWarningModalInfo(null)}
+                className="h-10 w-full rounded-2xl bg-slate-900 text-xs font-black text-white hover:bg-slate-800"
+              >
+                รับทราบและกลับเข้าสู่ควิซ
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {zoomedImage ? (
           <div
             role="dialog"
@@ -1078,16 +1881,46 @@ export function StudentExamPortalPage() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsNavigatorOpen(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#dce3d7] bg-[#fafbf8] px-3 text-xs font-bold text-[#1f2924]"
-          >
-            <LayoutGrid size={14} />
-            <span>ดูทุกข้อ</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {mobileRemainingSec !== null ? (
+              <span
+                className={`inline-flex h-9 items-center gap-1 rounded-xl px-2.5 font-mono text-xs font-black ${
+                  mobileRemainingSec <= 300
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-[#eaf5ef] text-[#1c573d]'
+                }`}
+              >
+                <Clock size={13} aria-hidden="true" />
+                <span>{formatCountdownDuration(mobileRemainingSec, 's')}</span>
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setIsNavigatorOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#dce3d7] bg-[#fafbf8] px-3 text-xs font-bold text-[#1f2924]"
+            >
+              <LayoutGrid size={14} />
+              <span>ดูทุกข้อ</span>
+            </button>
+          </div>
         </div>
       </header>
+
+      {(isOffline || resumedNotice || statusNotice) && (
+        <div className="mx-auto w-full max-w-2xl px-4 pt-3 space-y-2">
+          {isOffline ? (
+            <div className="flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900">
+              <WifiOff size={15} className="shrink-0 text-amber-700" aria-hidden="true" />
+              <span>อินเทอร์เน็ตขาดหาย · กำลังเก็บคำตอบไว้ในเครื่องให้อัตโนมัติ (ไม่ถือเป็นการทุจริต)</span>
+            </div>
+          ) : null}
+          {resumedNotice || statusNotice ? (
+            <div className="rounded-2xl border border-emerald-200 bg-[#eaf5ef] px-3.5 py-2 text-xs font-bold text-[#1c573d]">
+              {statusNotice || 'กู้คืนประวัติการสอบเดิมแล้ว · ทำต่อจากจุดล่าสุดได้เลย'}
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* Active Question Card */}
       {activeQ ? (
@@ -1375,6 +2208,38 @@ export function StudentExamPortalPage() {
                 {isSubmitting ? 'กำลังส่ง...' : 'ยืนยันส่งเลย'}
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Mobile Exam Warning #1 Modal */}
+      {warningModalInfo ? (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm rounded-3xl border-2 border-amber-400 bg-white p-6 text-center text-[#1f2924] shadow-2xl space-y-3">
+            <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-amber-100 text-amber-700">
+              <AlertTriangle size={28} aria-hidden="true" />
+            </span>
+            <h3 className="font-display text-lg font-black text-rose-700">
+              แจ้งเตือนครั้งที่ {warningModalInfo.violationCount} / {warningModalInfo.maxViolations}
+            </h3>
+            <p className="text-xs font-bold text-[#3f4b44]">
+              พบพฤติกรรม: {warningModalInfo.eventLabel}
+              {warningModalInfo.questionNumber ? ` (ขณะทำข้อ ${warningModalInfo.questionNumber})` : ''}
+            </p>
+            <p className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
+              หากสลับหน้าจอ พับแอป หรือออกจากหน้านี้อีกครั้ง ระบบจะระงับสิทธิ์การสอบทันที (ต้องให้คุณครูเปิดสิทธิ์)
+            </p>
+            <button
+              type="button"
+              onClick={() => setWarningModalInfo(null)}
+              className="h-10 w-full rounded-2xl bg-[#1c342b] text-xs font-black text-white hover:bg-[#2f7d5b]"
+            >
+              รับทราบและกลับเข้าทำข้อสอบ
+            </button>
           </div>
         </div>
       ) : null}

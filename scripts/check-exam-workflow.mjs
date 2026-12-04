@@ -106,4 +106,85 @@ assert.equal(resolveStudentMascot(enrichedAnswers, 'sub-1'), 'cat');
 assert.equal(resolveStudentMascot({ [AVATAR_ANSWER_META_KEY]: 'invalid' }, 'sub-1'), resolveStudentMascot(null, 'sub-1'));
 assert.equal(resolveStudentMascot(null), 'shiba');
 
-console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, simulation gradebook isolation, and live quiz settings');
+// Online exam schedule, proctoring, and resume helpers
+const secJs = ts.transpileModule(fs.readFileSync('src/lib/onlineExamSecurity.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
+const {
+  evaluateExamScheduleWindow,
+  computeRemainingExamSeconds,
+  computeStudentIdentityKey,
+  stripInternalAnswerMeta,
+  extractSubmissionProctorState,
+  mergeResumeAnswers,
+  withProctorMetadata,
+} = await import(`data:text/javascript;base64,${Buffer.from(secJs).toString('base64')}`);
+
+const baseTime = Date.parse('2026-12-04T10:00:00.000Z');
+assert.equal(
+  evaluateExamScheduleWindow({
+    status: 'active',
+    availableFrom: '2026-12-04T10:30:00.000Z',
+    availableUntil: '2026-12-04T11:30:00.000Z',
+    nowMs: baseTime,
+  }).status,
+  'not_started',
+);
+assert.equal(
+  evaluateExamScheduleWindow({
+    status: 'active',
+    availableFrom: '2026-12-04T09:30:00.000Z',
+    availableUntil: '2026-12-04T11:30:00.000Z',
+    nowMs: baseTime,
+  }).allowed,
+  true,
+);
+assert.equal(
+  evaluateExamScheduleWindow({
+    status: 'active',
+    availableFrom: '2026-12-04T08:00:00.000Z',
+    availableUntil: '2026-12-04T09:00:00.000Z',
+    nowMs: baseTime,
+  }).status,
+  'expired',
+);
+assert.equal(
+  evaluateExamScheduleWindow({
+    status: 'closed',
+    availableFrom: '2026-12-04T08:00:00.000Z',
+    availableUntil: '2026-12-04T12:00:00.000Z',
+    nowMs: baseTime,
+  }).status,
+  'closed',
+);
+
+assert.equal(computeRemainingExamSeconds(null, 0, null, baseTime), null);
+assert.equal(computeRemainingExamSeconds('2026-12-04T09:50:00.000Z', 30, null, baseTime), 1200);
+assert.equal(
+  computeRemainingExamSeconds('2026-12-04T09:50:00.000Z', 30, '2026-12-04T10:05:00.000Z', baseTime),
+  300,
+);
+assert.equal(computeStudentIdentityKey(' 012 ', 'Test Name'), '012');
+assert.equal(computeStudentIdentityKey('', '  Somchai  '), 'somchai');
+
+const noisyAnswers = withProctorMetadata(
+  { '1': 'A', __avatar: 'cat' },
+  {
+    status: 'suspended',
+    violationCount: 2,
+    unlockCount: 0,
+    unlockedAt: null,
+    startedAt: '2026-12-04T09:50:00.000Z',
+    lastQuestionIndex: 3,
+    teacherNote: null,
+    syncedBehaviorRecordId: null,
+    logs: [],
+  },
+);
+assert.deepEqual(stripInternalAnswerMeta(noisyAnswers), { '1': 'A' });
+assert.equal(extractSubmissionProctorState({ answers: noisyAnswers }).status, 'suspended');
+assert.equal(extractSubmissionProctorState({ answers: noisyAnswers }).violationCount, 2);
+assert.deepEqual(
+  mergeResumeAnswers({ '1': 'A', __avatar: 'bear' }, { '2': 'B', __proctor: '{}' }),
+  { '1': 'A', '2': 'B' },
+);
+
+console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, simulation gradebook isolation, live quiz settings, and online exam security');
