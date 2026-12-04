@@ -2646,6 +2646,18 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 setExamRunMode('online');
                 setOmrTab('live');
               }}
+              onSessionDeleted={(deletedIds) => {
+                setRecentOnlineSessions((prev) =>
+                  prev.filter((item) => !deletedIds.includes(item.id)),
+                );
+              }}
+              onSessionStatusChanged={(sessionId, nextStatus) => {
+                setRecentOnlineSessions((prev) =>
+                  prev.map((item) =>
+                    item.id === sessionId ? { ...item, status: nextStatus } : item,
+                  ),
+                );
+              }}
               defaultScope="this_exam"
               compactEmptyState
               onQuickLaunchOnline={() => openExamRun('online')}

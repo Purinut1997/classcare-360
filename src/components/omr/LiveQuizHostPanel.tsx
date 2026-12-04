@@ -1359,6 +1359,21 @@ export function LiveQuizHostPanel({
         activeSessionId={activeSession?.id}
         onRefresh={() => refreshRecentSessions(false)}
         onOpenControlRoom={handleSelectRecentSession}
+        onSessionDeleted={(deletedIds) => {
+          setRecentSessions((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+          if (activeSession && deletedIds.includes(activeSession.id)) {
+            setActiveSession(null);
+            setSubmissions([]);
+          }
+        }}
+        onSessionStatusChanged={(sessionId, nextStatus) => {
+          setRecentSessions((prev) =>
+            prev.map((item) => (item.id === sessionId ? { ...item, status: nextStatus } : item)),
+          );
+          if (activeSession && activeSession.id === sessionId) {
+            setActiveSession((prev) => (prev ? { ...prev, status: nextStatus } : prev));
+          }
+        }}
         defaultScope="this_exam"
       />
 

@@ -1003,6 +1003,94 @@ export function loadRememberedExamPin(workspaceId: string): string | null {
   }
 }
 
+export function clearRememberedExamPin(workspaceId: string, onlyIfPin?: string): void {
+  try {
+    const key = `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`;
+    if (!onlyIfPin || window.sessionStorage.getItem(key) === onlyIfPin) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function removeLocalExamSessionsByPins(workspaceId: string, pinCodes: string[]): void {
+  if (pinCodes.length === 0) return;
+  const localSessions = readLocalSessions();
+  const localSubs = readLocalSubmissions();
+  let sessionsChanged = false;
+  let subsChanged = false;
+
+  for (const pin of pinCodes) {
+    if (localSessions[pin]) {
+      delete localSessions[pin];
+      sessionsChanged = true;
+    }
+    if (localSubs[pin]) {
+      delete localSubs[pin];
+      subsChanged = true;
+    }
+    clearRememberedExamPin(workspaceId, pin);
+    broadcastExamEvent(pin);
+  }
+
+  if (sessionsChanged) writeLocalSessions(localSessions);
+  if (subsChanged) writeLocalSubmissions(localSubs);
+}
+
+/** Deletes multiple exam/quiz sessions cleanly while leaving already-synced PaP5 gradebook scores intact. */
+export async function bulkDeleteOnlineExamSessions(params: {
+  workspaceId: string;
+  sessions: Array<{ id: string; pin_code: string; is_local_fallback?: boolean }>;
+}): Promise<{ ok: boolean; deletedCount: number; error?: string }> {
+  if (params.sessions.length === 0) {
+    return { ok: true, deletedCount: 0 };
+  }
+
+  removeLocalExamSessionsByPins(
+    params.workspaceId,
+    params.sessions.map((s) => s.pin_code),
+  );
+
+  const remoteIds = params.sessions
+    .filter((s) => !s.is_local_fallback && !s.id.startsWith('local-exam-'))
+    .map((s) => s.id);
+
+  if (remoteIds.length > 0 && supabase && params.workspaceId) {
+    const { error } = await supabase
+      .from('online_exam_sessions')
+      .delete()
+      .eq('workspace_id', params.workspaceId)
+      .in('id', remoteIds);
+
+    if (error) {
+      return { ok: false, deletedCount: 0, error: error.message };
+    }
+  }
+
+  return { ok: true, deletedCount: params.sessions.length };
+}
+
+/** Deletes a single exam/quiz session cleanly (already-synced PaP5 scores remain untouched). */
+export async function deleteOnlineExamSession(params: {
+  sessionId: string;
+  workspaceId: string;
+  pinCode: string;
+  isLocalFallback?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const res = await bulkDeleteOnlineExamSessions({
+    workspaceId: params.workspaceId,
+    sessions: [
+      {
+        id: params.sessionId,
+        pin_code: params.pinCode,
+        is_local_fallback: params.isLocalFallback,
+      },
+    ],
+  });
+  return { ok: res.ok, error: res.error };
+}
+
 function summarizeSessionSubmissions(
   sess: OnlineExamSessionRecord,
   subs: Array<{

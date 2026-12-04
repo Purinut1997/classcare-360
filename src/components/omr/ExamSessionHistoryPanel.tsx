@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   ClipboardList,
@@ -15,12 +16,16 @@ import {
   Search,
   ShieldAlert,
   Smartphone,
+  Square,
+  StopCircle,
+  Trash2,
   Unlock,
   Users,
   X,
 } from 'lucide-react';
 import { computeEffectiveExamScore, roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
+  bulkDeleteOnlineExamSessions,
   fetchOnlineExamSubmissions,
   formatThaiDateTimeShort,
   formatViolationEventLabel,
@@ -30,6 +35,7 @@ import {
   saveTeacherProctorNote,
   summarizeSessionHistoryMetrics,
   teacherUnlockExamSubmission,
+  updateOnlineExamSessionState,
   type OnlineExamSessionSummary,
   type OnlineExamSubmissionRecord,
 } from '../../lib/hybridExamService';
@@ -59,6 +65,8 @@ export interface ExamSessionHistoryPanelProps {
   activeSessionId?: string | null;
   onRefresh: () => Promise<void> | void;
   onOpenControlRoom: (item: OnlineExamSessionSummary) => void;
+  onSessionDeleted?: (deletedIds: string[]) => void;
+  onSessionStatusChanged?: (sessionId: string, nextStatus: 'active' | 'closed') => void;
   defaultScope?: 'this_exam' | 'all_exams';
   compactEmptyState?: boolean;
   onQuickLaunchOnline?: () => void;
@@ -129,6 +137,8 @@ export function ExamSessionHistoryPanel({
   activeSessionId,
   onRefresh,
   onOpenControlRoom,
+  onSessionDeleted,
+  onSessionStatusChanged,
   defaultScope = 'this_exam',
   compactEmptyState = false,
   onQuickLaunchOnline,
@@ -137,6 +147,14 @@ export function ExamSessionHistoryPanel({
   const [modeFilter, setModeFilter] = useState<HistoryModeFilter>('all');
   const [auditFilter, setAuditFilter] = useState<HistoryAuditFilter>('all');
   const [auditSession, setAuditSession] = useState<OnlineExamSessionSummary | null>(null);
+  const [bulkSelectMode, setBulkSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [isBulkWorking, setIsBulkWorking] = useState(false);
+  const [confirmDeleteTargets, setConfirmDeleteTargets] = useState<
+    OnlineExamSessionSummary[] | null
+  >(null);
+  const [panelNotice, setPanelNotice] = useState<string | null>(null);
 
   const classroomNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -181,6 +199,108 @@ export function ExamSessionHistoryPanel({
       setAuditSession(latest);
     }
   }, [sessions, auditSession]);
+
+  const workspaceIdForActions = session?.workspace?.id || '';
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const emptyScopedSessions = useMemo(
+    () => scopedSessions.filter((s) => s.participant_count === 0),
+    [scopedSessions],
+  );
+  const selectedSessions = useMemo(
+    () => scopedSessions.filter((s) => selectedIdSet.has(s.id)),
+    [scopedSessions, selectedIdSet],
+  );
+
+  const toggleSelectSession = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const handleToggleRoomStatus = async (item: OnlineExamSessionSummary) => {
+    const nextStatus = item.status === 'closed' ? 'active' : 'closed';
+    setBusyActionId(item.id);
+    try {
+      await updateOnlineExamSessionState({
+        sessionId: item.id,
+        workspaceId: session?.workspace?.id || item.workspace_id || '',
+        pinCode: item.pin_code,
+        status: nextStatus,
+        isLocalFallback: item.is_local_fallback,
+      });
+      onSessionStatusChanged?.(item.id, nextStatus);
+      setPanelNotice(
+        nextStatus === 'closed'
+          ? `ปิดห้องสอบ PIN ${item.pin_code} เรียบร้อยแล้ว`
+          : `เปิดรับคำตอบห้อง PIN ${item.pin_code} อีกครั้งแล้ว`,
+      );
+      void onRefresh();
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleBulkCloseSelected = async () => {
+    const openTargets = selectedSessions.filter((s) => s.status !== 'closed');
+    if (openTargets.length === 0) return;
+    setIsBulkWorking(true);
+    try {
+      await Promise.all(
+        openTargets.map((item) =>
+          updateOnlineExamSessionState({
+            sessionId: item.id,
+            workspaceId: workspaceIdForActions || item.workspace_id || '',
+            pinCode: item.pin_code,
+            status: 'closed',
+            isLocalFallback: item.is_local_fallback,
+          }),
+        ),
+      );
+      for (const item of openTargets) {
+        onSessionStatusChanged?.(item.id, 'closed');
+      }
+      setPanelNotice(`ปิดห้องสอบที่เลือกจำนวน ${openTargets.length} ห้องเรียบร้อยแล้ว`);
+      setSelectedIds([]);
+      setBulkSelectMode(false);
+      void onRefresh();
+    } finally {
+      setIsBulkWorking(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteTargets || confirmDeleteTargets.length === 0) return;
+    setIsBulkWorking(true);
+    try {
+      const targetWs = workspaceIdForActions || confirmDeleteTargets[0]?.workspace_id || '';
+      const res = await bulkDeleteOnlineExamSessions({
+        workspaceId: targetWs,
+        sessions: confirmDeleteTargets.map((s) => ({
+          id: s.id,
+          pin_code: s.pin_code,
+          is_local_fallback: s.is_local_fallback,
+        })),
+      });
+      if (res.ok) {
+        const deletedIds = confirmDeleteTargets.map((s) => s.id);
+        if (auditSession && deletedIds.includes(auditSession.id)) {
+          setAuditSession(null);
+        }
+        onSessionDeleted?.(deletedIds);
+        setSelectedIds((prev) => prev.filter((id) => !deletedIds.includes(id)));
+        setBulkSelectMode(false);
+        setConfirmDeleteTargets(null);
+        setPanelNotice(
+          `ลบห้องสอบจำนวน ${res.deletedCount} ห้องเรียบร้อยแล้ว (คะแนนที่นำเข้า ปพ.5 ไปแล้วยังคงอยู่ครบ)`,
+        );
+        void onRefresh();
+      } else {
+        setPanelNotice(res.error || 'ไม่สามารถลบห้องสอบได้');
+      }
+    } finally {
+      setIsBulkWorking(false);
+    }
+  };
 
   return (
     <section
@@ -237,8 +357,116 @@ export function ExamSessionHistoryPanel({
             <RefreshCw size={12} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" />
             <span>รีเฟรช</span>
           </button>
+
+          {emptyScopedSessions.length > 0 ? (
+            <button
+              type="button"
+              disabled={isBulkWorking}
+              onClick={() => setConfirmDeleteTargets(emptyScopedSessions)}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              title="ลบเฉพาะห้องที่ยังไม่มีนักเรียนเข้าสอบ (0 คน)"
+            >
+              <Trash2 size={12} aria-hidden="true" />
+              <span>ลบห้องว่าง ({emptyScopedSessions.length})</span>
+            </button>
+          ) : null}
+
+          {scopedSessions.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setBulkSelectMode((prev) => !prev);
+                setSelectedIds([]);
+              }}
+              className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-bold transition ${
+                bulkSelectMode
+                  ? 'bg-[#1c342b] text-white'
+                  : 'border border-[#dce3d7] bg-white text-[#1f2924] hover:bg-[#f0f3ee]'
+              }`}
+            >
+              <CheckSquare size={12} aria-hidden="true" />
+              <span>{bulkSelectMode ? 'เสร็จสิ้น' : 'จัดการหลายห้อง'}</span>
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {panelNotice ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900">
+          <span>{panelNotice}</span>
+          <button type="button" onClick={() => setPanelNotice(null)} className="underline">
+            ปิด
+          </button>
+        </div>
+      ) : null}
+
+      {bulkSelectMode && scopedSessions.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#dce6dc] bg-[#f4f9f5] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-extrabold text-[#1c342b] pr-1">
+              เลือกแล้ว {selectedIds.length} ห้อง:
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedIds(
+                  selectedIds.length === filteredSessions.length && filteredSessions.length > 0
+                    ? []
+                    : filteredSessions.map((s) => s.id),
+                )
+              }
+              className="rounded-full border border-[#dce3d7] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee]"
+            >
+              {selectedIds.length === filteredSessions.length && filteredSessions.length > 0
+                ? 'ยกเลิกทั้งหมด'
+                : `เลือกทั้งหมด (${filteredSessions.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedIds(
+                  filteredSessions.filter((s) => s.participant_count === 0).map((s) => s.id),
+                )
+              }
+              className="rounded-full border border-[#dce3d7] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee]"
+            >
+              เลือกห้องว่าง ({filteredSessions.filter((s) => s.participant_count === 0).length})
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedIds(
+                  filteredSessions.filter((s) => s.status === 'closed').map((s) => s.id),
+                )
+              }
+              className="rounded-full border border-[#dce3d7] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee]"
+            >
+              เลือกที่ปิดแล้ว ({filteredSessions.filter((s) => s.status === 'closed').length})
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isBulkWorking || !selectedSessions.some((s) => s.status !== 'closed')}
+              onClick={() => void handleBulkCloseSelected()}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 text-[11px] font-extrabold text-amber-900 hover:bg-amber-100 disabled:opacity-45"
+            >
+              <StopCircle size={12} aria-hidden="true" />
+              <span>ปิดห้องที่เลือก</span>
+            </button>
+            <button
+              type="button"
+              disabled={isBulkWorking || selectedSessions.length === 0}
+              onClick={() => setConfirmDeleteTargets(selectedSessions)}
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-rose-600 px-3 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-45"
+            >
+              <Trash2 size={12} aria-hidden="true" />
+              <span>ลบที่เลือก ({selectedSessions.length})</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {compactEmptyState && scope === 'this_exam' && thisExamSessions.length === 0 && !isLoading ? (
         <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-[#dce3d7] bg-[#fafbf9] p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -366,6 +594,8 @@ export function ExamSessionHistoryPanel({
             <div className="space-y-2.5">
               {filteredSessions.map((item) => {
                 const isSelected = activeSessionId === item.id;
+                const isChecked = selectedIdSet.has(item.id);
+                const busyThis = busyActionId === item.id;
                 const roomLabel = item.classroom_id ? classroomNameMap.get(item.classroom_id) : null;
                 const liveSettings = item.exam_payload?.liveQuizSettings;
                 const securityCfg = item.exam_payload?.examSecurity;
@@ -373,13 +603,30 @@ export function ExamSessionHistoryPanel({
                   <article
                     key={item.id}
                     className={`rounded-2xl border p-3.5 transition ${
-                      isSelected
-                        ? 'border-[#2f7d5b] bg-[#f4faf6] ring-2 ring-[#2f7d5b]/15'
-                        : 'border-[#e5e8e1] bg-[#fafbf9] hover:border-[#bfe0cd] hover:bg-white'
+                      isChecked
+                        ? 'border-[#1c342b] bg-[#eff7f2] ring-2 ring-[#1c342b]/15'
+                        : isSelected
+                          ? 'border-[#2f7d5b] bg-[#f4faf6] ring-2 ring-[#2f7d5b]/15'
+                          : 'border-[#e5e8e1] bg-[#fafbf9] hover:border-[#bfe0cd] hover:bg-white'
                     }`}
                   >
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                      <div className="min-w-0 space-y-1.5">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        {bulkSelectMode ? (
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectSession(item.id)}
+                            aria-label={isChecked ? `ยกเลิกเลือก ${item.pin_code}` : `เลือก ${item.pin_code}`}
+                            className="mt-0.5 shrink-0 text-[#1c342b]"
+                          >
+                            {isChecked ? (
+                              <CheckSquare size={18} aria-hidden="true" />
+                            ) : (
+                              <Square size={18} className="text-[#8a948e]" aria-hidden="true" />
+                            )}
+                          </button>
+                        ) : null}
+                        <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded-lg bg-[#1c342b] px-2 py-0.5 font-mono text-xs font-black tracking-wider text-white">
                             {item.pin_code}
@@ -482,13 +729,14 @@ export function ExamSessionHistoryPanel({
                             </span>
                           ) : null}
                         </div>
+                        </div>
                       </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setAuditSession(item)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1c342b] px-4 text-xs font-extrabold text-white shadow-2xs transition hover:bg-[#2f7d5b]"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1c342b] px-3.5 text-xs font-extrabold text-white shadow-2xs transition hover:bg-[#2f7d5b]"
                         >
                           <Users size={13} aria-hidden="true" />
                           <span>ดูรายงานย้อนหลัง</span>
@@ -496,9 +744,42 @@ export function ExamSessionHistoryPanel({
                         <button
                           type="button"
                           onClick={() => onOpenControlRoom(item)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#dce3d7] bg-white px-3.5 text-xs font-bold text-[#1f2924] transition hover:bg-[#f0f3ee]"
+                          className="inline-flex h-8 items-center gap-1 rounded-full border border-[#dce3d7] bg-white px-3 text-xs font-bold text-[#1f2924] transition hover:bg-[#f0f3ee]"
                         >
                           <span>{isSelected ? 'กำลังคุมห้องนี้อยู่' : 'เปิดคุมห้องนี้'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyThis}
+                          onClick={() => void handleToggleRoomStatus(item)}
+                          className={`inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs font-bold transition disabled:opacity-50 ${
+                            item.status === 'closed'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                          }`}
+                          title={item.status === 'closed' ? 'เปิดห้องนี้ให้นักเรียนเข้าทำอีกครั้ง' : 'ปิดห้องสอบนี้ทันที'}
+                        >
+                          {item.status === 'closed' ? (
+                            <>
+                              <Play size={12} aria-hidden="true" />
+                              <span>เปิดอีกครั้ง</span>
+                            </>
+                          ) : (
+                            <>
+                              <StopCircle size={12} aria-hidden="true" />
+                              <span>ปิดห้อง</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkWorking}
+                          onClick={() => setConfirmDeleteTargets([item])}
+                          aria-label={`ลบห้องสอบ ${item.pin_code}`}
+                          title="ลบห้องสอบนี้ออกจากประวัติ"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-white text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -524,6 +805,9 @@ export function ExamSessionHistoryPanel({
           onCreateAssessment={onCreateAssessment}
           onBatchSaveScores={onBatchSaveScores}
           onRefreshParent={onRefresh}
+          onToggleRoomStatus={() => void handleToggleRoomStatus(auditSession)}
+          onRequestDeleteSession={() => setConfirmDeleteTargets([auditSession])}
+          isTogglingStatus={busyActionId === auditSession.id}
           onOpenControlRoom={() => {
             const target = auditSession;
             setAuditSession(null);
@@ -531,6 +815,76 @@ export function ExamSessionHistoryPanel({
           }}
           onClose={() => setAuditSession(null)}
         />
+      ) : null}
+
+      {confirmDeleteTargets && confirmDeleteTargets.length > 0 ? (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="ยืนยันการลบห้องสอบ"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onClick={() => !isBulkWorking && setConfirmDeleteTargets(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-[#dce3d7] bg-white p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-rose-100 text-rose-700">
+                <Trash2 size={20} aria-hidden="true" />
+              </span>
+              <div className="space-y-1">
+                <h3 className="font-display text-lg font-black text-[#1f2924]">
+                  ยืนยันลบห้องสอบ {confirmDeleteTargets.length} ห้องหรือไม่?
+                </h3>
+                <p className="text-xs font-medium leading-relaxed text-[#5c6861]">
+                  {(() => {
+                    const totalSubs = confirmDeleteTargets.reduce(
+                      (sum, item) => sum + (item.participant_count || 0),
+                      0,
+                    );
+                    return totalSubs > 0
+                      ? `มีข้อมูลผู้เข้าสอบในห้องที่เลือกรวม ${totalSubs} คน — การลบจะล้างห้องสอบและบันทึกการตอบในห้องนั้นออกถาวร (เฉพาะคะแนนที่นำเข้า ปพ.5 ไปแล้วยังคงอยู่ครบในสมุดคะแนน)`
+                      : 'ห้องสอบที่เลือกเป็นห้องว่าง (ยังไม่มีผู้เข้าสอบ) สามารถลบออกได้ทันทีโดยไม่กระทบคะแนนนักเรียน';
+                  })()}
+                </p>
+              </div>
+            </div>
+
+            <div className="max-h-32 overflow-y-auto rounded-2xl border border-[#eef1eb] bg-[#fafbf9] p-3 text-xs space-y-1">
+              {confirmDeleteTargets.map((t) => (
+                <div key={t.id} className="flex items-center justify-between gap-2 font-semibold">
+                  <span className="truncate text-[#1f2924]">
+                    <span className="font-mono font-black text-[#1c342b]">{t.pin_code}</span> · {t.title}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[#75827a]">
+                    {t.participant_count} คน
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isBulkWorking}
+                onClick={() => setConfirmDeleteTargets(null)}
+                className="inline-flex h-10 items-center justify-center rounded-full border border-[#dce3d7] bg-white px-4 text-xs font-bold text-[#4c5751] hover:bg-[#f0f3ee] disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isBulkWorking}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-rose-600 px-5 text-xs font-black text-white shadow-sm hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                <span>{isBulkWorking ? 'กำลังลบ...' : `ยืนยันลบ (${confirmDeleteTargets.length})`}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </section>
   );
@@ -555,6 +909,9 @@ interface ExamSessionAuditModalProps {
     assessmentId: string,
   ) => Promise<boolean>;
   onRefreshParent: () => Promise<void> | void;
+  onToggleRoomStatus: () => void;
+  onRequestDeleteSession: () => void;
+  isTogglingStatus: boolean;
   onOpenControlRoom: () => void;
   onClose: () => void;
 }
@@ -570,6 +927,9 @@ function ExamSessionAuditModal({
   onCreateAssessment,
   onBatchSaveScores,
   onRefreshParent,
+  onToggleRoomStatus,
+  onRequestDeleteSession,
+  isTogglingStatus,
   onOpenControlRoom,
   onClose,
 }: ExamSessionAuditModalProps) {
@@ -937,14 +1297,46 @@ function ExamSessionAuditModal({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenControlRoom}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#bfe0cd] bg-[#eaf5ef] px-4 text-xs font-extrabold text-[#1c573d] hover:bg-[#d8eee1]"
-          >
-            <Play size={13} aria-hidden="true" />
-            <span>เปิดคุมห้องสอบนี้</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenControlRoom}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#bfe0cd] bg-[#eaf5ef] px-4 text-xs font-extrabold text-[#1c573d] hover:bg-[#d8eee1]"
+            >
+              <Play size={13} aria-hidden="true" />
+              <span>เปิดคุมห้องสอบนี้</span>
+            </button>
+            <button
+              type="button"
+              disabled={isTogglingStatus}
+              onClick={onToggleRoomStatus}
+              className={`inline-flex h-9 items-center gap-1 rounded-full border px-3.5 text-xs font-bold disabled:opacity-50 ${
+                sessionSummary.status === 'closed'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              {sessionSummary.status === 'closed' ? (
+                <>
+                  <Play size={13} aria-hidden="true" />
+                  <span>เปิดห้องอีกครั้ง</span>
+                </>
+              ) : (
+                <>
+                  <StopCircle size={13} aria-hidden="true" />
+                  <span>ปิดห้อง</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onRequestDeleteSession}
+              className="inline-flex h-9 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              <span>ลบห้องนี้</span>
+            </button>
+          </div>
         </div>
 
         {/* Search & Filter Row */}
