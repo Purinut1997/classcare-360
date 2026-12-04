@@ -170,6 +170,7 @@ export function LiveQuizHostPanel({
   );
   const [mobileShowScoreImmediately, setMobileShowScoreImmediately] = useState(true);
   const [mobileShuffleChoices, setMobileShuffleChoices] = useState(false);
+  const [mobileShuffleQuestions, setMobileShuffleQuestions] = useState(false);
   const [mobileTimeLimitMinutes, setMobileTimeLimitMinutes] = useState(0);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [availableFromLocal, setAvailableFromLocal] = useState('');
@@ -448,8 +449,12 @@ export function LiveQuizHostPanel({
     const activeRoom = classrooms.find((c) => c.id === activeClassroomId);
     const sessionSettings: LiveQuizSettings =
       targetMode === 'live_quiz'
-        ? resolveLiveQuizSettings(liveQuizSettings)
-        : { ...DEFAULT_LIVE_QUIZ_SETTINGS, shuffleChoices: mobileShuffleChoices };
+        ? resolveLiveQuizSettings({ ...liveQuizSettings, shuffleQuestions: false })
+        : {
+            ...DEFAULT_LIVE_QUIZ_SETTINGS,
+            shuffleChoices: mobileShuffleChoices,
+            shuffleQuestions: mobileShuffleQuestions,
+          };
     const availableFrom = scheduleEnabled ? parseLocalDateTimeInputToIso(availableFromLocal) : null;
     const availableUntil = scheduleEnabled ? parseLocalDateTimeInputToIso(availableUntilLocal) : null;
     const timeLimitMinutes = targetMode === 'mobile_exam' ? mobileTimeLimitMinutes : 0;
@@ -1092,6 +1097,15 @@ export function LiveQuizHostPanel({
                   className="h-3.5 w-3.5 accent-[#2f7d5b]"
                 />
                 <span>สลับลำดับตัวเลือก</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={mobileShuffleQuestions}
+                  onChange={(e) => setMobileShuffleQuestions(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#2f7d5b]"
+                />
+                <span>สลับลำดับโจทย์ (สุ่มเรียงข้อแยกแต่ละคน)</span>
               </label>
             </div>
 
@@ -1751,6 +1765,21 @@ export function LiveQuizHostPanel({
                 <Smartphone size={13} aria-hidden="true" />
                 {activeSession.status === 'closed' ? 'ปิดรับคำตอบแล้ว' : 'กำลังเปิดให้นักเรียนสอบบนมือถือ'}
               </span>
+              {(activeSession.exam_payload?.liveQuizSettings?.shuffleQuestions ||
+                activeSession.exam_payload?.liveQuizSettings?.shuffleChoices) && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {activeSession.exam_payload?.liveQuizSettings?.shuffleQuestions ? (
+                    <span className="rounded-full bg-[#e6f4ec] px-2.5 py-0.5 text-[10px] font-bold text-[#1c573d]">
+                      สลับโจทย์รายคน
+                    </span>
+                  ) : null}
+                  {activeSession.exam_payload?.liveQuizSettings?.shuffleChoices ? (
+                    <span className="rounded-full bg-[#e6f4ec] px-2.5 py-0.5 text-[10px] font-bold text-[#1c573d]">
+                      สลับตัวเลือก
+                    </span>
+                  ) : null}
+                </div>
+              )}
               <p className="font-mono text-4xl font-black tracking-[0.18em] text-[#1c342b]">
                 {activeSession.pin_code}
               </p>

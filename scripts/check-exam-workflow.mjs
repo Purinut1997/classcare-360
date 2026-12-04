@@ -38,6 +38,7 @@ const {
   resolveLiveQuizSettings,
   calculateLiveQuizQuestionPoints,
   getChoiceDisplayOrder,
+  getQuestionDisplayOrder,
   resolveDisplayNameForLiveQuiz,
   isValidLiveQuizAvatar,
   resolveStudentMascot,
@@ -55,7 +56,9 @@ assert.deepEqual(defaultLq, {
   allowCustomNickname: true,
   showLeaderboardBetweenQuestions: true,
   shuffleChoices: false,
+  shuffleQuestions: false,
 });
+assert.equal(resolveLiveQuizSettings({ shuffleQuestions: true }).shuffleQuestions, true);
 assert.equal(resolveLiveQuizSettings({ secondsPerQuestion: 0, autoRevealOnTimeout: true }).autoRevealOnTimeout, false);
 assert.equal(resolveLiveQuizSettings({ secondsPerQuestion: 999 }).secondsPerQuestion, 300);
 
@@ -90,6 +93,15 @@ const shuffledA = getChoiceDisplayOrder('219831', 1, 4, true);
 const shuffledB = getChoiceDisplayOrder('219831', 1, 4, true);
 assert.deepEqual(shuffledA, shuffledB);
 assert.deepEqual([...shuffledA].sort((a, b) => a - b), [0, 1, 2, 3]);
+
+// Deterministic per-student question shuffle
+assert.deepEqual(getQuestionDisplayOrder('482910', '001', 10, false), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const qOrderA1 = getQuestionDisplayOrder('482910', '001', 10, true);
+const qOrderA2 = getQuestionDisplayOrder('482910', '001', 10, true);
+const qOrderB = getQuestionDisplayOrder('482910', '002', 10, true);
+assert.deepEqual(qOrderA1, qOrderA2);
+assert.deepEqual([...qOrderA1].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+assert.notDeepEqual(qOrderA1, qOrderB);
 
 // Identity display mode
 assert.equal(resolveDisplayNameForLiveQuiz({ student_name: 'ด.ช.สมชาย ใจดี', nickname: 'แมวส้มสายฟ้า' }, 'nickname'), 'แมวส้มสายฟ้า');

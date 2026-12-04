@@ -53,6 +53,7 @@ export interface LiveQuizSettings {
   allowCustomNickname: boolean;
   showLeaderboardBetweenQuestions: boolean;
   shuffleChoices: boolean;
+  shuffleQuestions: boolean;
 }
 
 export interface LiveQuizPointBreakdown {
@@ -73,6 +74,7 @@ export const DEFAULT_LIVE_QUIZ_SETTINGS: LiveQuizSettings = {
   allowCustomNickname: true,
   showLeaderboardBetweenQuestions: true,
   shuffleChoices: false,
+  shuffleQuestions: false,
 };
 
 /** Normalizes and clamps partial/legacy live-quiz settings safely. */
@@ -117,6 +119,10 @@ export function resolveLiveQuizSettings(
       typeof raw?.shuffleChoices === 'boolean'
         ? raw.shuffleChoices
         : DEFAULT_LIVE_QUIZ_SETTINGS.shuffleChoices,
+    shuffleQuestions:
+      typeof raw?.shuffleQuestions === 'boolean'
+        ? raw.shuffleQuestions
+        : DEFAULT_LIVE_QUIZ_SETTINGS.shuffleQuestions,
   };
 }
 
@@ -178,6 +184,46 @@ export function getChoiceDisplayOrder(
   }
 
   const key = `${seed || 'classcare'}:${questionNumber}`;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  let state = hash >>> 0 || 1;
+  const nextRand = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 4294967296;
+  };
+
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    const tmp = order[i];
+    order[i] = order[j];
+    order[j] = tmp;
+  }
+  return order;
+}
+
+/**
+ * Returns deterministic per-student question index permutation `[origIdx0, origIdx1, ...]`
+ * so each Mobile Exam student gets their own question order that stays identical on reload/resume.
+ */
+export function getQuestionDisplayOrder(
+  pin: string,
+  studentIdentityKey: string,
+  questionCount: number,
+  shuffle: boolean,
+): number[] {
+  const safeCount = Math.max(0, Math.floor(questionCount));
+  const order = Array.from({ length: safeCount }, (_, i) => i);
+  if (!shuffle || safeCount <= 1) {
+    return order;
+  }
+
+  const key = `${pin || 'classcare'}:${studentIdentityKey || 'guest'}:questions`;
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) {
     hash ^= key.charCodeAt(i);

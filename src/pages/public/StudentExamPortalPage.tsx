@@ -46,6 +46,7 @@ import {
   getChoiceDisplayLabel,
   getChoiceDisplayOrder,
   getLiveQuizPublicState,
+  getQuestionDisplayOrder,
   isValidLiveQuizAvatar,
   joinOnlineExamByPin,
   normalizeAnswerText,
@@ -279,6 +280,33 @@ export function StudentExamPortalPage() {
         (s.student_code || '').toLowerCase().includes(q),
     );
   }, [joinData?.students, studentSearch]);
+
+  const studentIdentityKey = computeStudentIdentityKey(
+    effectiveStudentCode,
+    effectiveStudentName,
+  );
+  const rawQuestions = useMemo(
+    () => joinData?.session?.exam_payload?.questions || [],
+    [joinData?.session?.exam_payload?.questions],
+  );
+  const mobileQuestions = useMemo(() => {
+    if (joinData?.session?.mode !== 'mobile_exam' || !liveSettings.shuffleQuestions) {
+      return rawQuestions;
+    }
+    const order = getQuestionDisplayOrder(
+      activePin,
+      studentIdentityKey,
+      rawQuestions.length,
+      true,
+    );
+    return order.map((idx) => rawQuestions[idx]).filter(Boolean);
+  }, [
+    joinData?.session?.mode,
+    liveSettings.shuffleQuestions,
+    rawQuestions,
+    activePin,
+    studentIdentityKey,
+  ]);
 
   const buildCurrentProctorState = useCallback(
     (): SubmissionProctorState => ({
@@ -838,7 +866,6 @@ export function StudentExamPortalPage() {
       return;
     }
 
-    const questionsList = joinData?.session?.exam_payload?.questions || [];
     const triggerViolation = (eventType: ExamViolationEventType) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (zoomedImage || isSubmitConfirmOpen) return;
@@ -850,7 +877,8 @@ export function StudentExamPortalPage() {
         sessMode === 'live_quiz'
           ? liveState?.current_question_index ?? 0
           : currentIdx;
-      const activeQuestion = questionsList[qIdxNow];
+      const activeQuestion =
+        sessMode === 'live_quiz' ? rawQuestions[qIdxNow] : mobileQuestions[qIdxNow];
 
       void reportOnlineExamViolation({
         pin: activePin,
@@ -879,7 +907,8 @@ export function StudentExamPortalPage() {
             violationCount: res.violationCount,
             maxViolations: res.maxViolations,
             eventLabel: formatViolationEventLabel(eventType),
-            questionNumber: activeQuestion?.number ?? qIdxNow + 1,
+            questionNumber:
+              sessMode === 'mobile_exam' ? qIdxNow + 1 : activeQuestion?.number ?? qIdxNow + 1,
           });
           playLiveQuizSound('tick_urgent', studentSoundEnabled);
         }
@@ -912,7 +941,8 @@ export function StudentExamPortalPage() {
     hasEnteredRoom,
     submittedResult,
     joinData?.session?.mode,
-    joinData?.session?.exam_payload?.questions,
+    rawQuestions,
+    mobileQuestions,
     liveState?.status,
     liveState?.current_question_index,
     examSecurity.antiCheatEnabled,
@@ -1316,6 +1346,11 @@ export function StudentExamPortalPage() {
               {examSecurity.antiCheatEnabled ? (
                 <li className="text-rose-800">
                   <strong>ห้ามสลับหน้าจอ พับแอป หรือออกจากหน้าสอบ:</strong> ครั้งที่ 1 ระบบจะแจ้งเตือนและส่งประวัติให้คุณครู · ครั้งที่ 2 จะถูก <strong>ระงับสิทธิ์ทันที</strong> (ต้องให้คุณครูเปิดสิทธิ์ให้จึงจะทำต่อได้)
+                </li>
+              ) : null}
+              {sess.mode === 'mobile_exam' && liveSettings.shuffleQuestions ? (
+                <li>
+                  ข้อสอบชุดนี้เปิดระบบสุ่มสลับลำดับโจทย์แยกแต่ละคน (หากเน็ตหลุดแล้วกลับเข้ามาใหม่ ระบบจะคงลำดับเดิมของคุณไว้)
                 </li>
               ) : null}
               <li>
@@ -1905,11 +1940,11 @@ export function StudentExamPortalPage() {
   }
 
   // ==================== 5. MOBILE EXAM QUESTION-BY-QUESTION UI ====================
-  const activeQ = questions[currentIdx];
+  const activeQ = mobileQuestions[currentIdx];
   const activeKey = activeQ ? String(activeQ.number) : '';
   const activeAns = activeKey ? answers[activeKey] : undefined;
   const isFlagged = activeQ ? flagged.includes(activeQ.number) : false;
-  const answeredCount = questions.filter((q) => {
+  const answeredCount = mobileQuestions.filter((q) => {
     const val = answers[String(q.number)];
     return Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim());
   }).length;
@@ -1924,7 +1959,7 @@ export function StudentExamPortalPage() {
             <div className="min-w-0">
               <p className="truncate text-xs font-extrabold text-[#1f2924]">{sess.title}</p>
               <p className="text-[11px] font-semibold text-[#75827a]">
-                ข้อ {currentIdx + 1} จาก {questions.length} · ตอบแล้ว {answeredCount} ข้อ
+                ข้อ {currentIdx + 1} จาก {mobileQuestions.length} · ตอบแล้ว {answeredCount} ข้อ
               </p>
             </div>
           </div>
@@ -1975,7 +2010,7 @@ export function StudentExamPortalPage() {
           <div className="rounded-3xl border border-[#e5e8e1] bg-white p-5 shadow-2xs space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="rounded-full bg-[#e6f4ec] px-3 py-1 text-xs font-extrabold text-[#1c573d]">
-                ข้อ {activeQ.number} ({roundScoreTo2Decimals(activeQ.points)} คะแนน)
+                ข้อ {currentIdx + 1} ({roundScoreTo2Decimals(activeQ.points)} คะแนน)
               </span>
               <button
                 type="button"
@@ -1998,7 +2033,7 @@ export function StudentExamPortalPage() {
             </div>
 
             <h2 className="text-base font-extrabold leading-relaxed text-[#1f2924] sm:text-lg">
-              {activeQ.prompt || `คำถามข้อที่ ${activeQ.number}`}
+              {activeQ.prompt || `คำถามข้อที่ ${currentIdx + 1}`}
             </h2>
 
             {isSafeExamImageUrl(activeQ.imageUrl) ? (
@@ -2009,14 +2044,14 @@ export function StudentExamPortalPage() {
                     setZoomedImage({
                       src: activeQ.imageUrl!,
                       caption: activeQ.imageCaption,
-                      title: `ภาพประกอบข้อ ${activeQ.number}`,
+                      title: `ภาพประกอบข้อ ${currentIdx + 1}`,
                     })
                   }
                   className="group mx-auto flex max-w-full flex-col items-center"
                 >
                   <img
                     src={activeQ.imageUrl}
-                    alt={`ภาพประกอบข้อ ${activeQ.number}`}
+                    alt={`ภาพประกอบข้อ ${currentIdx + 1}`}
                     className="mx-auto block max-h-[320px] max-w-full rounded-xl border border-[#e3e9e0] bg-white object-contain shadow-2xs"
                   />
                   <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#4c5751] ring-1 ring-[#dce3d7]">
@@ -2035,7 +2070,7 @@ export function StudentExamPortalPage() {
             {(activeQ.type === 'single_choice' || activeQ.type === 'multiple_choice') && (
               <div className="space-y-2.5 pt-1">
                 {getChoiceDisplayOrder(
-                  activePin,
+                  `${activePin}:${studentIdentityKey}`,
                   activeQ.number,
                   (activeQ.choices || []).length,
                   liveSettings.shuffleChoices,
@@ -2109,10 +2144,10 @@ export function StudentExamPortalPage() {
             <span>ข้อก่อนหน้า</span>
           </button>
 
-          {currentIdx + 1 < questions.length ? (
+          {currentIdx + 1 < mobileQuestions.length ? (
             <button
               type="button"
-              onClick={() => setCurrentIdx((i) => Math.min(questions.length - 1, i + 1))}
+              onClick={() => setCurrentIdx((i) => Math.min(mobileQuestions.length - 1, i + 1))}
               className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1c342b] px-5 text-xs font-black text-white"
             >
               <span>ข้อถัดไป</span>
@@ -2123,7 +2158,7 @@ export function StudentExamPortalPage() {
               type="button"
               disabled={isSubmitting}
               onClick={() => {
-                if (answeredCount < questions.length || flagged.length > 0) {
+                if (answeredCount < mobileQuestions.length || flagged.length > 0) {
                   setIsSubmitConfirmOpen(true);
                 } else {
                   void handleSubmitMobileExam();
@@ -2132,7 +2167,7 @@ export function StudentExamPortalPage() {
               className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-[#2f7d5b] px-5 text-xs font-black text-white shadow-sm disabled:opacity-50"
             >
               <Send size={15} />
-              <span>{isSubmitting ? 'กำลังส่ง...' : `ส่งข้อสอบ (${answeredCount}/${questions.length})`}</span>
+              <span>{isSubmitting ? 'กำลังส่ง...' : `ส่งข้อสอบ (${answeredCount}/${mobileQuestions.length})`}</span>
             </button>
           )}
         </div>
@@ -2149,13 +2184,13 @@ export function StudentExamPortalPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-[#1f2924]">ภาพรวมข้อสอบ ({questions.length} ข้อ)</h3>
+              <h3 className="text-base font-black text-[#1f2924]">ภาพรวมข้อสอบ ({mobileQuestions.length} ข้อ)</h3>
               <button type="button" onClick={() => setIsNavigatorOpen(false)} className="rounded-lg p-1 text-slate-500">
                 <X size={18} />
               </button>
             </div>
             <div className="grid grid-cols-5 gap-2">
-              {questions.map((q, idx) => {
+              {mobileQuestions.map((q, idx) => {
                 const val = answers[String(q.number)];
                 const isAnswered = Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim());
                 const qFlagged = flagged.includes(q.number);
@@ -2177,7 +2212,7 @@ export function StudentExamPortalPage() {
                             : 'border-[#e5e8e1] bg-[#fafbf9] text-slate-600'
                     }`}
                   >
-                    {q.number}
+                    {idx + 1}
                     {qFlagged ? (
                       <Flag size={9} className="absolute right-1 top-1 fill-amber-500 text-amber-600" />
                     ) : null}
@@ -2192,7 +2227,7 @@ export function StudentExamPortalPage() {
                 disabled={isSubmitting}
                 onClick={() => {
                   setIsNavigatorOpen(false);
-                  if (answeredCount < questions.length || flagged.length > 0) {
+                  if (answeredCount < mobileQuestions.length || flagged.length > 0) {
                     setIsSubmitConfirmOpen(true);
                   } else {
                     void handleSubmitMobileExam();
@@ -2226,8 +2261,8 @@ export function StudentExamPortalPage() {
             <div>
               <h3 className="text-base font-extrabold text-[#1f2924]">ยืนยันการส่งข้อสอบหรือไม่?</h3>
               <p className="mt-1 text-xs font-medium text-[#75827a]">
-                {answeredCount < questions.length
-                  ? `คุณยังไม่ได้ตอบอีก ${questions.length - answeredCount} ข้อ`
+                {answeredCount < mobileQuestions.length
+                  ? `คุณยังไม่ได้ตอบอีก ${mobileQuestions.length - answeredCount} ข้อ`
                   : 'คุณตอบครบทุกข้อแล้ว'}
                 {flagged.length > 0 ? ` · ปักธงกลับมาทวนอยู่ ${flagged.length} ข้อ` : ''}
               </p>
