@@ -175,6 +175,9 @@ export function StudentExamPortalPage() {
   const closedSoundPlayedRef = useRef(false);
   const autoSubmittedRef = useRef(false);
   const lastViolationAtRef = useRef(0);
+  const enteredRoomAtRef = useRef(0);
+  const blurGraceTimerRef = useRef<number | null>(null);
+  const hiddenGraceTimerRef = useRef<number | null>(null);
   const syncTimerRef = useRef<number | null>(null);
 
   const handleSelectMascot = (mascot: MascotAvatarType) => {
@@ -373,6 +376,8 @@ export function StudentExamPortalPage() {
         streakRef.current = 0;
         autoSubmittedRef.current = false;
       }
+      enteredRoomAtRef.current = Date.now();
+      lastViolationAtRef.current = Date.now();
       setStatusNotice(
         res.resetAnswers
           ? 'คุณครูเปิดสิทธิ์ให้เริ่มทำข้อสอบใหม่แล้ว! กรุณาตั้งใจทำโดยไม่สลับหน้าจอ'
@@ -448,6 +453,8 @@ export function StudentExamPortalPage() {
       if (joinData.session.mode === 'live_quiz') {
         playLiveQuizSound('join', studentSoundEnabled);
       }
+      enteredRoomAtRef.current = Date.now();
+      lastViolationAtRef.current = Date.now();
       setHasEnteredRoom(true);
     } finally {
       setIsEnteringRoom(false);
@@ -857,6 +864,7 @@ export function StudentExamPortalPage() {
     if (
       !hasEnteredRoom ||
       submittedResult ||
+      Boolean(warningModalInfo) ||
       (sessMode === 'live_quiz' && liveState?.status === 'closed') ||
       !examSecurity.antiCheatEnabled ||
       proctorStatus === 'suspended' ||
@@ -868,9 +876,10 @@ export function StudentExamPortalPage() {
 
     const triggerViolation = (eventType: ExamViolationEventType) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (zoomedImage || isSubmitConfirmOpen) return;
+      if (warningModalInfo || zoomedImage || isSubmitConfirmOpen) return;
       const now = Date.now();
-      if (now - lastViolationAtRef.current < 1200) return;
+      if (now - enteredRoomAtRef.current < 3000) return;
+      if (now - lastViolationAtRef.current < 4000) return;
       lastViolationAtRef.current = now;
 
       const qIdxNow =
@@ -915,15 +924,47 @@ export function StudentExamPortalPage() {
       });
     };
 
+    const clearGraceTimers = () => {
+      if (hiddenGraceTimerRef.current !== null) {
+        window.clearTimeout(hiddenGraceTimerRef.current);
+        hiddenGraceTimerRef.current = null;
+      }
+      if (blurGraceTimerRef.current !== null) {
+        window.clearTimeout(blurGraceTimerRef.current);
+        blurGraceTimerRef.current = null;
+      }
+    };
+
     const onVisibilityChange = () => {
       if (document.hidden) {
-        triggerViolation('app_background');
+        if (hiddenGraceTimerRef.current !== null) {
+          window.clearTimeout(hiddenGraceTimerRef.current);
+        }
+        hiddenGraceTimerRef.current = window.setTimeout(() => {
+          hiddenGraceTimerRef.current = null;
+          if (document.hidden) {
+            triggerViolation('app_background');
+          }
+        }, 700);
+      } else if (hiddenGraceTimerRef.current !== null) {
+        window.clearTimeout(hiddenGraceTimerRef.current);
+        hiddenGraceTimerRef.current = null;
       }
     };
     const onBlur = () => {
-      if (!document.hidden) {
-        triggerViolation('window_blur');
+      if (document.hidden) return;
+      if (blurGraceTimerRef.current !== null) {
+        window.clearTimeout(blurGraceTimerRef.current);
       }
+      blurGraceTimerRef.current = window.setTimeout(() => {
+        blurGraceTimerRef.current = null;
+        if (!document.hidden && typeof document.hasFocus === 'function' && !document.hasFocus()) {
+          triggerViolation('window_blur');
+        }
+      }, 2000);
+    };
+    const onFocus = () => {
+      clearGraceTimers();
     };
     const onPageHide = () => {
       triggerViolation('page_leave');
@@ -931,15 +972,19 @@ export function StudentExamPortalPage() {
 
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', onPageHide);
     return () => {
+      clearGraceTimers();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', onPageHide);
     };
   }, [
     hasEnteredRoom,
     submittedResult,
+    warningModalInfo,
     joinData?.session?.mode,
     rawQuestions,
     mobileQuestions,
@@ -1863,7 +1908,10 @@ export function StudentExamPortalPage() {
               </p>
               <button
                 type="button"
-                onClick={() => setWarningModalInfo(null)}
+                onClick={() => {
+                  lastViolationAtRef.current = Date.now();
+                  setWarningModalInfo(null);
+                }}
                 className="h-10 w-full rounded-2xl bg-slate-900 text-xs font-black text-white hover:bg-slate-800"
               >
                 รับทราบและกลับเข้าสู่ควิซ
@@ -2317,7 +2365,10 @@ export function StudentExamPortalPage() {
             </p>
             <button
               type="button"
-              onClick={() => setWarningModalInfo(null)}
+              onClick={() => {
+                lastViolationAtRef.current = Date.now();
+                setWarningModalInfo(null);
+              }}
               className="h-10 w-full rounded-2xl bg-[#1c342b] text-xs font-black text-white hover:bg-[#2f7d5b]"
             >
               รับทราบและกลับเข้าทำข้อสอบ

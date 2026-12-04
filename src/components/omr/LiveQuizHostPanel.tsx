@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -46,6 +46,7 @@ import {
   buildDefaultQuestionsFromOmrConfig,
   createOnlineExamSession,
   fetchOnlineExamSubmissions,
+  fetchRecentOnlineExamSessions,
   formatThaiDateTimeShort,
   formatViolationEventLabel,
   getChoiceDisplayLabel,
@@ -63,8 +64,32 @@ import {
   type LiveQuizSettings,
   type OnlineExamMode,
   type OnlineExamSessionRecord,
+  type OnlineExamSessionSummary,
   type OnlineExamSubmissionRecord,
 } from '../../lib/hybridExamService';
+
+const ACTIVE_EXAM_PIN_STORAGE_PREFIX = 'classcare_active_exam_pin_v1:';
+
+function saveRememberedExamPin(workspaceId: string, pinCode: string) {
+  try {
+    window.sessionStorage.setItem(
+      `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`,
+      pinCode,
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadRememberedExamPin(workspaceId: string): string | null {
+  try {
+    return window.sessionStorage.getItem(
+      `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`,
+    );
+  } catch {
+    return null;
+  }
+}
 
 const MOBILE_TIME_LIMIT_PRESETS = [0, 15, 30, 45, 60] as const;
 
@@ -159,6 +184,8 @@ export function LiveQuizHostPanel({
 }: LiveQuizHostPanelProps) {
   const [launchMode, setLaunchMode] = useState<OnlineExamMode>(preferredMode);
   const [activeSession, setActiveSession] = useState<OnlineExamSessionRecord | null>(null);
+  const [recentSessions, setRecentSessions] = useState<OnlineExamSessionSummary[]>([]);
+  const [isLoadingSessions, setIsLoadingSessions] = useState(false);
   const [isLocalFallback, setIsLocalFallback] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -230,6 +257,50 @@ export function LiveQuizHostPanel({
   useEffect(() => {
     setLaunchMode(preferredMode);
   }, [preferredMode]);
+
+  const workspaceIdForSessions = session?.workspace?.id || '';
+  const isDemoWorkspace = Boolean(session && isDemoSession(session));
+
+  const refreshRecentSessions = useCallback(
+    async (autoRestoreIfEmpty = false) => {
+      setIsLoadingSessions(true);
+      try {
+        const list = await fetchRecentOnlineExamSessions({
+          workspaceId: workspaceIdForSessions,
+          isDemo: isDemoWorkspace,
+          limit: 15,
+        });
+        setRecentSessions(list);
+        if (autoRestoreIfEmpty) {
+          const savedPin = loadRememberedExamPin(workspaceIdForSessions);
+          const preferred =
+            (savedPin ? list.find((item) => item.pin_code === savedPin) : undefined) ||
+            list.find((item) => item.status !== 'closed') ||
+            list[0];
+          if (preferred) {
+            setActiveSession((prev) => prev ?? preferred);
+            setIsLocalFallback(Boolean(preferred.is_local_fallback));
+            saveRememberedExamPin(workspaceIdForSessions, preferred.pin_code);
+          }
+        }
+      } finally {
+        setIsLoadingSessions(false);
+      }
+    },
+    [workspaceIdForSessions, isDemoWorkspace],
+  );
+
+  useEffect(() => {
+    void refreshRecentSessions(true);
+  }, [refreshRecentSessions]);
+
+  const handleSelectRecentSession = (item: OnlineExamSessionSummary) => {
+    setActiveSession(item);
+    setIsLocalFallback(Boolean(item.is_local_fallback));
+    setLaunchMode(item.mode);
+    setSubmissions([]);
+    saveRememberedExamPin(workspaceIdForSessions, item.pin_code);
+  };
 
   const authoredQuestions = useMemo(
     () => buildDefaultQuestionsFromOmrConfig(config),
@@ -486,6 +557,8 @@ export function LiveQuizHostPanel({
         setActiveSession(res.session);
         setIsLocalFallback(Boolean(res.isLocalFallback));
         setSubmissions([]);
+        saveRememberedExamPin(workspaceIdForSessions, res.session.pin_code);
+        void refreshRecentSessions(false);
       } else {
         setToastMsg(res.error || 'ไม่สามารถเปิดห้องสอบได้');
       }
@@ -526,6 +599,7 @@ export function LiveQuizHostPanel({
             : `เปิดสิทธิ์ให้ ${sub.student_name} ทำข้อสอบต่อจากเดิมแล้ว`,
         );
         await handleManualRefreshSubmissions();
+        void refreshRecentSessions(false);
       } else {
         setToastMsg(res.error || 'ไม่สามารถปลดล็อกสิทธิ์ได้');
       }
@@ -629,6 +703,7 @@ export function LiveQuizHostPanel({
       currentQuestionIndex: patch.currentQuestionIndex,
       isLocalFallback,
     });
+    void refreshRecentSessions(false);
   };
 
   const handleQuickCreateAssessment = async () => {
@@ -1271,6 +1346,78 @@ export function LiveQuizHostPanel({
         </div>
       </div>
 
+      {recentSessions.length > 0 ? (
+        <div className="exam-bento-card p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-extrabold text-[#1f2924]">
+                ห้องสอบที่เปิดอยู่ / ล่าสุด ({recentSessions.length} ห้อง)
+              </h3>
+              <p className="text-[11px] font-medium text-[#75827a]">
+                กลับมาคุมสอบ ดูคะแนน หรือกดปลดล็อกสิทธิ์ให้นักเรียนต่อได้ทันทีแม้ออกจากหน้านี้ไปแล้ว
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isLoadingSessions}
+              onClick={() => void refreshRecentSessions(false)}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-[#dce3d7] bg-[#fafbf9] px-3 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee] disabled:opacity-50"
+            >
+              <RefreshCw size={12} className={isLoadingSessions ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>รีเฟรช</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {recentSessions.map((item) => {
+              const isSelected = activeSession?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectRecentSession(item)}
+                  className={`flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-2 text-left text-xs transition ${
+                    isSelected
+                      ? 'border-[#2f7d5b] bg-[#eaf5ef] ring-2 ring-[#2f7d5b]/20'
+                      : 'border-[#e5e8e1] bg-[#fafbf9] hover:border-[#bfe0cd] hover:bg-white'
+                  }`}
+                >
+                  <span className="font-mono text-xs font-black tracking-wider text-[#1c342b]">
+                    {item.pin_code}
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#4c5751] ring-1 ring-[#e5e8e1]">
+                    {item.mode === 'live_quiz' ? 'ควิซสด' : 'สอบมือถือ'}
+                  </span>
+                  <span className="max-w-[140px] truncate font-bold text-[#1f2924]">
+                    {item.title}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      item.status === 'closed'
+                        ? 'bg-slate-200/80 text-slate-700'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {item.status === 'closed' ? 'ปิดแล้ว' : 'กำลังเปิด'}
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#5c6861]">
+                    {item.participant_count} คน
+                  </span>
+                  {item.suspended_count > 0 ? (
+                    <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white animate-pulse">
+                      ระงับ {item.suspended_count} คน
+                    </span>
+                  ) : item.warned_count > 0 ? (
+                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
+                      เตือน {item.warned_count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {toastMsg ? (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-900">
           <span>{toastMsg}</span>
@@ -1812,7 +1959,7 @@ export function LiveQuizHostPanel({
                   <ExternalLink size={14} aria-hidden="true" />
                   <span>เปิดหน้าจอสอบฝั่งนักเรียน (ทดสอบ)</span>
                 </a>
-                {activeSession.status !== 'closed' && (
+                {activeSession.status !== 'closed' ? (
                   <button
                     type="button"
                     onClick={() => void handleUpdateState({ status: 'closed' })}
@@ -1820,6 +1967,15 @@ export function LiveQuizHostPanel({
                   >
                     <StopCircle size={14} aria-hidden="true" />
                     <span>ปิดรับคำตอบ</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateState({ status: 'active' })}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full border border-emerald-300 bg-[#eaf5ef] text-xs font-extrabold text-[#1c573d] hover:bg-[#d8eee1]"
+                  >
+                    <Play size={14} aria-hidden="true" />
+                    <span>เปิดรับคำตอบอีกครั้ง</span>
                   </button>
                 )}
               </div>
@@ -1873,9 +2029,20 @@ export function LiveQuizHostPanel({
                             </td>
                             <td className="py-2.5 text-right">
                               {sub.proctor_status === 'suspended' ? (
-                                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-black text-rose-700">
-                                  ถูกระงับสิทธิ์ ({sub.violation_count || activeMaxViolations}/{activeMaxViolations})
-                                </span>
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-black text-rose-700">
+                                    ถูกระงับสิทธิ์ ({sub.violation_count || activeMaxViolations}/{activeMaxViolations})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={busyProctorSubId === sub.id}
+                                    onClick={() => void handleUnlockStudent(sub, false)}
+                                    className="inline-flex items-center gap-1 rounded-full bg-[#2f7d5b] px-2.5 py-0.5 text-[10px] font-extrabold text-white hover:brightness-105 disabled:opacity-50"
+                                  >
+                                    <Unlock size={10} aria-hidden="true" />
+                                    <span>เปิดสิทธิ์</span>
+                                  </button>
+                                </div>
                               ) : sub.proctor_status === 'warned' && !sub.submitted_at ? (
                                 <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-800">
                                   เตือน ({sub.violation_count || 1}/{activeMaxViolations})

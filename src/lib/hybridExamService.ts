@@ -141,6 +141,13 @@ export interface OnlineExamSessionRecord {
   created_at: string;
 }
 
+export interface OnlineExamSessionSummary extends OnlineExamSessionRecord {
+  participant_count: number;
+  suspended_count: number;
+  warned_count: number;
+  is_local_fallback?: boolean;
+}
+
 export interface OnlineExamSubmissionRecord {
   id: string;
   workspace_id: string;
@@ -956,6 +963,122 @@ function normalizeSubmissionRecord(
     teacher_note: proctor.teacherNote ?? noteFromLogs,
     synced_behavior_record_id: proctor.syncedBehaviorRecordId ?? syncedFromLogs,
   };
+}
+
+/** Fetches recent exam/quiz sessions for the workspace so teachers can resume or unlock students anytime. */
+export async function fetchRecentOnlineExamSessions(params: {
+  workspaceId: string;
+  isDemo?: boolean;
+  limit?: number;
+}): Promise<OnlineExamSessionSummary[]> {
+  const limit = Math.max(1, Math.min(30, params.limit ?? 15));
+
+  const readLocalSummaries = (): OnlineExamSessionSummary[] => {
+    const localSessions = Object.values(readLocalSessions());
+    const localSubsMap = readLocalSubmissions();
+    return localSessions
+      .filter((s) => !params.workspaceId || s.workspace_id === params.workspaceId || s.workspace_id === 'demo')
+      .map((s) => {
+        const subs = localSubsMap[s.pin_code] || [];
+        let suspendedCount = 0;
+        let warnedCount = 0;
+        for (const sub of subs) {
+          const st = extractSubmissionProctorState(sub).status;
+          if (st === 'suspended') suspendedCount += 1;
+          else if (st === 'warned') warnedCount += 1;
+        }
+        return {
+          ...s,
+          participant_count: subs.length,
+          suspended_count: suspendedCount,
+          warned_count: warnedCount,
+          is_local_fallback: true,
+        };
+      })
+      .sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0))
+      .slice(0, limit);
+  };
+
+  if (params.isDemo || !supabase || !params.workspaceId) {
+    return readLocalSummaries();
+  }
+
+  let { data, error } = await supabase
+    .from('online_exam_sessions')
+    .select(
+      'id, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, available_from, available_until, anti_cheat_enabled, max_violations, created_at',
+    )
+    .eq('workspace_id', params.workspaceId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error && isMissingSchemaFeature(error)) {
+    const legacyRes = await supabase
+      .from('online_exam_sessions')
+      .select(
+        'id, workspace_id, classroom_id, assessment_id, pin_code, mode, status, current_question_index, title, subject_name, exam_payload, time_limit_minutes, show_score_immediately, created_at',
+      )
+      .eq('workspace_id', params.workspaceId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    data = legacyRes.data as typeof data;
+    error = legacyRes.error;
+  }
+
+  if (error || !data) {
+    return shouldFallbackToLocal(error) ? readLocalSummaries() : [];
+  }
+
+  const sessions = data as OnlineExamSessionRecord[];
+  const sessionIds = sessions.map((s) => s.id);
+  const statsBySession = new Map<string, { count: number; suspended: number; warned: number }>();
+
+  if (sessionIds.length > 0) {
+    let { data: subRows, error: subErr } = await supabase
+      .from('online_exam_submissions')
+      .select('id, session_id, answers, proctor_status, violation_count, unlock_count')
+      .eq('workspace_id', params.workspaceId)
+      .in('session_id', sessionIds);
+
+    if (subErr && isMissingSchemaFeature(subErr)) {
+      const legacySubRes = await supabase
+        .from('online_exam_submissions')
+        .select('id, session_id, answers')
+        .eq('workspace_id', params.workspaceId)
+        .in('session_id', sessionIds);
+      subRows = legacySubRes.data as typeof subRows;
+      subErr = legacySubRes.error;
+    }
+
+    if (!subErr && Array.isArray(subRows)) {
+      for (const row of subRows as Array<{
+        id: string;
+        session_id: string;
+        answers?: Record<string, unknown> | null;
+        proctor_status?: string | null;
+        violation_count?: number | null;
+        unlock_count?: number | null;
+      }>) {
+        const cur = statsBySession.get(row.session_id) || { count: 0, suspended: 0, warned: 0 };
+        cur.count += 1;
+        const st = extractSubmissionProctorState(row).status;
+        if (st === 'suspended') cur.suspended += 1;
+        else if (st === 'warned') cur.warned += 1;
+        statsBySession.set(row.session_id, cur);
+      }
+    }
+  }
+
+  return sessions.map((sess) => {
+    const stats = statsBySession.get(sess.id) || { count: 0, suspended: 0, warned: 0 };
+    return {
+      ...sess,
+      participant_count: stats.count,
+      suspended_count: stats.suspended,
+      warned_count: stats.warned,
+      is_local_fallback: false,
+    };
+  });
 }
 
 export async function fetchOnlineExamSubmissions(params: {
