@@ -292,6 +292,12 @@ declare
   v_identity_key text;
   v_submission_id uuid;
   v_existing_proctor_status text;
+  v_existing_answers jsonb := '{}'::jsonb;
+  v_raw_last_q text;
+  v_last_q_idx integer := null;
+  v_old_proctor jsonb := '{}'::jsonb;
+  v_new_proctor jsonb := null;
+  v_final_answers jsonb := coalesce(p_answers, '{}'::jsonb);
   v_leaderboard jsonb := '[]'::jsonb;
 begin
   if v_safe_name = '' then
@@ -330,8 +336,8 @@ begin
 
   v_identity_key := lower(trim(coalesce(v_safe_code, v_safe_name)));
 
-  select id, proctor_status
-  into v_submission_id, v_existing_proctor_status
+  select id, proctor_status, answers
+  into v_submission_id, v_existing_proctor_status, v_existing_answers
   from public.online_exam_submissions
   where session_id = v_session.id
     and lower(trim(coalesce(nullif(student_code, ''), student_name))) = v_identity_key
@@ -339,6 +345,36 @@ begin
 
   if v_existing_proctor_status = 'suspended' then
     raise exception 'exam_submission_suspended';
+  end if;
+
+  v_raw_last_q := p_answers -> '__proctor' ->> 'lastQuestionIndex';
+  if v_raw_last_q ~ '^\d+$' then
+    v_last_q_idx := greatest(0, v_raw_last_q::integer);
+  end if;
+
+  v_old_proctor := case
+    when jsonb_typeof(coalesce(v_existing_answers -> '__proctor', 'null'::jsonb)) = 'object'
+      then v_existing_answers -> '__proctor'
+    else '{}'::jsonb
+  end;
+  v_new_proctor := case
+    when jsonb_typeof(coalesce(v_final_answers -> '__proctor', 'null'::jsonb)) = 'object'
+      then v_final_answers -> '__proctor'
+    else null
+  end;
+
+  if v_new_proctor is not null then
+    if nullif(trim(coalesce(v_new_proctor ->> 'teacherNote', '')), '') is null
+       and nullif(trim(coalesce(v_old_proctor ->> 'teacherNote', '')), '') is not null then
+      v_new_proctor := v_new_proctor || jsonb_build_object('teacherNote', v_old_proctor -> 'teacherNote');
+    end if;
+    if nullif(trim(coalesce(v_new_proctor ->> 'syncedBehaviorRecordId', '')), '') is null
+       and nullif(trim(coalesce(v_old_proctor ->> 'syncedBehaviorRecordId', '')), '') is not null then
+      v_new_proctor := v_new_proctor || jsonb_build_object('syncedBehaviorRecordId', v_old_proctor -> 'syncedBehaviorRecordId');
+    end if;
+    v_final_answers := v_final_answers || jsonb_build_object('__proctor', v_new_proctor);
+  elsif v_old_proctor <> '{}'::jsonb then
+    v_final_answers := v_final_answers || jsonb_build_object('__proctor', v_old_proctor);
   end if;
 
   v_keys := coalesce(v_session.answer_key_payload, '{}'::jsonb);
@@ -430,6 +466,7 @@ begin
       score,
       max_score,
       live_points,
+      last_question_index,
       started_at,
       last_heartbeat_at,
       submitted_at
@@ -441,11 +478,12 @@ begin
       v_safe_code,
       v_safe_name,
       nullif(trim(coalesce(p_nickname, '')), ''),
-      coalesce(p_answers, '{}'::jsonb),
+      v_final_answers,
       coalesce(p_flagged, '[]'::jsonb),
       v_score,
       v_max_score,
       greatest(0, coalesce(p_live_points, 0)),
+      coalesce(v_last_q_idx, 0),
       now(),
       now(),
       case when p_finalize then now() else null end
@@ -457,11 +495,12 @@ begin
       student_id = coalesce(v_safe_student_id, student_id),
       student_name = v_safe_name,
       nickname = coalesce(nullif(trim(coalesce(p_nickname, '')), ''), nickname),
-      answers = coalesce(p_answers, '{}'::jsonb),
+      answers = v_final_answers,
       flagged_questions = coalesce(p_flagged, '[]'::jsonb),
       score = v_score,
       max_score = v_max_score,
       live_points = greatest(live_points, greatest(0, coalesce(p_live_points, 0))),
+      last_question_index = coalesce(v_last_q_idx, last_question_index),
       started_at = coalesce(started_at, now()),
       last_heartbeat_at = now(),
       submitted_at = case when p_finalize then coalesce(submitted_at, now()) else submitted_at end
@@ -836,6 +875,10 @@ begin
     'violation_count', coalesce(v_sub.violation_count, 0),
     'unlock_count', coalesce(v_sub.unlock_count, 0),
     'unlocked_at', v_sub.unlocked_at,
+    'reset_answers', case
+      when lower(coalesce(v_sub.answers -> '__proctor' ->> 'resetAnswers', '')) = 'true' then true
+      else false
+    end,
     'session_status', v_session.status,
     'schedule_status', v_schedule_status,
     'server_now', v_now
@@ -863,6 +906,8 @@ declare
   v_sub public.online_exam_submissions%rowtype;
   v_note text := nullif(trim(coalesce(p_teacher_note, '')), '');
   v_avatar jsonb;
+  v_next_unlock integer := 1;
+  v_unlock_proctor jsonb;
 begin
   if not (
     public.is_superadmin()
@@ -884,18 +929,41 @@ begin
   end if;
 
   v_avatar := v_sub.answers -> '__avatar';
+  v_next_unlock := coalesce(v_sub.unlock_count, 0) + 1;
+  v_unlock_proctor := jsonb_build_object(
+    'status', 'active',
+    'violationCount', 0,
+    'unlockCount', v_next_unlock,
+    'unlockedAt', now(),
+    'resetAnswers', coalesce(p_reset_answers, false)
+  );
 
   update public.online_exam_submissions
   set
     proctor_status = 'active',
     violation_count = 0,
-    unlock_count = coalesce(unlock_count, 0) + 1,
+    unlock_count = v_next_unlock,
     unlocked_at = now(),
     unlocked_by = auth.uid(),
     answers = case
       when p_reset_answers then
-        case when v_avatar is not null then jsonb_build_object('__avatar', v_avatar) else '{}'::jsonb end
-      else answers
+        case
+          when v_avatar is not null then
+            jsonb_build_object('__avatar', v_avatar, '__proctor', v_unlock_proctor)
+          else
+            jsonb_build_object('__proctor', v_unlock_proctor)
+        end
+      else
+        coalesce(answers, '{}'::jsonb) || jsonb_build_object(
+          '__proctor',
+          (
+            case
+              when jsonb_typeof(coalesce(answers -> '__proctor', 'null'::jsonb)) = 'object'
+                then answers -> '__proctor'
+              else '{}'::jsonb
+            end
+          ) || v_unlock_proctor
+        )
     end,
     flagged_questions = case when p_reset_answers then '[]'::jsonb else flagged_questions end,
     score = case when p_reset_answers then 0 else score end,

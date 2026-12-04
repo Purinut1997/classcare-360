@@ -132,6 +132,7 @@ export function StudentExamPortalPage() {
   const [proctorStatus, setProctorStatus] = useState<ExamProctorStatus>('active');
   const [violationCount, setViolationCount] = useState(0);
   const [unlockCount, setUnlockCount] = useState(0);
+  const [proctorUnlockedAt, setProctorUnlockedAt] = useState<string | null>(null);
   const [proctorLogs, setProctorLogs] = useState<ExamProctorLogEntry[]>([]);
   const [roomClosedReason, setRoomClosedReason] = useState<ExamScheduleStatus | null>(null);
   const [warningModalInfo, setWarningModalInfo] = useState<{
@@ -284,7 +285,7 @@ export function StudentExamPortalPage() {
       status: proctorStatus,
       violationCount,
       unlockCount,
-      unlockedAt: null,
+      unlockedAt: proctorUnlockedAt,
       startedAt: examStartedAt,
       lastQuestionIndex:
         joinData?.session?.mode === 'live_quiz'
@@ -298,6 +299,7 @@ export function StudentExamPortalPage() {
       proctorStatus,
       violationCount,
       unlockCount,
+      proctorUnlockedAt,
       examStartedAt,
       joinData?.session?.mode,
       liveState?.current_question_index,
@@ -306,8 +308,74 @@ export function StudentExamPortalPage() {
     ],
   );
 
+  const applyTeacherUnlockResume = useCallback(
+    async (res: {
+      unlockCount: number;
+      unlockedAt: string | null;
+      resetAnswers?: boolean;
+    }) => {
+      if (!activePin || !effectiveStudentName) return;
+      const resumed = await resumeOrStartOnlineExamAttempt({
+        pin: activePin,
+        studentName: effectiveStudentName,
+        studentCode: effectiveStudentCode || null,
+        studentId: selectedRosterStudent?.id || null,
+        nickname: effectiveNickname,
+        avatar: selectedMascot,
+        sessionSecurity: examSecurity,
+        unlockOverride: {
+          unlockCount: res.unlockCount,
+          unlockedAt: res.unlockedAt,
+          resetAnswers: res.resetAnswers,
+        },
+      });
+      setProctorStatus('active');
+      setViolationCount(resumed.violationCount);
+      setUnlockCount(resumed.unlockCount);
+      setProctorUnlockedAt(resumed.unlockedAt);
+      setProctorLogs(resumed.proctorLogs);
+      setWarningModalInfo(null);
+      setAnswers(resumed.answers);
+      setFlagged(resumed.flaggedQuestions);
+      setLivePoints(resumed.livePoints);
+      setExamStartedAt(resumed.startedAt);
+      if (res.resetAnswers) {
+        setCurrentIdx(0);
+        awardedKeysRef.current.clear();
+        streakRef.current = 0;
+        autoSubmittedRef.current = false;
+      }
+      setStatusNotice(
+        res.resetAnswers
+          ? 'คุณครูเปิดสิทธิ์ให้เริ่มทำข้อสอบใหม่แล้ว! กรุณาตั้งใจทำโดยไม่สลับหน้าจอ'
+          : 'คุณครูเปิดสิทธิ์ให้เข้าสอบต่อแล้ว! กรุณาตั้งใจทำต่อโดยไม่สลับหน้าจอ',
+      );
+      window.setTimeout(() => setStatusNotice(null), 5000);
+    },
+    [
+      activePin,
+      effectiveStudentName,
+      effectiveStudentCode,
+      selectedRosterStudent?.id,
+      effectiveNickname,
+      selectedMascot,
+      examSecurity,
+    ],
+  );
+
   const handleEnterExamRoom = async () => {
     if (!effectiveStudentName || !activePin || !joinData?.session || !hasAcceptedRules) return;
+    const evalNow = evaluateExamScheduleWindow({
+      status: joinData.session.status,
+      availableFrom: examSecurity.availableFrom,
+      availableUntil: examSecurity.availableUntil,
+      nowMs: Date.now(),
+    });
+    if (!evalNow.allowed) {
+      setScheduleClockMs(Date.now());
+      return;
+    }
+
     setIsEnteringRoom(true);
     closedSoundPlayedRef.current = false;
     autoSubmittedRef.current = false;
@@ -322,6 +390,11 @@ export function StudentExamPortalPage() {
         sessionSecurity: examSecurity,
       });
 
+      if (resumed.blockedStatus) {
+        void handleJoinPin(activePin);
+        return;
+      }
+
       setAnswers(resumed.answers);
       setFlagged(resumed.flaggedQuestions);
       setLivePoints(resumed.livePoints);
@@ -329,6 +402,7 @@ export function StudentExamPortalPage() {
       setProctorStatus(resumed.proctorStatus);
       setViolationCount(resumed.violationCount);
       setUnlockCount(resumed.unlockCount);
+      setProctorUnlockedAt(resumed.unlockedAt);
       setProctorLogs(resumed.proctorLogs);
       if (joinData.session.mode === 'mobile_exam' && resumed.lastQuestionIndex > 0) {
         const maxIdx = Math.max(0, (joinData.session.exam_payload.questions?.length || 1) - 1);
@@ -862,7 +936,15 @@ export function StudentExamPortalPage() {
   // Poll teacher unlock & session status while suspended or periodically during active exam
   useEffect(() => {
     if (!hasEnteredRoom || submittedResult || !activePin || !effectiveStudentName) return;
-    if (proctorStatus !== 'suspended' && joinData?.session?.mode !== 'mobile_exam') return;
+    const isLiveQuizWithSchedule =
+      joinData?.session?.mode === 'live_quiz' && Boolean(examSecurity.availableUntil);
+    if (
+      proctorStatus !== 'suspended' &&
+      joinData?.session?.mode !== 'mobile_exam' &&
+      !isLiveQuizWithSchedule
+    ) {
+      return;
+    }
 
     const pollIntervalMs = proctorStatus === 'suspended' ? 3000 : 10000;
     const refreshProctor = async () => {
@@ -878,25 +960,7 @@ export function StudentExamPortalPage() {
         setRoomClosedReason('expired');
       }
       if (proctorStatus === 'suspended' && res.proctorStatus === 'active') {
-        setProctorStatus('active');
-        setViolationCount(res.violationCount);
-        setUnlockCount(res.unlockCount);
-        setWarningModalInfo(null);
-        const resumed = await resumeOrStartOnlineExamAttempt({
-          pin: activePin,
-          studentName: effectiveStudentName,
-          studentCode: effectiveStudentCode || null,
-          studentId: selectedRosterStudent?.id || null,
-          nickname: effectiveNickname,
-          avatar: selectedMascot,
-          sessionSecurity: examSecurity,
-        });
-        setAnswers(resumed.answers);
-        setFlagged(resumed.flaggedQuestions);
-        setLivePoints(resumed.livePoints);
-        setExamStartedAt(resumed.startedAt);
-        setStatusNotice('คุณครูเปิดสิทธิ์ให้เข้าสอบต่อแล้ว! กรุณาตั้งใจทำต่อโดยไม่สลับหน้าจอ');
-        window.setTimeout(() => setStatusNotice(null), 5000);
+        await applyTeacherUnlockResume(res);
       }
     };
 
@@ -910,10 +974,8 @@ export function StudentExamPortalPage() {
     effectiveStudentCode,
     proctorStatus,
     joinData?.session?.mode,
-    selectedRosterStudent?.id,
-    effectiveNickname,
-    selectedMascot,
-    examSecurity,
+    examSecurity.availableUntil,
+    applyTeacherUnlockResume,
   ]);
 
   // ==================== 1. JOIN BY PIN SCREEN ====================
@@ -979,25 +1041,7 @@ export function StudentExamPortalPage() {
       studentCode: effectiveStudentCode || null,
     });
     if (res.proctorStatus === 'active') {
-      setProctorStatus('active');
-      setViolationCount(res.violationCount);
-      setUnlockCount(res.unlockCount);
-      setWarningModalInfo(null);
-      const resumed = await resumeOrStartOnlineExamAttempt({
-        pin: activePin,
-        studentName: effectiveStudentName,
-        studentCode: effectiveStudentCode || null,
-        studentId: selectedRosterStudent?.id || null,
-        nickname: effectiveNickname,
-        avatar: selectedMascot,
-        sessionSecurity: examSecurity,
-      });
-      setAnswers(resumed.answers);
-      setFlagged(resumed.flaggedQuestions);
-      setLivePoints(resumed.livePoints);
-      setExamStartedAt(resumed.startedAt);
-      setStatusNotice('คุณครูเปิดสิทธิ์ให้เข้าสอบต่อแล้ว!');
-      window.setTimeout(() => setStatusNotice(null), 5000);
+      await applyTeacherUnlockResume(res);
     } else {
       setStatusNotice('ยังไม่พบการเปิดสิทธิ์จากคุณครู กรุณาแจ้งคุณครูและลองใหม่อีกครั้ง');
       window.setTimeout(() => setStatusNotice(null), 4000);
@@ -1368,8 +1412,11 @@ export function StudentExamPortalPage() {
   if (
     hasEnteredRoom &&
     !submittedResult &&
-    sess.mode === 'mobile_exam' &&
-    (roomClosedReason === 'closed' || roomClosedReason === 'expired')
+    ((sess.mode === 'mobile_exam' &&
+      (roomClosedReason === 'closed' || roomClosedReason === 'expired')) ||
+      (sess.mode === 'live_quiz' &&
+        liveState?.status !== 'closed' &&
+        roomClosedReason === 'expired'))
   ) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f6f8f5] p-4">

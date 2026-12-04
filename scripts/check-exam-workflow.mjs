@@ -182,6 +182,33 @@ const noisyAnswers = withProctorMetadata(
 assert.deepEqual(stripInternalAnswerMeta(noisyAnswers), { '1': 'A' });
 assert.equal(extractSubmissionProctorState({ answers: noisyAnswers }).status, 'suspended');
 assert.equal(extractSubmissionProctorState({ answers: noisyAnswers }).violationCount, 2);
+
+const unlockedAnswers = withProctorMetadata(
+  { '1': 'A' },
+  {
+    status: 'warned',
+    violationCount: 1,
+    unlockCount: 0,
+    unlockedAt: null,
+    startedAt: '2026-12-04T09:50:00.000Z',
+    lastQuestionIndex: 1,
+    teacherNote: 'ตักเตือนครั้งที่ 1',
+    syncedBehaviorRecordId: 'beh-123',
+    logs: [],
+  },
+);
+const unlockedState = extractSubmissionProctorState({
+  answers: unlockedAnswers,
+  proctor_status: 'active',
+  violation_count: 0,
+  unlock_count: 1,
+  unlocked_at: '2026-12-04T10:02:00.000Z',
+});
+assert.equal(unlockedState.status, 'active');
+assert.equal(unlockedState.unlockCount, 1);
+assert.equal(unlockedState.teacherNote, 'ตักเตือนครั้งที่ 1');
+assert.equal(unlockedState.syncedBehaviorRecordId, 'beh-123');
+
 assert.deepEqual(
   mergeResumeAnswers({ '1': 'A', __avatar: 'bear' }, { '2': 'B', __proctor: '{}' }),
   { '1': 'A', '2': 'B' },

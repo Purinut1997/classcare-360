@@ -581,6 +581,10 @@ export function LiveQuizHostPanel({
     }
   };
 
+  const activeMaxViolations =
+    activeSession?.max_violations ??
+    activeSession?.exam_payload?.examSecurity?.maxViolations ??
+    2;
   const suspendedSubmissions = useMemo(
     () => submissions.filter((s) => s.proctor_status === 'suspended'),
     [submissions],
@@ -660,23 +664,32 @@ export function LiveQuizHostPanel({
       targetAssessmentId = created;
     }
 
-    const matched = submissions
-      .filter((s) => Boolean(s.student_id))
-      .map((s) => ({
-        studentId: s.student_id!,
-        score: computeEffectiveExamScore(
-          Number(s.score || 0),
-          Number(s.max_score || 0),
-          config.scaledMaxScore,
-        ).totalScore,
-        note:
-          activeSession.mode === 'live_quiz'
-            ? `ควิซสด PIN ${activeSession.pin_code}`
-            : `สอบออนไลน์ PIN ${activeSession.pin_code}`,
-      }));
+    const eligibleSubs = submissions.filter(
+      (s) =>
+        Boolean(s.student_id) &&
+        s.proctor_status !== 'suspended' &&
+        (activeSession.mode === 'live_quiz' ||
+          Boolean(s.submitted_at) ||
+          activeSession.status === 'closed'),
+    );
+
+    const matched = eligibleSubs.map((s) => ({
+      studentId: s.student_id!,
+      score: computeEffectiveExamScore(
+        Number(s.score || 0),
+        Number(s.max_score || 0),
+        config.scaledMaxScore,
+      ).totalScore,
+      note:
+        activeSession.mode === 'live_quiz'
+          ? `ควิซสด PIN ${activeSession.pin_code}`
+          : `สอบออนไลน์ PIN ${activeSession.pin_code}`,
+    }));
 
     if (matched.length === 0) {
-      setToastMsg('ยังไม่มีผู้ส่งที่จับคู่รายชื่อในห้องเรียนนี้ (ผู้สอบแบบพิมพ์ชื่อเองยังไม่ลงสมุดคะแนนอัตโนมัติ)');
+      setToastMsg(
+        'ยังไม่มีผู้เข้าสอบที่พร้อมนำคะแนนลงสมุดคะแนน (ต้องจับคู่รายชื่อห้อง ไม่ถูกระงับสิทธิ์ และส่งคำตอบหรือปิดห้องแล้ว)',
+      );
       return;
     }
 
@@ -684,7 +697,8 @@ export function LiveQuizHostPanel({
     try {
       const ok = await onBatchSaveScores(matched, targetAssessmentId);
       if (ok) {
-        const syncedIds = submissions.filter((s) => Boolean(s.student_id)).map((s) => s.id);
+        const syncedIds = eligibleSubs.map((s) => s.id);
+        const syncedIdSet = new Set(syncedIds);
         await markSubmissionsSynced({
           workspaceId: session?.workspace?.id || '',
           sessionId: activeSession.id,
@@ -693,7 +707,7 @@ export function LiveQuizHostPanel({
           isLocalFallback,
         });
         setSubmissions((prev) =>
-          prev.map((s) => (s.student_id ? { ...s, synced_to_gradebook: true } : s)),
+          prev.map((s) => (syncedIdSet.has(s.id) ? { ...s, synced_to_gradebook: true } : s)),
         );
         setToastMsg(`บันทึกคะแนนนักเรียน ${matched.length} คนลงสมุดคะแนนเรียบร้อยแล้ว!`);
       }
@@ -1277,24 +1291,31 @@ export function LiveQuizHostPanel({
                     ปิด {formatThaiDateTimeShort(activeSession.available_until || activeSession.exam_payload?.examSecurity?.availableUntil)}
                   </span>
                 ) : null}
-                {(suspendedSubmissions.length > 0 || warnedSubmissions.length > 0) && (
+                {(activeSession.anti_cheat_enabled ??
+                  activeSession.exam_payload?.examSecurity?.antiCheatEnabled ??
+                  true) ? (
                   <button
                     type="button"
                     onClick={() => setProctorPanelOpen((v) => !v)}
                     className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-black transition ${
                       suspendedSubmissions.length > 0
                         ? 'bg-rose-500 text-white shadow-sm animate-pulse'
-                        : 'bg-amber-400 text-slate-950'
+                        : warnedSubmissions.length > 0
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-white/15 text-indigo-100 hover:bg-white/25'
                     }`}
+                    title="เปิด/ปิดแผงติดตามพฤติกรรมและเปิดสิทธิ์สอบต่อ"
                   >
                     <ShieldAlert size={13} aria-hidden="true" />
                     <span>
                       {suspendedSubmissions.length > 0
-                        ? `ถูกระงับ ${suspendedSubmissions.length} คน`
-                        : `เตือนแล้ว ${warnedSubmissions.length} คน`}
+                        ? `คุมสอบ · ระงับ ${suspendedSubmissions.length}`
+                        : warnedSubmissions.length > 0
+                          ? `คุมสอบ · เตือน ${warnedSubmissions.length}`
+                          : 'คุมสอบ'}
                     </span>
                   </button>
-                )}
+                ) : null}
                 <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-indigo-100">
                   {activeLiveSettings.secondsPerQuestion > 0
                     ? `${activeLiveSettings.secondsPerQuestion} วิ/ข้อ`
@@ -1781,7 +1802,8 @@ export function LiveQuizHostPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-base font-extrabold text-[#1f2924]">
-                      นักเรียนที่ส่งคำตอบแล้ว ({submissions.length} คน)
+                      ผู้เข้าสอบ ({submissions.length} คน · ส่งแล้ว{' '}
+                      {submissions.filter((s) => Boolean(s.submitted_at)).length} คน)
                     </h3>
                     <p className="text-xs font-medium text-[#75827a]">
                       อัปเดตผลคะแนนอัตโนมัติทันทีที่นักเรียนกดส่งบนมือถือ
@@ -1823,11 +1845,11 @@ export function LiveQuizHostPanel({
                             <td className="py-2.5 text-right">
                               {sub.proctor_status === 'suspended' ? (
                                 <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-black text-rose-700">
-                                  ถูกระงับสิทธิ์ ({sub.violation_count || 2}/2)
+                                  ถูกระงับสิทธิ์ ({sub.violation_count || activeMaxViolations}/{activeMaxViolations})
                                 </span>
                               ) : sub.proctor_status === 'warned' && !sub.submitted_at ? (
                                 <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-800">
-                                  เตือน ({sub.violation_count || 1}/2)
+                                  เตือน ({sub.violation_count || 1}/{activeMaxViolations})
                                 </span>
                               ) : sub.synced_to_gradebook ? (
                                 <span className="rounded-full bg-[#e6f4ec] px-2.5 py-0.5 text-[10px] font-bold text-[#1c573d]">
@@ -1956,9 +1978,9 @@ export function LiveQuizHostPanel({
                             }`}
                           >
                             {isSuspended
-                              ? `ถูกระงับสิทธิ์ (${sub.violation_count || 0}/2)`
+                              ? `ถูกระงับสิทธิ์ (${sub.violation_count || 0}/${activeMaxViolations})`
                               : isWarned
-                                ? `แจ้งเตือน (${sub.violation_count || 1}/2)`
+                                ? `แจ้งเตือน (${sub.violation_count || 1}/${activeMaxViolations})`
                                 : `ปกติ (ปลดล็อก ${sub.unlock_count || 0} ครั้ง)`}
                           </span>
                           <span className="truncate text-sm font-extrabold text-[#1f2924]">

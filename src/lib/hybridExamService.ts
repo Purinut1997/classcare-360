@@ -1436,18 +1436,24 @@ export async function syncOnlineExamProgress(params: {
   const identityKey = computeStudentIdentityKey(params.studentCode, params.studentName);
   const existingDraft = loadLocalExamDraft(params.pin, identityKey);
   const nextProctor: SubmissionProctorState = {
-    ...(params.proctorState ??
-      existingDraft?.proctorState ?? {
-        status: 'active',
-        violationCount: 0,
-        unlockCount: 0,
-        unlockedAt: null,
-        startedAt: new Date().toISOString(),
-        lastQuestionIndex: 0,
-        teacherNote: null,
-        syncedBehaviorRecordId: null,
-        logs: [],
-      }),
+    ...(existingDraft?.proctorState ?? {
+      status: 'active',
+      violationCount: 0,
+      unlockCount: 0,
+      unlockedAt: null,
+      startedAt: new Date().toISOString(),
+      lastQuestionIndex: 0,
+      teacherNote: null,
+      syncedBehaviorRecordId: null,
+      logs: [],
+    }),
+    ...(params.proctorState ?? {}),
+    unlockedAt: params.proctorState?.unlockedAt ?? existingDraft?.proctorState.unlockedAt ?? null,
+    teacherNote: params.proctorState?.teacherNote ?? existingDraft?.proctorState.teacherNote ?? null,
+    syncedBehaviorRecordId:
+      params.proctorState?.syncedBehaviorRecordId ??
+      existingDraft?.proctorState.syncedBehaviorRecordId ??
+      null,
     lastQuestionIndex: params.lastQuestionIndex ?? params.proctorState?.lastQuestionIndex ?? 0,
   };
 
@@ -1489,6 +1495,12 @@ export async function resumeOrStartOnlineExamAttempt(params: {
   nickname?: string | null;
   avatar?: LiveQuizAvatarId;
   sessionSecurity?: ExamSecurityConfig | null;
+  unlockOverride?: {
+    unlockCount: number;
+    unlockedAt: string | null;
+    resetAnswers?: boolean;
+    teacherNote?: string | null;
+  };
 }): Promise<{
   submissionId: string;
   answers: Record<string, string | string[]>;
@@ -1505,6 +1517,8 @@ export async function resumeOrStartOnlineExamAttempt(params: {
   score: number | null;
   maxScore: number;
   isResumed: boolean;
+  blockedStatus?: ExamScheduleStatus;
+  error?: string;
 }> {
   const cleanPin = params.pin.trim();
   const identityKey = computeStudentIdentityKey(params.studentCode, params.studentName);
@@ -1523,6 +1537,43 @@ export async function resumeOrStartOnlineExamAttempt(params: {
         p_nickname: params.nickname || null,
         p_avatar: params.avatar || null,
       });
+
+      if (error) {
+        const msg = error.message || '';
+        const blockedStatus: ExamScheduleStatus | undefined = msg.includes('exam_session_closed')
+          ? 'closed'
+          : msg.includes('exam_session_expired')
+            ? 'expired'
+            : msg.includes('exam_session_not_started')
+              ? 'not_started'
+              : undefined;
+        if (blockedStatus) {
+          return {
+            submissionId: '',
+            answers: {},
+            flaggedQuestions: [],
+            livePoints: 0,
+            startedAt: nowIso,
+            lastQuestionIndex: 0,
+            proctorStatus: 'active',
+            violationCount: 0,
+            unlockCount: 0,
+            unlockedAt: null,
+            proctorLogs: [],
+            submittedAt: null,
+            score: null,
+            maxScore: 0,
+            isResumed: false,
+            blockedStatus,
+            error:
+              blockedStatus === 'closed'
+                ? 'คุณครูปิดการสอบ / ห้องควิซนี้แล้ว'
+                : blockedStatus === 'expired'
+                  ? 'หมดเวลาการสอบตามกำหนดแล้ว'
+                  : 'ยังไม่ถึงเวลาเปิดสอบ',
+          };
+        }
+      }
 
       if (!error && data && typeof data === 'object') {
         const res = data as {
@@ -1554,9 +1605,11 @@ export async function resumeOrStartOnlineExamAttempt(params: {
         });
         const unlockToken = params.sessionSecurity?.unlocks?.[identityKey];
         const unlockedReset = Boolean(
-          unlockToken &&
-            unlockToken.resetAnswers &&
-            unlockToken.unlockCount > (localDraft?.proctorState.unlockCount ?? 0),
+          params.unlockOverride?.resetAnswers ||
+            (unlockToken?.resetAnswers &&
+              unlockToken.unlockCount > (localDraft?.proctorState.unlockCount ?? 0)) ||
+            (serverProctor.unlockCount > (localDraft?.proctorState.unlockCount ?? 0) &&
+              Object.keys(serverAnswers).length === 0),
         );
         const mergedAnswers = unlockedReset
           ? serverAnswers
@@ -1611,7 +1664,6 @@ export async function resumeOrStartOnlineExamAttempt(params: {
   }
 
   // Fallback path (Demo mode OR pre-0107 live Supabase)
-  const unlockToken = params.sessionSecurity?.unlocks?.[identityKey];
   const localProctor = localDraft?.proctorState ?? {
     status: 'active' as ExamProctorStatus,
     violationCount: 0,
@@ -1623,6 +1675,15 @@ export async function resumeOrStartOnlineExamAttempt(params: {
     syncedBehaviorRecordId: null,
     logs: [],
   };
+  const effectiveUnlockToken =
+    params.unlockOverride && params.unlockOverride.unlockCount > localProctor.unlockCount
+      ? {
+          unlockCount: params.unlockOverride.unlockCount,
+          unlockedAt: params.unlockOverride.unlockedAt || nowIso,
+          resetAnswers: Boolean(params.unlockOverride.resetAnswers),
+          teacherNote: params.unlockOverride.teacherNote ?? null,
+        }
+      : params.sessionSecurity?.unlocks?.[identityKey];
 
   let effectiveProctor = localProctor;
   let effectiveAnswers = localDraft?.answers ?? {};
@@ -1631,26 +1692,26 @@ export async function resumeOrStartOnlineExamAttempt(params: {
   let effectivePoints = localDraft?.livePoints ?? 0;
   let effectiveStartedAt = localDraft?.startedAt ?? nowIso;
 
-  if (unlockToken && unlockToken.unlockCount > localProctor.unlockCount) {
+  if (effectiveUnlockToken && effectiveUnlockToken.unlockCount > localProctor.unlockCount) {
     effectiveProctor = {
       ...localProctor,
       status: 'active',
       violationCount: 0,
-      unlockCount: unlockToken.unlockCount,
-      unlockedAt: unlockToken.unlockedAt,
-      startedAt: unlockToken.resetAnswers ? nowIso : effectiveStartedAt,
+      unlockCount: effectiveUnlockToken.unlockCount,
+      unlockedAt: effectiveUnlockToken.unlockedAt,
+      startedAt: effectiveUnlockToken.resetAnswers ? nowIso : effectiveStartedAt,
       logs: [
         {
           id: `unlock-${Date.now()}`,
           eventType: 'teacher_unlock',
           violationIndex: 0,
-          teacherNote: unlockToken.teacherNote ?? 'ครูเปิดสิทธิ์ให้สอบต่อ',
-          createdAt: unlockToken.unlockedAt,
+          teacherNote: effectiveUnlockToken.teacherNote ?? 'ครูเปิดสิทธิ์ให้สอบต่อ',
+          createdAt: effectiveUnlockToken.unlockedAt,
         },
         ...localProctor.logs,
       ],
     };
-    if (unlockToken.resetAnswers) {
+    if (effectiveUnlockToken.resetAnswers) {
       effectiveAnswers = {};
       effectiveFlagged = [];
       effectiveLastIdx = 0;
@@ -1909,6 +1970,7 @@ export async function checkOnlineExamProctorStatus(params: {
           violation_count?: number;
           unlock_count?: number;
           unlocked_at?: string | null;
+          reset_answers?: boolean;
           session_status?: OnlineExamStatus;
           schedule_status?: ExamScheduleStatus;
         };
@@ -1919,6 +1981,7 @@ export async function checkOnlineExamProctorStatus(params: {
             violationCount: res.violation_count ?? 0,
             unlockCount: res.unlock_count ?? 0,
             unlockedAt: res.unlocked_at ?? null,
+            resetAnswers: Boolean(res.reset_answers),
             sessionStatus: res.session_status ?? 'active',
             scheduleStatus: res.schedule_status ?? 'open',
           };
