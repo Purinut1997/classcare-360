@@ -126,7 +126,9 @@ const {
   computeStudentIdentityKey,
   stripInternalAnswerMeta,
   extractSubmissionProctorState,
+  matchesExamSetSession,
   mergeResumeAnswers,
+  summarizeSessionHistoryMetrics,
   withProctorMetadata,
 } = await import(`data:text/javascript;base64,${Buffer.from(secJs).toString('base64')}`);
 
@@ -225,5 +227,70 @@ assert.deepEqual(
   mergeResumeAnswers({ '1': 'A', __avatar: 'bear' }, { '2': 'B', __proctor: '{}' }),
   { '1': 'A', '2': 'B' },
 );
+
+// Exam session history matching & KPI aggregation assertions
+assert.equal(
+  matchesExamSetSession(
+    { exam_payload: { examTemplateId: 'tpl-1' }, title: 'ชุดเก่า', subject_name: 'คณิต' },
+    { templateId: 'tpl-1', title: 'ชุดเก่า', subjectName: 'คณิต' },
+  ),
+  true,
+);
+assert.equal(
+  matchesExamSetSession(
+    { exam_payload: { examTemplateId: 'tpl-2' }, title: 'ชุดเก่า', subject_name: 'คณิต' },
+    { templateId: 'tpl-1', title: 'ชุดเก่า', subjectName: 'คณิต' },
+  ),
+  false,
+);
+assert.equal(
+  matchesExamSetSession(
+    { assessment_id: 'assess-9', title: 'สอบท้ายบท', subject_name: 'วิทย์' },
+    { assessmentId: 'assess-9', title: 'อื่น', subjectName: 'วิทย์' },
+  ),
+  true,
+);
+assert.equal(
+  matchesExamSetSession(
+    { title: '  แบบทดสอบ 1 ', subject_name: 'คณิตศาสตร์' },
+    { title: 'แบบทดสอบ 1', subjectName: 'คณิตศาสตร์' },
+  ),
+  true,
+);
+
+const historyMetrics = summarizeSessionHistoryMetrics([
+  {
+    mode: 'mobile_exam',
+    status: 'active',
+    participant_count: 25,
+    synced_count: 10,
+    unsynced_eligible_count: 12,
+    suspended_count: 2,
+    warned_count: 3,
+    unlocked_count: 1,
+  },
+  {
+    mode: 'live_quiz',
+    status: 'closed',
+    participant_count: 30,
+    synced_count: 30,
+    unsynced_eligible_count: 0,
+    suspended_count: 0,
+    warned_count: 1,
+    unlocked_count: 1,
+  },
+]);
+assert.deepEqual(historyMetrics, {
+  totalSessions: 2,
+  mobileCount: 1,
+  liveQuizCount: 1,
+  openCount: 1,
+  unsyncedSessionsCount: 1,
+  totalParticipants: 55,
+  totalSynced: 40,
+  totalSuspended: 2,
+  totalWarned: 4,
+  totalUnlockedStudents: 2,
+});
 
 console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, simulation gradebook isolation, live quiz settings, and online exam security');

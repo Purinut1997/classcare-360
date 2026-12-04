@@ -52,9 +52,12 @@ import {
   getChoiceDisplayLabel,
   getChoiceDisplayOrder,
   getLiveQuizPublicState,
+  loadRememberedExamPin,
   markSubmissionsSynced,
+  matchesExamSetSession,
   normalizeChoiceKey,
   pushProctorToBehaviorRecords,
+  rememberActiveExamPin,
   resolveDisplayNameForLiveQuiz,
   resolveLiveQuizSettings,
   resolveStudentMascot,
@@ -67,29 +70,7 @@ import {
   type OnlineExamSessionSummary,
   type OnlineExamSubmissionRecord,
 } from '../../lib/hybridExamService';
-
-const ACTIVE_EXAM_PIN_STORAGE_PREFIX = 'classcare_active_exam_pin_v1:';
-
-function saveRememberedExamPin(workspaceId: string, pinCode: string) {
-  try {
-    window.sessionStorage.setItem(
-      `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`,
-      pinCode,
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function loadRememberedExamPin(workspaceId: string): string | null {
-  try {
-    return window.sessionStorage.getItem(
-      `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`,
-    );
-  } catch {
-    return null;
-  }
-}
+import { ExamSessionHistoryPanel } from './ExamSessionHistoryPanel';
 
 const MOBILE_TIME_LIMIT_PRESETS = [0, 15, 30, 45, 60] as const;
 
@@ -268,26 +249,44 @@ export function LiveQuizHostPanel({
         const list = await fetchRecentOnlineExamSessions({
           workspaceId: workspaceIdForSessions,
           isDemo: isDemoWorkspace,
-          limit: 15,
+          limit: 30,
         });
         setRecentSessions(list);
         if (autoRestoreIfEmpty) {
           const savedPin = loadRememberedExamPin(workspaceIdForSessions);
+          const matchingThisExam = list.filter((item) =>
+            matchesExamSetSession(item, {
+              templateId: config.id || null,
+              assessmentId: selectedAssessmentId || config.assessmentId || null,
+              title: config.title,
+              subjectName: config.subjectName,
+            }),
+          );
           const preferred =
             (savedPin ? list.find((item) => item.pin_code === savedPin) : undefined) ||
+            matchingThisExam.find((item) => item.status !== 'closed') ||
             list.find((item) => item.status !== 'closed') ||
+            matchingThisExam[0] ||
             list[0];
           if (preferred) {
             setActiveSession((prev) => prev ?? preferred);
             setIsLocalFallback(Boolean(preferred.is_local_fallback));
-            saveRememberedExamPin(workspaceIdForSessions, preferred.pin_code);
+            rememberActiveExamPin(workspaceIdForSessions, preferred.pin_code);
           }
         }
       } finally {
         setIsLoadingSessions(false);
       }
     },
-    [workspaceIdForSessions, isDemoWorkspace],
+    [
+      workspaceIdForSessions,
+      isDemoWorkspace,
+      config.id,
+      config.assessmentId,
+      config.title,
+      config.subjectName,
+      selectedAssessmentId,
+    ],
   );
 
   useEffect(() => {
@@ -299,7 +298,7 @@ export function LiveQuizHostPanel({
     setIsLocalFallback(Boolean(item.is_local_fallback));
     setLaunchMode(item.mode);
     setSubmissions([]);
-    saveRememberedExamPin(workspaceIdForSessions, item.pin_code);
+    rememberActiveExamPin(workspaceIdForSessions, item.pin_code);
   };
 
   const authoredQuestions = useMemo(
@@ -557,7 +556,7 @@ export function LiveQuizHostPanel({
         setActiveSession(res.session);
         setIsLocalFallback(Boolean(res.isLocalFallback));
         setSubmissions([]);
-        saveRememberedExamPin(workspaceIdForSessions, res.session.pin_code);
+        rememberActiveExamPin(workspaceIdForSessions, res.session.pin_code);
         void refreshRecentSessions(false);
       } else {
         setToastMsg(res.error || 'ไม่สามารถเปิดห้องสอบได้');
@@ -1346,77 +1345,22 @@ export function LiveQuizHostPanel({
         </div>
       </div>
 
-      {recentSessions.length > 0 ? (
-        <div className="exam-bento-card p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-extrabold text-[#1f2924]">
-                ห้องสอบที่เปิดอยู่ / ล่าสุด ({recentSessions.length} ห้อง)
-              </h3>
-              <p className="text-[11px] font-medium text-[#75827a]">
-                กลับมาคุมสอบ ดูคะแนน หรือกดปลดล็อกสิทธิ์ให้นักเรียนต่อได้ทันทีแม้ออกจากหน้านี้ไปแล้ว
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={isLoadingSessions}
-              onClick={() => void refreshRecentSessions(false)}
-              className="inline-flex h-8 items-center gap-1 rounded-full border border-[#dce3d7] bg-[#fafbf9] px-3 text-[11px] font-bold text-[#1f2924] hover:bg-[#f0f3ee] disabled:opacity-50"
-            >
-              <RefreshCw size={12} className={isLoadingSessions ? 'animate-spin' : ''} aria-hidden="true" />
-              <span>รีเฟรช</span>
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {recentSessions.map((item) => {
-              const isSelected = activeSession?.id === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectRecentSession(item)}
-                  className={`flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-2 text-left text-xs transition ${
-                    isSelected
-                      ? 'border-[#2f7d5b] bg-[#eaf5ef] ring-2 ring-[#2f7d5b]/20'
-                      : 'border-[#e5e8e1] bg-[#fafbf9] hover:border-[#bfe0cd] hover:bg-white'
-                  }`}
-                >
-                  <span className="font-mono text-xs font-black tracking-wider text-[#1c342b]">
-                    {item.pin_code}
-                  </span>
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#4c5751] ring-1 ring-[#e5e8e1]">
-                    {item.mode === 'live_quiz' ? 'ควิซสด' : 'สอบมือถือ'}
-                  </span>
-                  <span className="max-w-[140px] truncate font-bold text-[#1f2924]">
-                    {item.title}
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      item.status === 'closed'
-                        ? 'bg-slate-200/80 text-slate-700'
-                        : 'bg-emerald-100 text-emerald-800'
-                    }`}
-                  >
-                    {item.status === 'closed' ? 'ปิดแล้ว' : 'กำลังเปิด'}
-                  </span>
-                  <span className="text-[10px] font-semibold text-[#5c6861]">
-                    {item.participant_count} คน
-                  </span>
-                  {item.suspended_count > 0 ? (
-                    <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-black text-white animate-pulse">
-                      ระงับ {item.suspended_count} คน
-                    </span>
-                  ) : item.warned_count > 0 ? (
-                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
-                      เตือน {item.warned_count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      <ExamSessionHistoryPanel
+        config={config}
+        session={session}
+        classrooms={classrooms}
+        assessments={assessments}
+        selectedAssessmentId={selectedAssessmentId}
+        onSelectAssessment={onSelectAssessment}
+        onCreateAssessment={onCreateAssessment}
+        onBatchSaveScores={onBatchSaveScores}
+        sessions={recentSessions}
+        isLoading={isLoadingSessions}
+        activeSessionId={activeSession?.id}
+        onRefresh={() => refreshRecentSessions(false)}
+        onOpenControlRoom={handleSelectRecentSession}
+        defaultScope="this_exam"
+      />
 
       {toastMsg ? (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-900">

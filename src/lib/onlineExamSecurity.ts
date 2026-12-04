@@ -376,3 +376,96 @@ export function formatCountdownDuration(
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+/** Matches an online exam/quiz session record to the currently opened exam set (supports templateId, assessmentId, and legacy title/subject fallback). */
+export function matchesExamSetSession(
+  session: {
+    assessment_id?: string | null;
+    title?: string | null;
+    subject_name?: string | null;
+    exam_payload?: { examTemplateId?: string | null } | null;
+  },
+  target: {
+    templateId?: string | null;
+    assessmentId?: string | null;
+    title?: string | null;
+    subjectName?: string | null;
+  },
+): boolean {
+  const sessTplId = (session.exam_payload?.examTemplateId || '').trim();
+  const targetTplId = (target.templateId || '').trim();
+  if (sessTplId && targetTplId) {
+    return sessTplId === targetTplId;
+  }
+
+  const sessAssessId = (session.assessment_id || '').trim();
+  const targetAssessId = (target.assessmentId || '').trim();
+  if (sessAssessId && targetAssessId) {
+    return sessAssessId === targetAssessId;
+  }
+
+  const sessTitle = (session.title || '').trim().toLowerCase();
+  const targetTitle = (target.title || '').trim().toLowerCase();
+  const sessSubject = (session.subject_name || '').trim().toLowerCase();
+  const targetSubject = (target.subjectName || '').trim().toLowerCase();
+  if (!sessTitle || !targetTitle) return false;
+  if (sessTitle !== targetTitle) return false;
+  if (sessSubject && targetSubject) {
+    return sessSubject === targetSubject;
+  }
+  return true;
+}
+
+export interface SessionHistorySummaryMetrics {
+  totalSessions: number;
+  mobileCount: number;
+  liveQuizCount: number;
+  openCount: number;
+  unsyncedSessionsCount: number;
+  totalParticipants: number;
+  totalSynced: number;
+  totalSuspended: number;
+  totalWarned: number;
+  totalUnlockedStudents: number;
+}
+
+/** Aggregates high-level KPI metrics across a list of session summaries. */
+export function summarizeSessionHistoryMetrics(
+  sessions: Array<{
+    mode: string;
+    status: string;
+    participant_count?: number;
+    synced_count?: number;
+    unsynced_eligible_count?: number;
+    suspended_count?: number;
+    warned_count?: number;
+    unlocked_count?: number;
+  }>,
+): SessionHistorySummaryMetrics {
+  const metrics: SessionHistorySummaryMetrics = {
+    totalSessions: sessions.length,
+    mobileCount: 0,
+    liveQuizCount: 0,
+    openCount: 0,
+    unsyncedSessionsCount: 0,
+    totalParticipants: 0,
+    totalSynced: 0,
+    totalSuspended: 0,
+    totalWarned: 0,
+    totalUnlockedStudents: 0,
+  };
+
+  for (const s of sessions) {
+    if (s.mode === 'live_quiz') metrics.liveQuizCount += 1;
+    else metrics.mobileCount += 1;
+    if (s.status !== 'closed') metrics.openCount += 1;
+    if ((s.unsynced_eligible_count || 0) > 0) metrics.unsyncedSessionsCount += 1;
+    metrics.totalParticipants += s.participant_count || 0;
+    metrics.totalSynced += s.synced_count || 0;
+    metrics.totalSuspended += s.suspended_count || 0;
+    metrics.totalWarned += s.warned_count || 0;
+    metrics.totalUnlockedStudents += s.unlocked_count || 0;
+  }
+
+  return metrics;
+}

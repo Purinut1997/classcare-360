@@ -31,9 +31,11 @@ import {
   formatCountdownDuration,
   formatThaiDateTimeShort,
   formatViolationEventLabel,
+  matchesExamSetSession,
   mergeResumeAnswers,
   resolveExamSecurityConfig,
   stripInternalAnswerMeta,
+  summarizeSessionHistoryMetrics,
   withProctorMetadata,
   type ExamProctorLogEntry,
   type ExamProctorStatus,
@@ -41,6 +43,7 @@ import {
   type ExamSecurityConfig,
   type ExamUnlockToken,
   type ExamViolationEventType,
+  type SessionHistorySummaryMetrics,
   type SubmissionProctorState,
 } from './onlineExamSecurity';
 import type {
@@ -68,12 +71,14 @@ export {
   getChoiceDisplayOrder,
   getQuestionDisplayOrder,
   isValidLiveQuizAvatar,
+  matchesExamSetSession,
   mergeResumeAnswers,
   resolveDisplayNameForLiveQuiz,
   resolveExamSecurityConfig,
   resolveLiveQuizSettings,
   resolveStudentMascot,
   stripInternalAnswerMeta,
+  summarizeSessionHistoryMetrics,
   withAvatarMetadata,
   withProctorMetadata,
 };
@@ -89,6 +94,7 @@ export type {
   LiveQuizPointBreakdown,
   LiveQuizScoringMode,
   LiveQuizSettings,
+  SessionHistorySummaryMetrics,
   SubmissionProctorState,
 };
 
@@ -108,6 +114,7 @@ export interface PublicExamQuestion {
 }
 
 export interface OnlineExamPayload {
+  examTemplateId?: string | null;
   title: string;
   subjectName: string;
   instructions: string;
@@ -143,8 +150,15 @@ export interface OnlineExamSessionRecord {
 
 export interface OnlineExamSessionSummary extends OnlineExamSessionRecord {
   participant_count: number;
+  submitted_count: number;
+  synced_count: number;
+  unsynced_eligible_count: number;
   suspended_count: number;
   warned_count: number;
+  unlocked_count: number;
+  total_unlock_actions: number;
+  avg_score: number | null;
+  max_score: number;
   is_local_fallback?: boolean;
 }
 
@@ -556,6 +570,7 @@ function buildPublicAndKeyPayloads(
   });
 
   const examPayload: OnlineExamPayload = {
+    examTemplateId: config.id || null,
     title: config.title || 'แบบทดสอบ',
     subjectName: config.subjectName || 'วิชาทั่วไป',
     instructions: config.instructions || 'เลือกคำตอบที่ถูกต้องที่สุด',
@@ -965,36 +980,114 @@ function normalizeSubmissionRecord(
   };
 }
 
-/** Fetches recent exam/quiz sessions for the workspace so teachers can resume or unlock students anytime. */
+const ACTIVE_EXAM_PIN_STORAGE_PREFIX = 'classcare_active_exam_pin_v1:';
+
+export function rememberActiveExamPin(workspaceId: string, pinCode: string): void {
+  try {
+    window.sessionStorage.setItem(
+      `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`,
+      pinCode,
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadRememberedExamPin(workspaceId: string): string | null {
+  try {
+    return window.sessionStorage.getItem(
+      `${ACTIVE_EXAM_PIN_STORAGE_PREFIX}${workspaceId || 'demo'}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function summarizeSessionSubmissions(
+  sess: OnlineExamSessionRecord,
+  subs: Array<{
+    student_id?: string | null;
+    score?: number | null;
+    max_score?: number | null;
+    synced_to_gradebook?: boolean | null;
+    submitted_at?: string | null;
+    answers?: Record<string, unknown> | null;
+    proctor_status?: string | null;
+    violation_count?: number | null;
+    unlock_count?: number | null;
+  }>,
+  isLocal: boolean,
+): OnlineExamSessionSummary {
+  let submittedCount = 0;
+  let syncedCount = 0;
+  let unsyncedEligibleCount = 0;
+  let suspendedCount = 0;
+  let warnedCount = 0;
+  let unlockedCount = 0;
+  let totalUnlockActions = 0;
+  let scoreSum = 0;
+  let scoreCount = 0;
+  let maxScore = Number(sess.exam_payload?.totalScore || 0);
+
+  for (const sub of subs) {
+    const proctor = extractSubmissionProctorState(sub);
+    if (proctor.status === 'suspended') suspendedCount += 1;
+    else if (proctor.status === 'warned') warnedCount += 1;
+    if (proctor.unlockCount > 0) {
+      unlockedCount += 1;
+      totalUnlockActions += proctor.unlockCount;
+    }
+
+    const isSubmitted = Boolean(sub.submitted_at) || sess.mode === 'live_quiz';
+    if (isSubmitted) submittedCount += 1;
+    if (sub.synced_to_gradebook) syncedCount += 1;
+
+    const isEligible =
+      Boolean(sub.student_id) &&
+      !sub.synced_to_gradebook &&
+      proctor.status !== 'suspended' &&
+      (sess.mode === 'live_quiz' || Boolean(sub.submitted_at) || sess.status === 'closed');
+    if (isEligible) unsyncedEligibleCount += 1;
+
+    if (typeof sub.score === 'number' && Number.isFinite(sub.score)) {
+      scoreSum += sub.score;
+      scoreCount += 1;
+    }
+    if (typeof sub.max_score === 'number' && Number.isFinite(sub.max_score) && sub.max_score > maxScore) {
+      maxScore = sub.max_score;
+    }
+  }
+
+  return {
+    ...sess,
+    participant_count: subs.length,
+    submitted_count: submittedCount,
+    synced_count: syncedCount,
+    unsynced_eligible_count: unsyncedEligibleCount,
+    suspended_count: suspendedCount,
+    warned_count: warnedCount,
+    unlocked_count: unlockedCount,
+    total_unlock_actions: totalUnlockActions,
+    avg_score: scoreCount > 0 ? roundScoreTo2Decimals(scoreSum / scoreCount) : null,
+    max_score: roundScoreTo2Decimals(maxScore),
+    is_local_fallback: isLocal,
+  };
+}
+
+/** Fetches recent exam/quiz sessions for the workspace with gradebook & integrity summary metrics. */
 export async function fetchRecentOnlineExamSessions(params: {
   workspaceId: string;
   isDemo?: boolean;
   limit?: number;
 }): Promise<OnlineExamSessionSummary[]> {
-  const limit = Math.max(1, Math.min(30, params.limit ?? 15));
+  const limit = Math.max(1, Math.min(50, params.limit ?? 30));
 
   const readLocalSummaries = (): OnlineExamSessionSummary[] => {
     const localSessions = Object.values(readLocalSessions());
     const localSubsMap = readLocalSubmissions();
     return localSessions
       .filter((s) => !params.workspaceId || s.workspace_id === params.workspaceId || s.workspace_id === 'demo')
-      .map((s) => {
-        const subs = localSubsMap[s.pin_code] || [];
-        let suspendedCount = 0;
-        let warnedCount = 0;
-        for (const sub of subs) {
-          const st = extractSubmissionProctorState(sub).status;
-          if (st === 'suspended') suspendedCount += 1;
-          else if (st === 'warned') warnedCount += 1;
-        }
-        return {
-          ...s,
-          participant_count: subs.length,
-          suspended_count: suspendedCount,
-          warned_count: warnedCount,
-          is_local_fallback: true,
-        };
-      })
+      .map((s) => summarizeSessionSubmissions(s, localSubsMap[s.pin_code] || [], true))
       .sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0))
       .slice(0, limit);
   };
@@ -1031,19 +1124,36 @@ export async function fetchRecentOnlineExamSessions(params: {
 
   const sessions = data as OnlineExamSessionRecord[];
   const sessionIds = sessions.map((s) => s.id);
-  const statsBySession = new Map<string, { count: number; suspended: number; warned: number }>();
+  const subsBySession = new Map<
+    string,
+    Array<{
+      id: string;
+      session_id: string;
+      student_id?: string | null;
+      score?: number | null;
+      max_score?: number | null;
+      synced_to_gradebook?: boolean | null;
+      submitted_at?: string | null;
+      answers?: Record<string, unknown> | null;
+      proctor_status?: string | null;
+      violation_count?: number | null;
+      unlock_count?: number | null;
+    }>
+  >();
 
   if (sessionIds.length > 0) {
     let { data: subRows, error: subErr } = await supabase
       .from('online_exam_submissions')
-      .select('id, session_id, answers, proctor_status, violation_count, unlock_count')
+      .select(
+        'id, session_id, student_id, score, max_score, synced_to_gradebook, submitted_at, answers, proctor_status, violation_count, unlock_count',
+      )
       .eq('workspace_id', params.workspaceId)
       .in('session_id', sessionIds);
 
     if (subErr && isMissingSchemaFeature(subErr)) {
       const legacySubRes = await supabase
         .from('online_exam_submissions')
-        .select('id, session_id, answers')
+        .select('id, session_id, student_id, score, max_score, synced_to_gradebook, submitted_at, answers')
         .eq('workspace_id', params.workspaceId)
         .in('session_id', sessionIds);
       subRows = legacySubRes.data as typeof subRows;
@@ -1054,31 +1164,26 @@ export async function fetchRecentOnlineExamSessions(params: {
       for (const row of subRows as Array<{
         id: string;
         session_id: string;
+        student_id?: string | null;
+        score?: number | null;
+        max_score?: number | null;
+        synced_to_gradebook?: boolean | null;
+        submitted_at?: string | null;
         answers?: Record<string, unknown> | null;
         proctor_status?: string | null;
         violation_count?: number | null;
         unlock_count?: number | null;
       }>) {
-        const cur = statsBySession.get(row.session_id) || { count: 0, suspended: 0, warned: 0 };
-        cur.count += 1;
-        const st = extractSubmissionProctorState(row).status;
-        if (st === 'suspended') cur.suspended += 1;
-        else if (st === 'warned') cur.warned += 1;
-        statsBySession.set(row.session_id, cur);
+        const list = subsBySession.get(row.session_id) || [];
+        list.push(row);
+        subsBySession.set(row.session_id, list);
       }
     }
   }
 
-  return sessions.map((sess) => {
-    const stats = statsBySession.get(sess.id) || { count: 0, suspended: 0, warned: 0 };
-    return {
-      ...sess,
-      participant_count: stats.count,
-      suspended_count: stats.suspended,
-      warned_count: stats.warned,
-      is_local_fallback: false,
-    };
-  });
+  return sessions.map((sess) =>
+    summarizeSessionSubmissions(sess, subsBySession.get(sess.id) || [], false),
+  );
 }
 
 export async function fetchOnlineExamSubmissions(params: {

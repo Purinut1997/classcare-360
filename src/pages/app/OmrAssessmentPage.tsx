@@ -1,6 +1,6 @@
 import '../../styles/exam-workspace.css';
 import { getExamReadiness, roundScoreTo2Decimals } from '../../lib/examReadiness';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { openQuestionPaper } from '../../lib/examQuestionPaper';
 import {
@@ -52,10 +52,13 @@ import { IMAGE_WEBP_PRESETS } from '../../lib/imageOptimizer';
 import { loadScheduleSettings, type ScheduleSettings } from '../../lib/scheduleSettings';
 import {
   buildDefaultQuestionsFromOmrConfig,
+  fetchRecentOnlineExamSessions,
   getChoiceDisplayLabel,
   normalizeChoiceKey,
+  rememberActiveExamPin,
   syncQuestionsToOmrConfig,
   type OnlineExamMode,
+  type OnlineExamSessionSummary,
 } from '../../lib/hybridExamService';
 import { EvidenceVaultSection } from '../../components/shared/EvidenceVaultSection';
 import { DEMO_PRIMARY_CLASSROOMS, DEMO_PRIMARY_STUDENTS } from '../../data/p5MasterTemplate';
@@ -68,6 +71,7 @@ import {
   CuteInteractiveExamDesk,
 } from '../../components/omr/ExamCuteIllustrations';
 import { LiveQuizHostPanel } from '../../components/omr/LiveQuizHostPanel';
+import { ExamSessionHistoryPanel } from '../../components/omr/ExamSessionHistoryPanel';
 import { OmrScanner, type OmrAssessmentOption } from '../../components/omr/OmrScanner';
 import { OmrItemAnalysis } from '../../components/omr/OmrItemAnalysis';
 import { QuickBlankSheetModal } from '../../components/omr/QuickBlankSheetModal';
@@ -316,6 +320,8 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   const [newExamChoicesCount, setNewExamChoicesCount] = useState<4 | 5>(4);
   const [isCreatingExam, setIsCreatingExam] = useState(false);
   const [isSyncingLinkedScore, setIsSyncingLinkedScore] = useState(false);
+  const [recentOnlineSessions, setRecentOnlineSessions] = useState<OnlineExamSessionSummary[]>([]);
+  const [isLoadingOnlineHistory, setIsLoadingOnlineHistory] = useState(false);
 
   // Schedule & Academic Subjects (for linking exams to timetable subjects & gradebook)
   const [scheduleSubjects, setScheduleSubjects] = useState<ScheduleSubjectEntry[]>(() =>
@@ -1858,6 +1864,26 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   }, [confirmedResults, config.totalScore]);
 
   const hasActiveExam = config.id !== 'omr-exam-empty';
+
+  const refreshOnlineExamHistory = useCallback(async () => {
+    setIsLoadingOnlineHistory(true);
+    try {
+      const list = await fetchRecentOnlineExamSessions({
+        workspaceId: session?.workspace?.id || '',
+        isDemo: Boolean(session && isDemoSession(session)),
+        limit: 30,
+      });
+      setRecentOnlineSessions(list);
+    } finally {
+      setIsLoadingOnlineHistory(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (currentTab === 'hub' && hasActiveExam) {
+      void refreshOnlineExamHistory();
+    }
+  }, [currentTab, hasActiveExam, refreshOnlineExamHistory]);
   const pendingReviewCount = realResults.filter(
     (result) => result.status === 'pending_review' || result.status === 'flagged',
   ).length;
@@ -2599,6 +2625,31 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
                 </button>
               </div>
             </section>
+          )}
+          {hasActiveExam && (
+            <ExamSessionHistoryPanel
+              config={config}
+              session={session}
+              classrooms={classrooms}
+              assessments={assessments}
+              selectedAssessmentId={validSelectedAssessmentId}
+              onSelectAssessment={handleSelectAssessment}
+              onCreateAssessment={handleCreateAssessmentFromExam}
+              onBatchSaveScores={handleBatchSaveDirectScores}
+              sessions={recentOnlineSessions}
+              isLoading={isLoadingOnlineHistory}
+              onRefresh={refreshOnlineExamHistory}
+              onOpenControlRoom={(item) => {
+                rememberActiveExamPin(session?.workspace?.id || '', item.pin_code);
+                if (item.classroom_id) setSelectedClassroomId(item.classroom_id);
+                setLivePreferredMode(item.mode);
+                setExamRunMode('online');
+                setOmrTab('live');
+              }}
+              defaultScope="this_exam"
+              compactEmptyState
+              onQuickLaunchOnline={() => openExamRun('online')}
+            />
           )}
         </div>
       )}
