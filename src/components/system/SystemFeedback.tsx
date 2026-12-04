@@ -159,16 +159,24 @@ export function installSystemNetworkFeedback() {
     );
     const isAuditLogWrite = url.includes('/rest/v1/audit_logs');
     const isReadOnlyRpc = /\/rest\/v1\/rpc\/(get_|list_|superadmin_get_|superadmin_list_|check_|is_)/i.test(url);
+    const isStudentExamRoute =
+      window.location.pathname === '/exam' || window.location.pathname.startsWith('/exam/');
+    const isSilentExamRpc =
+      /\/rest\/v1\/rpc\/(join_online_exam_by_pin|resume_or_start_online_exam_attempt|submit_online_exam_attempt|report_online_exam_violation|check_online_exam_proctor_status|get_live_quiz_public_state)/i.test(
+        url,
+      );
 
     // Supabase read-only RPC calls also use POST. Show global feedback only
     // when the request follows an explicit click or form submission. Audit log
-    // writes and read-only RPCs must not spam fake save toasts.
+    // writes, read-only RPCs, and exam portal traffic must not spam save toasts.
     const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method)
       && lastActionIsMutationIntent
       && !isAiApi
       && !isSilent
       && !isAuditLogWrite
       && !isReadOnlyRpc
+      && !isStudentExamRoute
+      && !isSilentExamRpc
       && Date.now() - lastActionAt < 2500;
     const id = ++requestId;
     const action = Date.now() - lastActionAt < 2500 ? lastAction : 'บันทึกการเปลี่ยนแปลง';
@@ -549,12 +557,22 @@ export function SystemFeedbackProvider({ children }: { children: ReactNode }) {
   const notify = useCallback((input: FeedbackInput) => {
     const signature = `${input.tone || 'info'}:${input.title}:${input.message || ''}`;
     const recent = recentNotifications.current.get(signature);
-    if (recent && Date.now() - recent.time < 900) return recent.id;
+    if (recent && Date.now() - recent.time < 2500) return recent.id;
     const id = ++nextId.current;
     const tone = input.tone || 'info';
     recentNotifications.current.set(signature, { id, time: Date.now() });
-    setItems((current) => [...current.slice(-3), { ...input, id, tone }]);
-    const duration = input.duration ?? (tone === 'error' ? 9000 : 6500);
+    setItems((current) => {
+      const evicted = current.length >= 2 ? current.slice(0, current.length - 1) : [];
+      evicted.forEach((ev) => {
+        const timer = timers.current.get(ev.id);
+        if (timer) {
+          window.clearTimeout(timer);
+          timers.current.delete(ev.id);
+        }
+      });
+      return [...current.slice(-1), { ...input, id, tone }];
+    });
+    const duration = input.duration ?? (tone === 'error' ? 7000 : tone === 'warning' ? 5000 : 3500);
     if (duration > 0) {
       timers.current.set(id, window.setTimeout(() => dismiss(id), duration));
     }
