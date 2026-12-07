@@ -64,6 +64,7 @@ import {
   saveTeacherProctorNote,
   teacherUnlockExamSubmission,
   updateOnlineExamSessionState,
+  type LiveQuizPublicState,
   type LiveQuizSettings,
   type OnlineExamMode,
   type OnlineExamSessionRecord,
@@ -173,6 +174,8 @@ export function LiveQuizHostPanel({
   const [copiedPin, setCopiedPin] = useState(false);
   const [submissions, setSubmissions] = useState<OnlineExamSubmissionRecord[]>([]);
   const [answeredCount, setAnsweredCount] = useState(0);
+  const [publicRevealedCorrect, setPublicRevealedCorrect] =
+    useState<LiveQuizPublicState['revealed_correct']>(null);
   const [liveQuizSettings, setLiveQuizSettings] = useState<LiveQuizSettings>(() =>
     loadSavedLiveQuizSettings(),
   );
@@ -331,8 +334,12 @@ export function LiveQuizHostPanel({
 
   // Poll live submissions + public answered count + listen to BroadcastChannel
   useEffect(() => {
-    if (!activeSession) return;
+    if (!activeSession) {
+      setPublicRevealedCorrect(null);
+      return;
+    }
     let active = true;
+    setPublicRevealedCorrect(null);
 
     const refresh = async () => {
       const [subs, pubState] = await Promise.all([
@@ -348,6 +355,7 @@ export function LiveQuizHostPanel({
       setSubmissions(subs);
       if (pubState.found) {
         setAnsweredCount(pubState.answered_count);
+        setPublicRevealedCorrect(pubState.revealed_correct ?? null);
       }
     };
 
@@ -724,18 +732,46 @@ export function LiveQuizHostPanel({
     }
   };
 
+  const isActiveSessionMatchingConfig = useMemo(
+    () =>
+      Boolean(
+        activeSession &&
+          matchesExamSetSession(activeSession, {
+            templateId: config.id || null,
+            assessmentId: selectedAssessmentId || config.assessmentId || null,
+            title: config.title,
+            subjectName: config.subjectName,
+          }),
+      ),
+    [
+      activeSession,
+      config.id,
+      config.assessmentId,
+      config.title,
+      config.subjectName,
+      selectedAssessmentId,
+    ],
+  );
+
   const handleSyncToGradebook = async () => {
     if (!activeSession) return;
-    let targetAssessmentId = selectedAssessmentId;
+    let targetAssessmentId = selectedAssessmentId || activeSession.assessment_id || null;
     if (!targetAssessmentId) {
       const rawTotalPts = authoredQuestions.reduce(
         (s, q) => s + (Number.isFinite(q.points) && q.points >= 0 ? q.points : 1),
         0,
       );
-      const effectiveMax = computeEffectiveExamScore(rawTotalPts, rawTotalPts, config.scaledMaxScore).maxScore;
+      const effectiveMaxFromConfig = computeEffectiveExamScore(
+        rawTotalPts,
+        rawTotalPts,
+        config.scaledMaxScore,
+      ).maxScore;
+      const effectiveMax =
+        activeSession.exam_payload?.totalScore ||
+        (isActiveSessionMatchingConfig ? effectiveMaxFromConfig : 10);
       const created = await onCreateAssessment({
-        title: config.title || 'แบบทดสอบออนไลน์',
-        subjectName: config.subjectName || 'วิชาทั่วไป',
+        title: activeSession.title || config.title || 'แบบทดสอบออนไลน์',
+        subjectName: activeSession.subject_name || config.subjectName || 'วิชาทั่วไป',
         maxScore: Math.max(0.05, effectiveMax),
         category: config.scoreCategory,
       });
@@ -752,12 +788,13 @@ export function LiveQuizHostPanel({
           activeSession.status === 'closed'),
     );
 
+    const effectiveScaleMax = isActiveSessionMatchingConfig ? config.scaledMaxScore : null;
     const matched = eligibleSubs.map((s) => ({
       studentId: s.student_id!,
       score: computeEffectiveExamScore(
         Number(s.score || 0),
         Number(s.max_score || 0),
-        config.scaledMaxScore,
+        effectiveScaleMax,
       ).totalScore,
       note:
         activeSession.mode === 'live_quiz'
@@ -806,19 +843,50 @@ export function LiveQuizHostPanel({
     }
   };
 
-  const currentQuestion = authoredQuestions[activeSession?.current_question_index || 0] || authoredQuestions[0];
+  const stageQuestions = useMemo(() => {
+    const payloadQuestions = activeSession?.exam_payload?.questions;
+    return payloadQuestions && payloadQuestions.length > 0 ? payloadQuestions : authoredQuestions;
+  }, [activeSession?.exam_payload?.questions, authoredQuestions]);
+  const stageQuestionIdx = Math.min(
+    Math.max(0, activeSession?.current_question_index || 0),
+    Math.max(0, stageQuestions.length - 1),
+  );
+  const stageQuestion = stageQuestions[stageQuestionIdx] || stageQuestions[0];
+  const stageChoiceLabelType =
+    activeSession?.exam_payload?.choiceLabelType || config.choiceLabelType;
+  const matchingAuthoredQuestion =
+    isActiveSessionMatchingConfig && stageQuestion
+      ? authoredQuestions.find((q) => q.number === stageQuestion.number)
+      : undefined;
   const isRevealed = activeSession?.status === 'revealed';
-  const isCurrentBonus = Boolean(currentQuestion && config.bonusQuestions?.[currentQuestion.number]);
+  const isCurrentBonus = Boolean(
+    publicRevealedCorrect?.isBonus ||
+      (matchingAuthoredQuestion && config.bonusQuestions?.[matchingAuthoredQuestion.number]),
+  );
   const revealedCorrectKeys = useMemo(() => {
-    if (!isRevealed || !currentQuestion) return new Set<string>();
-    if (currentQuestion.type === 'multiple_choice' && currentQuestion.correctChoices?.length) {
-      return new Set(currentQuestion.correctChoices.map((k) => k.trim().toUpperCase()));
+    if (!isRevealed) return new Set<string>();
+    if (publicRevealedCorrect?.correctChoices?.length) {
+      return new Set(publicRevealedCorrect.correctChoices.map((k) => k.trim().toUpperCase()));
     }
-    if (currentQuestion.correctChoice) {
-      return new Set([currentQuestion.correctChoice.trim().toUpperCase()]);
+    if (publicRevealedCorrect?.correctChoice) {
+      return new Set([publicRevealedCorrect.correctChoice.trim().toUpperCase()]);
+    }
+    if (!matchingAuthoredQuestion) return new Set<string>();
+    if (
+      matchingAuthoredQuestion.type === 'multiple_choice' &&
+      matchingAuthoredQuestion.correctChoices?.length
+    ) {
+      return new Set(matchingAuthoredQuestion.correctChoices.map((k) => k.trim().toUpperCase()));
+    }
+    if (matchingAuthoredQuestion.correctChoice) {
+      return new Set([matchingAuthoredQuestion.correctChoice.trim().toUpperCase()]);
     }
     return new Set<string>();
-  }, [isRevealed, currentQuestion]);
+  }, [isRevealed, publicRevealedCorrect, matchingAuthoredQuestion]);
+  const revealedShortAnswers =
+    publicRevealedCorrect?.acceptedTextAnswers?.length
+      ? publicRevealedCorrect.acceptedTextAnswers
+      : matchingAuthoredQuestion?.acceptedTextAnswers || [];
   const maxLeaderboardPts = Math.max(1, ...submissions.map((s) => s.live_points || Math.round(s.score * 100)));
   const hasOnlyPlaceholderPrompts = useMemo(
     () =>
@@ -1586,12 +1654,12 @@ export function LiveQuizHostPanel({
               </div>
             )}
 
-            {(activeSession.status === 'active' || activeSession.status === 'revealed') && currentQuestion ? (
+            {(activeSession.status === 'active' || activeSession.status === 'revealed') && stageQuestion ? (
               <div className="mt-5 space-y-5">
                 {/* Question Progress & Timer */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold">
-                    ข้อ {(activeSession.current_question_index || 0) + 1} / {authoredQuestions.length}
+                    ข้อ {(activeSession.current_question_index || 0) + 1} / {stageQuestions.length}
                   </span>
                   {activeSession.status === 'active' ? (
                     <div className="flex items-center gap-3">
@@ -1637,19 +1705,18 @@ export function LiveQuizHostPanel({
 
                 {/* Question Prompt Banner */}
                 {(() => {
-                  const sessionPublicQ =
-                    activeSession.exam_payload?.questions?.[activeSession.current_question_index || 0];
-                  const stageImageUrl = sessionPublicQ?.imageUrl || currentQuestion.imageUrl || '';
+                  const stageImageUrl =
+                    stageQuestion.imageUrl || matchingAuthoredQuestion?.imageUrl || '';
                   const stageImageCaption =
-                    sessionPublicQ?.imageCaption || currentQuestion.imageCaption || '';
+                    stageQuestion.imageCaption || matchingAuthoredQuestion?.imageCaption || '';
 
                   return (
                     <div
-                      key={currentQuestion.id}
+                      key={stageQuestion.id}
                       className="quiz-enter space-y-3 rounded-2xl bg-white p-5 text-center text-slate-900 shadow-lg"
                     >
                       <p className="text-lg font-extrabold sm:text-2xl">
-                        {currentQuestion.prompt || `ข้อที่ ${currentQuestion.number}`}
+                        {stageQuestion.prompt || `ข้อที่ ${stageQuestion.number}`}
                       </p>
                       {isSafeExamImageUrl(stageImageUrl) ? (
                         <figure className="mx-auto flex flex-col items-center justify-center">
@@ -1659,14 +1726,14 @@ export function LiveQuizHostPanel({
                               setZoomedImage({
                                 src: stageImageUrl,
                                 caption: stageImageCaption || undefined,
-                                title: `ภาพประกอบข้อ ${currentQuestion.number}`,
+                                title: `ภาพประกอบข้อ ${stageQuestion.number}`,
                               })
                             }
                             className="group relative mx-auto block max-w-full"
                           >
                             <img
                               src={stageImageUrl}
-                              alt={`ภาพประกอบข้อ ${currentQuestion.number}`}
+                              alt={`ภาพประกอบข้อ ${stageQuestion.number}`}
                               className="mx-auto block max-h-[38vh] max-w-full rounded-xl border border-slate-200 bg-white object-contain shadow-xs"
                             />
                             <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600 transition group-hover:bg-slate-200">
@@ -1686,28 +1753,28 @@ export function LiveQuizHostPanel({
                 })()}
 
                 {/* Options Grid or Short-Answer Reveal Banner */}
-                {(currentQuestion.choices || []).length > 0 ? (
+                {(stageQuestion.choices || []).length > 0 ? (
                   <div className="grid gap-3 sm:grid-cols-2">
                     {getChoiceDisplayOrder(
                       activeSession.pin_code,
-                      currentQuestion.number,
-                      (currentQuestion.choices || []).length,
+                      stageQuestion.number,
+                      (stageQuestion.choices || []).length,
                       activeLiveSettings.shuffleChoices,
                     ).map((origIdx, visualIdx) => {
-                      const choiceText = (currentQuestion.choices || [])[origIdx] || '';
+                      const choiceText = (stageQuestion.choices || [])[origIdx] || '';
                       const code = normalizeChoiceKey(origIdx);
                       const isCorrectOption = isRevealed && (isCurrentBonus || revealedCorrectKeys.has(code));
                       const dimmed = Boolean(isRevealed && !isCurrentBonus && revealedCorrectKeys.size > 0 && !isCorrectOption);
                       return (
                         <div
-                          key={`${currentQuestion.id}-opt-${origIdx}`}
+                          key={`${stageQuestion.id}-opt-${origIdx}`}
                           className={`flex items-center justify-between gap-3 rounded-2xl border-2 px-4 py-4 font-extrabold shadow-md transition-opacity motion-reduce:transition-none ${
                             OPTION_COLORS[visualIdx % OPTION_COLORS.length]
                           } ${dimmed ? 'opacity-35' : ''} ${isCorrectOption ? 'ring-4 ring-white' : ''}`}
                         >
                           <div className="flex items-center gap-3">
                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-black/25 text-sm font-black">
-                              {getChoiceDisplayLabel(config.choiceLabelType, visualIdx)}
+                              {getChoiceDisplayLabel(stageChoiceLabelType, visualIdx)}
                             </span>
                             <span className="text-base">{choiceText}</span>
                           </div>
@@ -1723,13 +1790,13 @@ export function LiveQuizHostPanel({
                     </p>
                     {!isCurrentBonus ? (
                       <p className="mt-1 text-xl font-black text-white">
-                        {(currentQuestion.acceptedTextAnswers || []).join(' / ') || 'ตรวจโดยคุณครู'}
+                        {revealedShortAnswers.join(' / ') || 'ตรวจโดยคุณครู'}
                       </p>
                     ) : null}
                   </div>
                 ) : null}
 
-                {isRevealed && isCurrentBonus && (currentQuestion.choices || []).length > 0 ? (
+                {isRevealed && isCurrentBonus && (stageQuestion.choices || []).length > 0 ? (
                   <p className="rounded-full bg-sky-400/25 py-1.5 text-center text-xs font-black text-sky-100">
                     ข้อนี้ตั้งเป็นข้อแจกฟรี — นักเรียนทุกคนได้รับคะแนนเต็ม!
                   </p>
@@ -1802,7 +1869,7 @@ export function LiveQuizHostPanel({
                     >
                       <span>เฉลยตอนนี้</span>
                     </button>
-                  ) : (activeSession.current_question_index || 0) + 1 < authoredQuestions.length ? (
+                  ) : (activeSession.current_question_index || 0) + 1 < stageQuestions.length ? (
                     <button
                       type="button"
                       onClick={() =>

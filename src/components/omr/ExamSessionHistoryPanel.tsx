@@ -1115,12 +1115,19 @@ function ExamSessionAuditModal({
         }
       }
 
+      const matchesCurrentExam = matchesExamSetSession(sessionSummary, {
+        templateId: config.id || null,
+        assessmentId: config.assessmentId || null,
+        title: config.title,
+        subjectName: config.subjectName,
+      });
+      const effectiveScaleMax = matchesCurrentExam ? config.scaledMaxScore : null;
       const matched = eligibleSubs.map((s) => ({
         studentId: s.student_id!,
         score: computeEffectiveExamScore(
           Number(s.score || 0),
           Number(s.max_score || 0),
-          config.scaledMaxScore,
+          effectiveScaleMax,
         ).totalScore,
         note:
           sessionSummary.mode === 'live_quiz'
