@@ -1,4 +1,5 @@
 import { AccessibilitySettings } from '../components/shared/AccessibilitySettings';
+import { AmbientBackground } from '../components/shared/AmbientBackground';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Home, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
@@ -38,6 +39,7 @@ interface AppShellProps {
 
 export function AppShell({ activeView, children, navItems, session }: AppShellProps) {
   const location = useLocation();
+  const accountKey = `${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`;
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [activeContextualGuideId, setActiveContextualGuideId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
@@ -148,12 +150,7 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
       onClickCapture={(event) => recordMenuUsageFromNavigation(event.nativeEvent, session, navItems)}
     >
       <a href="#classcare-main-content" className="cc-skip-link">ข้ามไปยังเนื้อหา</a>
-      <div className="app-ambient-background no-print print:hidden" aria-hidden="true">
-        <span className="app-ambient-orb app-ambient-orb-one" />
-        <span className="app-ambient-orb app-ambient-orb-two" />
-        <span className="app-ambient-orb app-ambient-orb-three" />
-        <span className="app-ambient-mesh" />
-      </div>
+      <AmbientBackground accountKey={accountKey} />
       <Sidebar
         activeView={activeView}
         isCollapsed={isSidebarCollapsed}
@@ -177,7 +174,7 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
             session={session}
           />
           <ContextNav activeView={activeView} />
-          <AccessibilitySettings accountKey={`${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`} />
+          <AccessibilitySettings accountKey={accountKey} />
         </div>
         {activeModuleMaintenance && isSuperadmin ? (
           <div className="no-print mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-black text-amber-950 shadow-xs print:hidden">

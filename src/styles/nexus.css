@@ -35,13 +35,104 @@
   overflow-x: clip;
 }
 
-.app-ambient-background {
+.app-ambient-background,
+.app-ambient-snow-overlay {
+  --amb-c1: 59 130 182;
+  --amb-c2: 200 62 77;
+  --amb-c3: 47 125 91;
+  --amb-leaf: 47 125 91;
+  --amb-snow: 108 168 214;
+  --amb-opacity: 1;
+  --amb-speed-scale: 1.45;
   position: fixed;
   z-index: 0;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
   contain: strict;
+}
+
+.app-ambient-snow-overlay {
+  z-index: 2;
+}
+
+.app-ambient-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+@media (min-width: 1024px) {
+  .app-ambient-stage {
+    left: 240px;
+  }
+  .app-shell.is-sidebar-collapsed .app-ambient-stage {
+    left: 72px;
+  }
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-palette="winter"] {
+  --amb-c1: 59 130 182;
+  --amb-c2: 200 62 77;
+  --amb-c3: 47 125 91;
+  --amb-leaf: 47 125 91;
+  --amb-snow: 108 168 214;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-palette="sage"] {
+  --amb-c1: 47 125 91;
+  --amb-c2: 217 139 38;
+  --amb-c3: 45 114 163;
+  --amb-leaf: 58 145 106;
+  --amb-snow: 96 164 156;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-palette="sky"] {
+  --amb-c1: 37 125 184;
+  --amb-c2: 47 158 143;
+  --amb-c3: 109 165 217;
+  --amb-leaf: 45 138 178;
+  --amb-snow: 90 158 214;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-palette="ivory"] {
+  --amb-c1: 205 140 52;
+  --amb-c2: 145 158 96;
+  --amb-c3: 224 168 92;
+  --amb-leaf: 168 134 74;
+  --amb-snow: 176 154 114;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-palette="lavender"] {
+  --amb-c1: 122 104 189;
+  --amb-c2: 78 148 168;
+  --amb-c3: 164 128 206;
+  --amb-leaf: 126 112 184;
+  --amb-snow: 142 130 204;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-intensity="subtle"] {
+  --amb-opacity: 0.55;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-intensity="balanced"] {
+  --amb-opacity: 1;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-intensity="vivid"] {
+  --amb-opacity: 1.45;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-speed="slow"] {
+  --amb-speed-scale: 1.45;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-speed="normal"] {
+  --amb-speed-scale: 1;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-speed="static"] {
+  --amb-speed-scale: 1;
 }
 
 .app-shell-main {
@@ -55,155 +146,456 @@
   z-index: 3;
 }
 
-.app-ambient-background::before {
+/* Soft blur-free atmospheric wash (static, single painted gradient) */
+.app-ambient-wash {
   position: absolute;
-  inset: -30%;
-  content: "";
-  background: conic-gradient(
-    from 110deg at 52% 48%,
-    transparent 0deg,
-    rgb(47 125 91 / 0.04) 54deg,
-    transparent 112deg,
-    rgb(217 139 38 / 0.035) 184deg,
-    transparent 250deg,
-    rgb(45 114 163 / 0.03) 318deg,
-    transparent 360deg
-  );
+  inset: 0;
+  opacity: calc(0.85 * var(--amb-opacity));
+  background:
+    radial-gradient(62% 54% at 88% 8%, rgb(var(--amb-c1) / 0.095) 0%, transparent 70%),
+    radial-gradient(56% 48% at 10% 88%, rgb(var(--amb-c2) / 0.075) 0%, transparent 72%),
+    radial-gradient(48% 44% at 50% 48%, rgb(var(--amb-c3) / 0.045) 0%, transparent 74%);
+}
+
+.app-ambient-background[data-style="festive"] .app-ambient-wash {
+  background:
+    linear-gradient(180deg, rgb(var(--amb-snow) / 0.14) 0%, transparent 45%, rgb(var(--amb-snow) / 0.12) 100%),
+    radial-gradient(58% 46% at 84% 14%, rgb(var(--amb-c1) / 0.1) 0%, transparent 70%),
+    radial-gradient(50% 44% at 12% 84%, rgb(var(--amb-c3) / 0.08) 0%, transparent 72%);
+}
+
+/* Preset 0: Festive Snowfall & Santa (compositor-only, zero blur) */
+.app-ambient-flake {
+  position: absolute;
+  top: -28px;
+  display: block;
+  color: rgb(var(--amb-snow));
+  opacity: calc(0.68 * var(--amb-opacity));
   transform-origin: center;
 }
 
+.app-ambient-snow-overlay .app-ambient-flake {
+  opacity: calc(0.46 * var(--amb-opacity));
+}
+
+.app-ambient-flake-dot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--amb-snow) / 0.45);
+  background: radial-gradient(
+    circle at 35% 35%,
+    rgb(255 255 255 / 0.96) 0%,
+    rgb(var(--amb-snow) / 0.72) 56%,
+    rgb(var(--amb-snow) / 0.16) 100%
+  );
+}
+
+.app-ambient-flake-a {
+  animation: ambient-snow-fall-a calc(var(--snow-dur, 16s) * var(--amb-speed-scale)) linear calc(var(--snow-delay, 0s) * var(--amb-speed-scale)) infinite;
+}
+
+.app-ambient-flake-b {
+  animation: ambient-snow-fall-b calc(var(--snow-dur, 19s) * var(--amb-speed-scale)) linear calc(var(--snow-delay, 0s) * var(--amb-speed-scale)) infinite;
+}
+
+.app-ambient-sleigh {
+  position: absolute;
+  top: 4.5rem;
+  left: 0;
+  width: clamp(135px, 15vw, 195px);
+  opacity: calc(0.62 * var(--amb-opacity));
+  animation: ambient-sleigh-glide calc(42s * var(--amb-speed-scale)) linear -11s infinite;
+}
+
+.app-ambient-garland {
+  position: absolute;
+  top: 3.5rem;
+  right: 1rem;
+  width: clamp(120px, 13vw, 165px);
+  opacity: calc(0.76 * var(--amb-opacity));
+  transform-origin: top center;
+  animation: ambient-bauble-sway calc(6.5s * var(--amb-speed-scale)) ease-in-out infinite alternate;
+}
+
+.app-ambient-festive-floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 185px;
+  pointer-events: none;
+}
+
+.app-ambient-snow-hills {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 82px;
+  opacity: calc(0.78 * var(--amb-opacity));
+}
+
+.app-ambient-santa-corner {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0;
+  width: clamp(160px, 18vw, 220px);
+  opacity: calc(0.86 * var(--amb-opacity));
+}
+
+.app-ambient-santa-arm {
+  transform-box: fill-box;
+  transform-origin: 20% 80%;
+  animation: ambient-santa-wave calc(2.8s * var(--amb-speed-scale)) ease-in-out infinite alternate;
+}
+
+.app-ambient-snowman-corner {
+  position: absolute;
+  right: 5.5rem;
+  bottom: 0;
+  width: clamp(125px, 14vw, 175px);
+  opacity: calc(0.8 * var(--amb-opacity));
+}
+
+@media (max-width: 639px) {
+  .app-ambient-snowman-corner,
+  .app-ambient-garland {
+    display: none;
+  }
+  .app-ambient-santa-corner {
+    width: 136px;
+    opacity: calc(0.68 * var(--amb-opacity));
+  }
+}
+
+/* Preset 1: Floating Shapes (Botanical leaves & gentle geometric rings) */
+.app-ambient-shape {
+  position: absolute;
+  display: block;
+  transform-origin: center;
+  opacity: calc(0.32 * var(--amb-opacity));
+}
+
+.app-ambient-shape-kind-ring,
+.app-ambient-shape-kind-leaf {
+  opacity: calc(0.38 * var(--amb-opacity));
+}
+
+.app-ambient-shape-tone-c1 {
+  color: rgb(var(--amb-c1));
+}
+.app-ambient-shape-tone-c2 {
+  color: rgb(var(--amb-c2));
+}
+.app-ambient-shape-tone-c3 {
+  color: rgb(var(--amb-c3));
+}
+.app-ambient-shape-tone-leaf {
+  color: rgb(var(--amb-leaf));
+}
+
+.app-ambient-shape-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.app-ambient-shape-ring {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  background: radial-gradient(circle, rgb(var(--amb-c1) / 0.08) 0%, transparent 66%);
+}
+
+.app-ambient-shape-circle {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 35%, currentColor 0%, transparent 74%);
+}
+
+.app-ambient-shape-drift-a {
+  animation: ambient-shape-drift-a calc(var(--shape-dur, 28s) * var(--amb-speed-scale)) ease-in-out calc(var(--shape-delay, 0s) * var(--amb-speed-scale)) infinite alternate;
+}
+
+.app-ambient-shape-drift-b {
+  animation: ambient-shape-drift-b calc(var(--shape-dur, 32s) * var(--amb-speed-scale)) ease-in-out calc(var(--shape-delay, 0s) * var(--amb-speed-scale)) infinite alternate;
+}
+
+.app-ambient-shape-drift-c {
+  animation: ambient-shape-drift-c calc(var(--shape-dur, 26s) * var(--amb-speed-scale)) ease-in-out calc(var(--shape-delay, 0s) * var(--amb-speed-scale)) infinite alternate;
+}
+
+/* Preset 2: Botanical Aurora (pre-feathered radial gradients, zero blur) */
 .app-ambient-orb {
   position: absolute;
   display: block;
   border-radius: 999px;
-  opacity: 0.72;
-  filter: blur(64px);
+  opacity: calc(0.88 * var(--amb-opacity));
 }
 
 .app-ambient-orb-one {
-  top: -14rem;
-  right: -10rem;
+  top: -12rem;
+  right: -8rem;
   width: clamp(28rem, 48vw, 52rem);
   height: clamp(28rem, 48vw, 52rem);
-  background: rgb(47 125 91 / 0.11);
+  background: radial-gradient(circle at center, rgb(var(--amb-c1) / 0.14) 0%, rgb(var(--amb-c1) / 0.05) 44%, transparent 72%);
+  animation: ambient-float-one calc(26s * var(--amb-speed-scale)) ease-in-out infinite alternate;
 }
 
 .app-ambient-orb-two {
-  top: 34%;
-  left: 12%;
-  width: clamp(22rem, 36vw, 40rem);
-  height: clamp(22rem, 36vw, 40rem);
-  background: rgb(217 139 38 / 0.09);
+  top: 28%;
+  left: 6%;
+  width: clamp(24rem, 38vw, 42rem);
+  height: clamp(24rem, 38vw, 42rem);
+  background: radial-gradient(circle at center, rgb(var(--amb-c2) / 0.11) 0%, rgb(var(--amb-c2) / 0.04) 44%, transparent 72%);
+  animation: ambient-float-two calc(32s * var(--amb-speed-scale)) ease-in-out -8s infinite alternate;
 }
 
 .app-ambient-orb-three {
-  right: 8%;
-  bottom: -16rem;
+  right: 6%;
+  bottom: -14rem;
   width: clamp(26rem, 42vw, 46rem);
   height: clamp(26rem, 42vw, 46rem);
-  background: rgb(45 114 163 / 0.08);
+  background: radial-gradient(circle at center, rgb(var(--amb-c3) / 0.10) 0%, rgb(var(--amb-c3) / 0.035) 44%, transparent 72%);
+  animation: ambient-float-three calc(30s * var(--amb-speed-scale)) ease-in-out -14s infinite alternate;
 }
 
+/* Preset 3: Silk Waves (compositor-only infinite horizontal loop) */
+.app-ambient-wave-layer {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.app-ambient-wave-top {
+  top: 0;
+  height: clamp(7rem, 16vh, 11rem);
+  color: rgb(var(--amb-c3));
+  opacity: calc(0.08 * var(--amb-opacity));
+}
+
+.app-ambient-wave-bottom {
+  bottom: 0;
+  height: clamp(8rem, 19vh, 13rem);
+  color: rgb(var(--amb-c1));
+  opacity: calc(0.11 * var(--amb-opacity));
+}
+
+.app-ambient-wave-track {
+  display: block;
+  width: 200%;
+  height: 100%;
+  animation: ambient-wave-slide calc(36s * var(--amb-speed-scale)) linear infinite;
+}
+
+.app-ambient-wave-track-reverse {
+  animation-duration: calc(46s * var(--amb-speed-scale));
+  animation-direction: reverse;
+}
+
+/* Preset 4: Soft Grid + Diagonal Light Sheen */
 .app-ambient-mesh {
   position: absolute;
   inset: 0;
-  opacity: 0.22;
+  opacity: calc(0.24 * var(--amb-opacity));
   background-image: radial-gradient(
     circle,
-    rgb(31 42 34 / 0.16) 0.7px,
-    transparent 0.8px
+    rgb(var(--amb-c1) / 0.28) 0.85px,
+    transparent 0.95px
   );
   background-size: 28px 28px;
-  mask-image: linear-gradient(to bottom, black, transparent 82%);
+  mask-image: linear-gradient(to bottom, black, transparent 84%);
 }
 
-.app-shell.theme-dark .app-ambient-background::before {
-  background: conic-gradient(
-    from 100deg at 50% 44%,
-    transparent 0deg,
-    rgb(199 255 49 / 0.04) 62deg,
-    transparent 122deg,
-    rgb(16 185 129 / 0.035) 192deg,
-    transparent 258deg,
-    rgb(163 230 53 / 0.025) 318deg,
-    transparent 360deg
+.app-ambient-sheen {
+  position: absolute;
+  inset: -20% -35%;
+  opacity: calc(0.75 * var(--amb-opacity));
+  background: linear-gradient(
+    112deg,
+    transparent 24%,
+    rgb(var(--amb-c1) / 0.075) 46%,
+    rgb(var(--amb-c2) / 0.05) 54%,
+    transparent 76%
   );
+  animation: ambient-sheen-sweep calc(24s * var(--amb-speed-scale)) ease-in-out infinite alternate;
+}
+
+.app-shell.theme-dark .app-ambient-wash {
+  opacity: calc(0.58 * var(--amb-opacity));
 }
 
 .app-shell.theme-dark .app-ambient-orb {
-  opacity: 0.58;
-  filter: blur(96px);
+  opacity: calc(0.62 * var(--amb-opacity));
 }
-.app-shell.theme-dark .app-ambient-orb-one {
-  background: rgb(199 255 49 / 0.105);
-}
-.app-shell.theme-dark .app-ambient-orb-two {
-  background: rgb(16 185 129 / 0.075);
-}
-.app-shell.theme-dark .app-ambient-orb-three {
-  background: rgb(132 204 22 / 0.06);
-}
+
 .app-shell.theme-dark .app-ambient-mesh {
-  opacity: 0.2;
-  background-image: radial-gradient(
-    circle,
-    rgb(231 255 161 / 0.16) 0.65px,
-    transparent 0.75px
-  );
+  opacity: calc(0.18 * var(--amb-opacity));
   mask-image: linear-gradient(to bottom, black, transparent 76%);
 }
 
-@keyframes ambient-drift {
+@keyframes ambient-shape-drift-a {
   0% {
-    transform: translate3d(-2%, -1%, 0) rotate(-5deg) scale(0.96);
+    transform: translate3d(-10px, 14px, 0) rotate(calc(var(--shape-rot, 0deg) - 6deg)) scale(0.96);
+  }
+  50% {
+    transform: translate3d(12px, -16px, 0) rotate(calc(var(--shape-rot, 0deg) + 4deg)) scale(1.03);
   }
   100% {
-    transform: translate3d(3%, 2%, 0) rotate(8deg) scale(1.06);
+    transform: translate3d(-6px, -28px, 0) rotate(calc(var(--shape-rot, 0deg) + 9deg)) scale(0.99);
+  }
+}
+
+@keyframes ambient-shape-drift-b {
+  0% {
+    transform: translate3d(12px, 10px, 0) rotate(calc(var(--shape-rot, 0deg) + 5deg)) scale(1.02);
+  }
+  50% {
+    transform: translate3d(-14px, -14px, 0) rotate(calc(var(--shape-rot, 0deg) - 4deg)) scale(0.95);
+  }
+  100% {
+    transform: translate3d(8px, -24px, 0) rotate(calc(var(--shape-rot, 0deg) - 9deg)) scale(1.04);
+  }
+}
+
+@keyframes ambient-shape-drift-c {
+  0% {
+    transform: translate3d(-8px, -12px, 0) rotate(calc(var(--shape-rot, 0deg) - 4deg)) scale(0.95);
+  }
+  50% {
+    transform: translate3d(14px, 8px, 0) rotate(calc(var(--shape-rot, 0deg) + 7deg)) scale(1.05);
+  }
+  100% {
+    transform: translate3d(-10px, 20px, 0) rotate(calc(var(--shape-rot, 0deg) + 12deg)) scale(0.98);
   }
 }
 
 @keyframes ambient-float-one {
   0% {
-    transform: translate3d(0, 0, 0) scale(0.94);
+    transform: translate3d(0, 0, 0) scale(0.95);
   }
   100% {
-    transform: translate3d(-10vw, 12vh, 0) scale(1.08);
+    transform: translate3d(-8vw, 10vh, 0) scale(1.06);
   }
 }
 
 @keyframes ambient-float-two {
   0% {
-    transform: translate3d(-7vw, 4vh, 0) scale(1);
+    transform: translate3d(-5vw, 3vh, 0) scale(0.98);
   }
   100% {
-    transform: translate3d(14vw, -12vh, 0) scale(1.16);
+    transform: translate3d(10vw, -9vh, 0) scale(1.09);
   }
 }
 
 @keyframes ambient-float-three {
   0% {
-    transform: translate3d(7vw, 5vh, 0) scale(1.08);
+    transform: translate3d(5vw, 4vh, 0) scale(1.05);
   }
   100% {
-    transform: translate3d(-12vw, -10vh, 0) scale(0.92);
+    transform: translate3d(-9vw, -8vh, 0) scale(0.94);
   }
 }
 
-@keyframes ambient-mesh-shift {
+@keyframes ambient-wave-slide {
   from {
-    background-position: 0 0;
+    transform: translate3d(0, 0, 0);
   }
   to {
-    background-position: 56px 28px;
+    transform: translate3d(-50%, 0, 0);
   }
+}
+
+@keyframes ambient-sheen-sweep {
+  from {
+    transform: translate3d(-18%, -4%, 0);
+  }
+  to {
+    transform: translate3d(18%, 4%, 0);
+  }
+}
+
+@keyframes ambient-snow-fall-a {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--snow-sway, 18px), 54vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-sway, 18px) * -0.5), 112vh, 0) rotate(360deg);
+  }
+}
+
+@keyframes ambient-snow-fall-b {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--snow-sway, -18px), 52vh, 0) rotate(-160deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-sway, -18px) * -0.6), 112vh, 0) rotate(-320deg);
+  }
+}
+
+@keyframes ambient-sleigh-glide {
+  0% {
+    transform: translate3d(-260px, 8px, 0) rotate(-2deg);
+  }
+  50% {
+    transform: translate3d(48vw, -10px, 0) rotate(1deg);
+  }
+  100% {
+    transform: translate3d(102vw, -18px, 0) rotate(-1.5deg);
+  }
+}
+
+@keyframes ambient-bauble-sway {
+  from {
+    transform: rotate(-2.5deg);
+  }
+  to {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes ambient-santa-wave {
+  from {
+    transform: rotate(-7deg);
+  }
+  to {
+    transform: rotate(9deg);
+  }
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-paused="true"] * {
+  animation-play-state: paused !important;
+}
+
+:is(.app-ambient-background, .app-ambient-snow-overlay)[data-speed="static"] * {
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-ambient-background::before,
-  .app-ambient-orb,
-  .app-ambient-mesh {
+  .app-ambient-background *,
+  .app-ambient-snow-overlay * {
     animation: none !important;
   }
+}
+
+html[data-cc-reduced-motion="true"] .app-ambient-background *,
+html[data-cc-reduced-motion="true"] .app-ambient-snow-overlay * {
+  animation: none !important;
 }
 
 .app-shell.theme-dark {
