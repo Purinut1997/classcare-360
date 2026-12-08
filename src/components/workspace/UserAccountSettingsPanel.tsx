@@ -292,9 +292,9 @@ export function UserAccountSettingsPanel({
             <button
               type="button"
               onClick={() => setShowPasswords((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-[11px] font-black text-slate-500 hover:text-slate-800"
+              className="inline-flex min-h-10 items-center gap-1.5 px-2 text-xs font-black text-slate-600 hover:text-slate-900"
             >
-              {showPasswords ? <EyeOff size={13} /> : <Eye size={13} />}
+              {showPasswords ? <EyeOff size={14} /> : <Eye size={14} />}
               {showPasswords ? 'ซ่อนรหัส' : 'แสดงรหัส'}
             </button>
           </div>

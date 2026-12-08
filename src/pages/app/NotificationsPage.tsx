@@ -1554,7 +1554,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
                       <h3 className="font-black text-slate-950">เคสดูแลช่วยเหลือนักเรียนที่ต้องติดตาม ({careCases.length})</h3>
                     </div>
                     <Link
-                      className="text-xs font-black text-blue-600 hover:underline"
+                      className="inline-flex min-h-10 items-center px-2 text-xs font-black text-blue-600 hover:underline"
                       to="/app/dashboard?view=students"
                     >
                       ดูนักเรียนทั้งหมด &rarr;

@@ -20,10 +20,6 @@ const contextNav: Record<string, ContextNavTab[]> = {
     { kind: 'param', label: 'หน้าผู้ปกครอง', param: 'studentView', value: 'portal' },
     { kind: 'param', label: 'ประวัติ', param: 'studentView', value: 'timeline' },
   ],
-  schedule: [
-    { kind: 'param', label: 'ตารางสอน', param: 'scheduleView', value: 'table' },
-    { kind: 'param', label: 'ตั้งค่าคาบและวิชา', param: 'scheduleView', value: 'settings' },
-  ],
   notifications: [
     { kind: 'view', label: 'กล่องแจ้งเตือน', targetView: 'notifications' },
     { kind: 'view', label: 'ตั้งเวลาเตือนเด็กเสี่ยง', targetView: 'automation' },
@@ -64,7 +60,6 @@ const contextNav: Record<string, ContextNavTab[]> = {
 
 const defaults: Record<string, string> = {
   students: 'roster',
-  schedule: 'table',
 };
 
 export function ContextNav({ activeView }: ContextNavProps) {

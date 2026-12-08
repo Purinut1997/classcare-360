@@ -44,7 +44,12 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
   const [activeContextualGuideId, setActiveContextualGuideId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     try {
-      return window.localStorage.getItem('classcare_sidebar_collapsed') === 'true';
+      const saved = window.localStorage.getItem('classcare_sidebar_collapsed');
+      if (saved === 'true' || saved === 'false') {
+        return saved === 'true';
+      }
+      // Default to compact 72px icon rail on portrait/compact tablets (768px–1023px)
+      return window.innerWidth >= 768 && window.innerWidth < 1024;
     } catch {
       return false;
     }

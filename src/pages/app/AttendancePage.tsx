@@ -1818,7 +1818,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
             <button
               type="button"
               onClick={() => setCardDensity('compact')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                 cardDensity === 'compact'
                   ? 'bg-white text-stone-900 shadow-xs'
                   : 'text-stone-500 hover:text-stone-800'
@@ -1831,7 +1831,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
             <button
               type="button"
               onClick={() => setCardDensity('spacious')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                 cardDensity === 'spacious'
                   ? 'bg-white text-stone-900 shadow-xs'
                   : 'text-stone-500 hover:text-stone-800'
@@ -1844,7 +1844,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
             <button
               type="button"
               onClick={() => setCardDensity('list')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                 cardDensity === 'list'
                   ? 'bg-white text-stone-900 shadow-xs'
                   : 'text-stone-500 hover:text-stone-800'
@@ -1860,7 +1860,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
             <button
               type="button"
               onClick={() => markAll('present')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#8CC6A7] bg-gradient-to-b from-[#FAFBF8] to-[#E9F0EA] px-3.5 py-1.5 text-xs sm:text-sm font-bold text-[#1C573D] hover:shadow-md active:scale-95 transition-all shadow-xs cursor-pointer"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#8CC6A7] bg-gradient-to-b from-[#FAFBF8] to-[#E9F0EA] px-3.5 py-2 text-xs sm:text-sm font-bold text-[#1C573D] hover:shadow-md active:scale-95 transition-all shadow-xs cursor-pointer"
             >
               <Check size={14} className="text-[#1C573D] stroke-[3]" />
               <span>ตั้งทุกคนเป็น “มา”</span>
@@ -1868,7 +1868,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
             <button
               type="button"
               onClick={() => setIsQuickRollOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-all active:scale-95 shadow-xs cursor-pointer ${
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-bold transition-all active:scale-95 shadow-xs cursor-pointer ${
                 isQuickRollOpen
                   ? 'border-amber-400 bg-amber-200 text-amber-950 shadow-inner'
                   : 'border-amber-300 bg-gradient-to-b from-amber-50 to-amber-100/70 text-amber-900 hover:shadow-md'
@@ -2141,14 +2141,14 @@ export function AttendancePage({ session }: AttendancePageProps) {
                         }}
                         onPointerDown={(e) => e.stopPropagation()}
                         onPointerUp={(e) => e.stopPropagation()}
-                        className={`relative flex h-5 w-5 sm:h-5.5 sm:w-5.5 items-center justify-center rounded-full transition-all cursor-pointer z-20 shadow-xs ${
+                        className={`relative flex h-8 w-8 items-center justify-center rounded-full transition-all cursor-pointer z-20 shadow-xs ${
                           hasNote
                             ? 'bg-amber-100 text-amber-900 border border-amber-300 ring-2 ring-amber-400/50'
                             : 'bg-white/80 hover:bg-white text-stone-600 hover:text-stone-900 border border-white/70'
-                        } hover:scale-115 active:scale-90`}
+                        } hover:scale-110 active:scale-95`}
                         title={hasNote ? `หมายเหตุ: "${notes[student.id]}" (กดเพื่อแก้ไข)` : 'กดเพื่อดูรายละเอียด / ใส่หมายเหตุ'}
                       >
-                        <Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                        <Pencil className="h-3.5 w-3.5" />
                         {hasNote && (
                           <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
                             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
@@ -2247,15 +2247,15 @@ export function AttendancePage({ session }: AttendancePageProps) {
           </div>
 
           {/* Generous bottom spacer so page can scroll comfortably past bottom dock */}
-          <div className="h-32 sm:h-20 lg:h-10" aria-hidden="true" />
+          <div className="h-10 md:h-6" aria-hidden="true" />
         </section>
       </div>
 
       {/* ======================================================== */}
-      {/* BOTTOM FOOTER DOCK (Tactile Elevation & Glass Depth)     */}
+      {/* BOTTOM FOOTER DOCK (Sticky clearance above MobileNav)    */}
       {/* ======================================================== */}
       {classroomStudents.length > 0 && (
-        <div className="fixed inset-x-4 bottom-20 z-30 lg:sticky lg:bottom-4 lg:z-10 mx-auto max-w-sm sm:max-w-md rounded-2xl border border-white/80 bg-white/95 p-3.5 shadow-[0_16px_36px_-6px_rgba(28,52,43,0.22),0_4px_12px_rgba(0,0,0,0.06)] backdrop-blur-xl">
+        <div className="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-4 z-20 mx-auto mt-3 max-w-sm sm:max-w-md rounded-2xl border border-white/80 bg-white/95 p-3 shadow-[0_16px_36px_-6px_rgba(28,52,43,0.22),0_4px_12px_rgba(0,0,0,0.06)] backdrop-blur-xl">
           {/* Summary Text: มา 27 ขาด 1 ลา 1 สาย 1 */}
           <div className="flex items-center justify-center gap-3 sm:gap-4 text-base sm:text-lg font-bold text-[#1C342B]">
             <span>

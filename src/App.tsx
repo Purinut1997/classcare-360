@@ -701,7 +701,9 @@ function AppRoutes() {
   }
 
   const showStandaloneFooter =
-    location.pathname !== '/' && location.pathname !== '/app/dashboard';
+    location.pathname !== '/' &&
+    location.pathname !== '/app/dashboard' &&
+    location.pathname !== '/app/package';
   const isDarkFooterRoute = location.pathname === '/login';
 
   return (

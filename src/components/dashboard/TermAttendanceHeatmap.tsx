@@ -194,7 +194,7 @@ export function TermAttendanceHeatmap({ days, selectedDate, classroomName }: Ter
   };
 
   return (
-    <article className="rounded-[24px] border border-[#e5e8e1] bg-white p-5 shadow-2xs">
+    <article className="min-w-0 max-w-full overflow-hidden rounded-[24px] border border-[#e5e8e1] bg-white p-4 sm:p-5 shadow-2xs">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 font-display text-base font-extrabold text-[#1f2924]">
@@ -226,7 +226,7 @@ export function TermAttendanceHeatmap({ days, selectedDate, classroomName }: Ter
               type="button"
               onClick={() => setMetric(key)}
               aria-pressed={isActive}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition ${
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
                 isActive
                   ? cfg.activeClass
                   : 'border-[#e5e8e1] bg-[#fafbf9] text-[#55615a] hover:bg-[#f1f3ef]'
@@ -243,12 +243,15 @@ export function TermAttendanceHeatmap({ days, selectedDate, classroomName }: Ter
       </div>
 
       {/* Heatmap Matrix */}
-      <div className="mt-4 overflow-x-auto pb-1">
+      <p className="mt-3 text-xs font-bold text-[#2f7d5b] sm:hidden">
+        ← เลื่อนดูรายวันครบ 16 สัปดาห์ →
+      </p>
+      <div className="mt-2 sm:mt-4 w-full max-w-full overflow-x-auto pb-1">
         <div className="min-w-[460px]">
           {/* Month Headers */}
           <div className="mb-1.5 flex items-center pl-7">
             <div
-              className="grid flex-1 gap-1.5 text-[10px] font-bold text-[#8a968e]"
+              className="grid flex-1 gap-1.5 text-xs font-bold text-[#8a968e]"
               style={{ gridTemplateColumns: `repeat(${TOTAL_WEEKS}, minmax(0, 1fr))` }}
             >
               {weeks.map((week, idx) => {
@@ -266,7 +269,7 @@ export function TermAttendanceHeatmap({ days, selectedDate, classroomName }: Ter
           <div className="space-y-1.5">
             {WEEKDAY_LABELS.map((dayLabel, rowIdx) => (
               <div key={dayLabel} className="flex items-center gap-2">
-                <span className="w-5 shrink-0 text-[11px] font-bold text-[#8a968e]">{dayLabel}</span>
+                <span className="w-5 shrink-0 text-xs font-bold text-[#8a968e]">{dayLabel}</span>
                 <div
                   className="grid flex-1 gap-1.5"
                   style={{ gridTemplateColumns: `repeat(${TOTAL_WEEKS}, minmax(0, 1fr))` }}
@@ -313,7 +316,7 @@ export function TermAttendanceHeatmap({ days, selectedDate, classroomName }: Ter
       </div>
 
       {/* Selected Day Inspector / Footer Legend */}
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#f0f2ee] pt-3 text-[11px]">
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#f0f2ee] pt-3 text-xs">
         <div className="flex items-center gap-1.5 text-[#75827a]">
           <span>น้อย</span>
           {METRIC_META[metric].levels.map((cls) => (

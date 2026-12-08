@@ -574,7 +574,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#2F7D5B] hover:bg-[#256549] px-3 text-xs font-black text-white shadow-lg transition-all disabled:opacity-50 self-end"
                 >
                   <RefreshCw size={13} className={isSyncing ? 'animate-spin' : ''} />
-                  <span>{isSyncing ? 'กำลังจัดระเบียบ...' : 'แก้บัคนักเรียนอยู่ผิดห้อง'}</span>
+                  <span>{isSyncing ? 'กำลังจัดระเบียบ...' : 'จัดระเบียบห้องนักเรียนอัตโนมัติ'}</span>
                 </button>
               </>
             )}
@@ -583,10 +583,10 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
       </div>
 
       {/* 4 Interactive Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 mb-8 overflow-x-auto pb-1">
+      <div className="mb-8 flex w-full max-w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-200 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-2xl transition-all ${
+          className={`flex min-h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold transition-all ${
             activeTab === 'overview'
               ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
               : 'text-slate-600 hover:bg-slate-100'
@@ -598,7 +598,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
 
         <button
           onClick={() => setActiveTab('subjects')}
-          className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-2xl transition-all ${
+          className={`flex min-h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold transition-all ${
             activeTab === 'subjects'
               ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
               : 'text-slate-600 hover:bg-slate-100'
@@ -610,7 +610,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
 
         <button
           onClick={() => setActiveTab('documents')}
-          className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-2xl transition-all ${
+          className={`flex min-h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold transition-all ${
             activeTab === 'documents'
               ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
               : 'text-slate-600 hover:bg-slate-100'
@@ -622,7 +622,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
 
         <button
           onClick={() => setActiveTab('closing')}
-          className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-2xl transition-all ${
+          className={`flex min-h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold transition-all ${
             activeTab === 'closing'
               ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
               : 'text-slate-600 hover:bg-slate-100'
@@ -762,10 +762,10 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
 
               <div className="flex flex-wrap items-center gap-2">
                 {/* Status Filter */}
-                <div className="flex items-center rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                <div className="flex flex-wrap items-center rounded-xl bg-slate-100 p-1 text-xs font-bold">
                   <button
                     onClick={() => setStatusFilter('all')}
-                    className={`rounded-lg px-2.5 py-1 transition ${
+                    className={`min-h-9 rounded-lg px-3 py-1.5 transition ${
                       statusFilter === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'
                     }`}
                   >
@@ -773,7 +773,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                   </button>
                   <button
                     onClick={() => setStatusFilter('ready')}
-                    className={`rounded-lg px-2.5 py-1 transition ${
+                    className={`min-h-9 rounded-lg px-3 py-1.5 transition ${
                       statusFilter === 'ready' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500'
                     }`}
                   >
@@ -781,7 +781,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                   </button>
                   <button
                     onClick={() => setStatusFilter('attention')}
-                    className={`rounded-lg px-2.5 py-1 transition ${
+                    className={`min-h-9 rounded-lg px-3 py-1.5 transition ${
                       statusFilter === 'attention' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500'
                     }`}
                   >
@@ -797,7 +797,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                     placeholder="ค้นหาชื่อ หรือรหัส..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="h-9 w-40 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+                    className="h-10 w-44 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -805,7 +805,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                 <button
                   onClick={handleCopyRosterToExcel}
                   title="คัดลอกตารางนี้ลง Clipboard (เปิด Excel แล้วกด Ctrl+V ได้ทันที ทุกคอลัมน์จะแยกช่องสวยงาม)"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 hover:border-emerald-400 transition shadow-sm"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 hover:border-emerald-400 transition shadow-sm"
                 >
                   <Copy size={13} className="text-emerald-700" />
                   <span>คัดลอกลง Excel</span>
@@ -815,7 +815,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                 <button
                   onClick={handleDownloadRosterXlsx}
                   title="ดาวน์โหลดข้อมูลเป็นไฟล์ Excel (.xlsx) พร้อมจัดหน้า"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 transition shadow-sm"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 transition shadow-sm"
                 >
                   <Download size={13} />
                   <span>Excel (.xlsx)</span>
@@ -823,7 +823,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
 
                 <button
                   onClick={() => openDocsModal('pp5_suite')}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800 transition shadow-sm"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800 transition shadow-sm"
                 >
                   <Printer size={13} />
                   <span>พิมพ์ ปพ.๕ ทั้งห้อง</span>
@@ -831,7 +831,10 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <p className="border-b border-slate-100 bg-blue-50/70 px-4 py-2 text-xs font-bold text-blue-700 md:hidden">
+              ← เลื่อนตารางซ้าย–ขวาเพื่อดู GPA และปุ่ม ปพ.๖ →
+            </p>
+            <div className="w-full max-w-full overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold text-slate-500 uppercase">
@@ -917,7 +920,7 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
                         <td className="py-3 px-4 text-right">
                           <button
                             onClick={() => openDocsModal('pp6_individual', st.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm hover:bg-slate-50 transition"
                           >
                             <FileText size={12} className="text-slate-500" />
                             <span>ปพ.๖</span>
@@ -1215,10 +1218,6 @@ export function AcademicHubPage({ session }: AcademicHubPageProps) {
         session={session}
         term={selectedTerm === 'yearly' ? '1' : selectedTerm}
       />
-
-      <footer className="mt-12 text-center text-xs font-bold text-slate-400">
-        ระบบทะเบียนและงานวิชาการโรงเรียน มาตรฐาน สพฐ. • ClassCare 360
-      </footer>
     </main>
   );
 }

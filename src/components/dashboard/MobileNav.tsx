@@ -248,7 +248,7 @@ export function MobileNav({ activeView, navItems, onOpenGuide, session }: Mobile
       {/* ========================================================================= */}
       {isAllMenusOpen ? (
         <div
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/45 transition-opacity duration-200 lg:hidden"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/45 transition-opacity duration-200 md:hidden"
           onClick={() => setIsAllMenusOpen(false)}
         >
           <div
@@ -361,7 +361,7 @@ export function MobileNav({ activeView, navItems, onOpenGuide, session }: Mobile
               <button
                 type="button"
                 onClick={() => setSelectedCategory('all')}
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f7d5b] ${
+                className={`inline-flex min-h-10 shrink-0 items-center rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f7d5b] ${
                   selectedCategory === 'all'
                     ? 'border-[#1c342b] bg-[#1c342b] text-white'
                     : 'border-[#dce3d7] bg-white text-[#4b594f] hover:bg-[#fafbf8]'
@@ -377,7 +377,7 @@ export function MobileNav({ activeView, navItems, onOpenGuide, session }: Mobile
                     key={group.key}
                     type="button"
                     onClick={() => setSelectedCategory(group.key)}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f7d5b] ${
+                    className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2f7d5b] ${
                       isActive
                         ? 'border-[#2f7d5b] bg-[#e6f4ec] text-[#1c573d]'
                         : 'border-[#dce3d7] bg-white text-[#4b594f] hover:bg-[#fafbf8]'
@@ -513,15 +513,15 @@ export function MobileNav({ activeView, navItems, onOpenGuide, session }: Mobile
               <span className="absolute -right-0.5 -top-0.5 z-20 grid h-5 min-w-5 place-items-center rounded-full border-2 border-white bg-[#c25970] px-1 text-[9px] font-bold text-white shadow">
                 {unreadCount}
               </span>
-            ) : null}
-
-            <span className="absolute -bottom-1.5 z-20 rounded-full bg-[#1c342b] px-1.5 py-0.2 text-[8px] font-bold uppercase tracking-wider text-[#d1fae5] shadow-xs border border-white/70">
-              AI
-            </span>
+            ) : (
+              <span className="absolute -right-1 -top-1 z-20 rounded-full border border-white/80 bg-[#1c342b] px-1.5 py-0.5 text-[9px] font-bold leading-none tracking-wider text-[#d1fae5] shadow-xs">
+                AI
+              </span>
+            )}
           </button>
 
           <span
-            className={`mt-0.5 text-[8.5px] font-bold leading-none tracking-tight transition-colors ${
+            className={`mt-1 text-[10px] font-bold leading-none tracking-tight transition-colors ${
               isChatOpen ? 'text-[#2f7d5b] font-extrabold' : 'text-[#5b6a5f]'
             }`}
           >

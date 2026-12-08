@@ -17,6 +17,7 @@ import {
   Layers,
   Lightbulb,
   Lock,
+  Menu,
   Printer,
   ShieldCheck,
   Sparkles,
@@ -25,6 +26,7 @@ import {
   TrendingUp,
   UserCheck,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -40,6 +42,7 @@ type ShowcaseTab = 'overview' | 'pp5' | 'grading';
 
 export function LandingPage({ session }: LandingPageProps) {
   const [activeTab, setActiveTab] = useState<ShowcaseTab>('overview');
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const [mascotMessage, setMascotMessage] = useState(false);
 
@@ -52,24 +55,24 @@ export function LandingPage({ session }: LandingPageProps) {
       {/* 1. TOP STICKY NAVIGATION BAR */}
       {/* ======================================================== */}
       <header className="sticky top-0 z-50 border-b border-[#DCE3D7] bg-[#FAFBF8]/90 backdrop-blur-md transition-all">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8 lg:px-10">
-          <Link className="inline-flex items-center gap-3 group" to="/" aria-label="ClassCare 360 หน้าแรก">
-            <AppLogo className="h-10 w-10 rounded-2xl bg-white shadow-sm ring-1 ring-[#DCE3D7] group-hover:scale-105 transition-transform" />
-            <div className="flex flex-col">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-8 lg:px-10">
+          <Link className="inline-flex min-w-0 items-center gap-2.5 sm:gap-3 group" to="/" aria-label="ClassCare 360 หน้าแรก">
+            <AppLogo className="h-10 w-10 shrink-0 rounded-2xl bg-white shadow-sm ring-1 ring-[#DCE3D7] group-hover:scale-105 transition-transform" />
+            <div className="flex min-w-0 flex-col">
               <div className="flex items-center gap-2">
-                <span className="text-lg font-black tracking-tight text-[#1C342B]">ClassCare 360</span>
-                <span className="rounded-full bg-[#E9F0EA] px-2 py-0.5 text-[10px] font-extrabold text-[#2F7D5B] border border-[#DCE3D7]">
+                <span className="truncate text-base sm:text-lg font-black tracking-tight text-[#1C342B]">ClassCare 360</span>
+                <span className="shrink-0 rounded-full bg-[#E9F0EA] px-2 py-0.5 text-[10px] font-extrabold text-[#2F7D5B] border border-[#DCE3D7]">
                   v2.0
                 </span>
               </div>
-              <span className="text-[10px] font-semibold text-[#5A6F64] -mt-0.5 hidden sm:inline">
+              <span className="text-[11px] font-semibold text-[#5A6F64] -mt-0.5 hidden lg:inline">
                 ระบบสารสนเทศสถานศึกษา & เอกสาร ปพ. สพฐ.
               </span>
             </div>
           </Link>
 
-          {/* Center Links */}
-          <nav className="hidden md:flex items-center gap-7 text-xs font-bold text-[#5A6F64]">
+          {/* Center Links (Desktop >= 1024px prevents Tablet crowding) */}
+          <nav className="hidden lg:flex items-center gap-6 whitespace-nowrap text-xs font-bold text-[#5A6F64]">
             <a href="#features" className="hover:text-[#2F7D5B] transition">ฟีเจอร์หลัก</a>
             <a href="#official-docs" className="hover:text-[#2F7D5B] transition">เอกสาร ปพ.๕ / ปพ.๖</a>
             <a href="#how-it-works" className="hover:text-[#2F7D5B] transition">ขั้นตอนการใช้งาน</a>
@@ -78,23 +81,58 @@ export function LandingPage({ session }: LandingPageProps) {
           </nav>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <Link
-              className="inline-flex h-9 sm:h-10 items-center justify-center rounded-xl px-4 text-xs sm:text-sm font-bold text-[#1C342B] hover:text-[#2F7D5B] hover:bg-[#E9F0EA]/70 transition"
+              className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-xl px-3 sm:px-4 text-xs sm:text-sm font-bold text-[#1C342B] hover:text-[#2F7D5B] hover:bg-[#E9F0EA]/70 transition"
               to={session ? dashboardHref : '/login'}
             >
               {session ? 'ไปที่แอป' : 'เข้าสู่ระบบ'}
             </Link>
 
             <Link
-              className="inline-flex h-9 sm:h-10 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#1C342B] to-[#2F7D5B] px-4 sm:px-5 text-xs sm:text-sm font-bold text-white shadow-md shadow-[#1C342B]/15 hover:shadow-lg hover:scale-[1.02] active:scale-95 transition-all"
+              className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#1C342B] to-[#2F7D5B] px-3.5 sm:px-5 text-xs sm:text-sm font-bold text-white shadow-md shadow-[#1C342B]/15 hover:shadow-lg hover:scale-[1.02] active:scale-95 transition-all"
               to={startHref}
             >
               <span>{session ? 'เข้าสู่แดชบอร์ด' : 'เริ่มต้นใช้งานฟรี'}</span>
               <ArrowRight size={15} />
             </Link>
+
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen((v) => !v)}
+              aria-expanded={isMobileMenuOpen}
+              aria-label={isMobileMenuOpen ? 'ปิดเมนูนำทาง' : 'เปิดเมนูนำทาง'}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#DCE3D7] bg-white text-[#1C342B] hover:bg-[#E9F0EA]/60 lg:hidden"
+            >
+              {isMobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
           </div>
         </div>
+
+        {isMobileMenuOpen ? (
+          <nav
+            aria-label="เมนูนำทางมือถือและแท็บเล็ต"
+            className="border-t border-[#DCE3D7] bg-[#FAFBF8] px-4 py-3 sm:px-8 lg:hidden"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-sm font-bold text-[#1C342B]">
+              <a href="#features" onClick={() => setIsMobileMenuOpen(false)} className="flex min-h-10 items-center rounded-xl px-3 hover:bg-[#E9F0EA]/70">
+                ฟีเจอร์หลัก
+              </a>
+              <a href="#official-docs" onClick={() => setIsMobileMenuOpen(false)} className="flex min-h-10 items-center rounded-xl px-3 hover:bg-[#E9F0EA]/70">
+                เอกสาร ปพ.๕ / ปพ.๖
+              </a>
+              <a href="#how-it-works" onClick={() => setIsMobileMenuOpen(false)} className="flex min-h-10 items-center rounded-xl px-3 hover:bg-[#E9F0EA]/70">
+                ขั้นตอนการใช้งาน
+              </a>
+              <Link to="/pricing" onClick={() => setIsMobileMenuOpen(false)} className="flex min-h-10 items-center rounded-xl px-3 hover:bg-[#E9F0EA]/70">
+                แพ็กเกจ VIP
+              </Link>
+              <Link to="/public/report" onClick={() => setIsMobileMenuOpen(false)} className="flex min-h-10 items-center rounded-xl px-3 hover:bg-[#E9F0EA]/70">
+                พอร์ทัลตรวจผลการเรียน
+              </Link>
+            </div>
+          </nav>
+        ) : null}
       </header>
 
       {/* ======================================================== */}
@@ -269,11 +307,11 @@ export function LandingPage({ session }: LandingPageProps) {
                 </div>
 
                 {/* Showcase Interactive Tabs */}
-                <div className="flex items-center gap-1 rounded-xl bg-[#EEF2EC] p-1 text-xs font-bold">
+                <div className="flex w-full sm:w-auto overflow-x-auto flex-nowrap items-center gap-1 rounded-xl bg-[#EEF2EC] p-1 text-xs font-bold [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <button
                     type="button"
                     onClick={() => setActiveTab('overview')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all ${
+                    className={`inline-flex min-h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all ${
                       activeTab === 'overview'
                         ? 'bg-white text-[#1C342B] shadow-sm ring-1 ring-[#DCE3D7]'
                         : 'text-[#5A6F64] hover:text-[#1C342B]'
@@ -285,7 +323,7 @@ export function LandingPage({ session }: LandingPageProps) {
                   <button
                     type="button"
                     onClick={() => setActiveTab('pp5')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all ${
+                    className={`inline-flex min-h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all ${
                       activeTab === 'pp5'
                         ? 'bg-white text-[#1C342B] shadow-sm ring-1 ring-[#DCE3D7]'
                         : 'text-[#5A6F64] hover:text-[#1C342B]'
@@ -297,7 +335,7 @@ export function LandingPage({ session }: LandingPageProps) {
                   <button
                     type="button"
                     onClick={() => setActiveTab('grading')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all ${
+                    className={`inline-flex min-h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all ${
                       activeTab === 'grading'
                         ? 'bg-white text-[#1C342B] shadow-sm ring-1 ring-[#DCE3D7]'
                         : 'text-[#5A6F64] hover:text-[#1C342B]'

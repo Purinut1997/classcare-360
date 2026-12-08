@@ -209,12 +209,12 @@ export function Topbar({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [isNotificationOpen]);
-  const displayLabel = activeLabel === 'ภาพรวม' ? 'วันนี้' : activeLabel;
+  const displayLabel = activeLabel;
   const vipInfo = session ? getVipBadgeInfo(session.subscription, session.profile.role) : null;
 
   return (
     <header className="app-topbar">
-      <div className="min-w-0 flex items-center gap-2.5">
+      <div className="min-w-0 flex-1 sm:flex-initial flex items-center gap-2">
         <h1 className="truncate font-display text-base font-extrabold tracking-tight text-[#1f2924] sm:text-[17px]">
           {displayLabel}
         </h1>
@@ -259,7 +259,7 @@ export function Topbar({
             aria-expanded={contextualGuides.length > 1 ? isGuideMenuOpen : undefined}
             aria-haspopup={contextualGuides.length > 1 ? 'menu' : 'dialog'}
             aria-label="เปิดคู่มือการใช้งานหน้านี้"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 px-2.5 text-xs font-black text-emerald-900 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 px-3 text-xs font-black text-emerald-900 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-100"
             onClick={() => {
               if (contextualGuides.length === 1) {
                 onSelectContextualGuide(contextualGuides[0].id);
@@ -409,7 +409,7 @@ export function Topbar({
         title="ตั้งค่าบัญชีส่วนตัว & เปลี่ยนรหัสผ่าน"
         to={withDemoContext('/app/dashboard?view=workspace-settings&tab=account', location.search)}
       >
-        <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e6f4ec] text-xs font-bold text-[#1c573d] ring-1 ring-[#2f7d5b]/20">
+        <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#e6f4ec] text-xs font-bold text-[#1c573d] ring-1 ring-[#2f7d5b]/20">
           {getInitials(session?.profile.displayName)}
           {vipInfo?.isVip ? (
             <span

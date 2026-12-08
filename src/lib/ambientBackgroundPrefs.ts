@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type AmbientBackgroundStyle = 'festive' | 'shapes' | 'aurora' | 'waves' | 'grid' | 'off';
 export type AmbientBackgroundPalette = 'winter' | 'sage' | 'sky' | 'ivory' | 'lavender';
@@ -196,22 +196,33 @@ export function getAmbientStyleLabel(style: AmbientBackgroundStyle): string {
 
 export function useAmbientBackgroundSettings(accountKey: string) {
   const [settings, setSettings] = useState<AmbientBackgroundSettings>(() => loadAmbientBackgroundSettings(accountKey));
+  const settingsRef = useRef<AmbientBackgroundSettings>(settings);
 
   useEffect(() => {
-    setSettings(loadAmbientBackgroundSettings(accountKey));
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    const loaded = loadAmbientBackgroundSettings(accountKey);
+    settingsRef.current = loaded;
+    setSettings(loaded);
   }, [accountKey]);
 
   useEffect(() => {
     const handleCustomChange = (event: Event) => {
       const customEvent = event as CustomEvent<{ accountKey?: string; settings?: AmbientBackgroundSettings }>;
       if (customEvent.detail?.accountKey === accountKey && customEvent.detail.settings) {
-        setSettings(normalizeAmbientBackgroundSettings(customEvent.detail.settings));
+        const next = normalizeAmbientBackgroundSettings(customEvent.detail.settings);
+        settingsRef.current = next;
+        setSettings(next);
       }
     };
 
     const handleStorage = (event: StorageEvent) => {
       if (event.key === getAmbientStorageKey(accountKey)) {
-        setSettings(loadAmbientBackgroundSettings(accountKey));
+        const loaded = loadAmbientBackgroundSettings(accountKey);
+        settingsRef.current = loaded;
+        setSettings(loaded);
       }
     };
 
@@ -225,17 +236,17 @@ export function useAmbientBackgroundSettings(accountKey: string) {
 
   const updateSettings = useCallback(
     (patch: Partial<AmbientBackgroundSettings>) => {
-      setSettings((prev) => {
-        const next = normalizeAmbientBackgroundSettings({ ...prev, ...patch });
-        saveAmbientBackgroundSettings(accountKey, next);
-        return next;
-      });
+      const next = normalizeAmbientBackgroundSettings({ ...settingsRef.current, ...patch });
+      settingsRef.current = next;
+      setSettings(next);
+      saveAmbientBackgroundSettings(accountKey, next);
     },
     [accountKey],
   );
 
   const resetSettings = useCallback(() => {
     const next = { ...DEFAULT_AMBIENT_BG_SETTINGS };
+    settingsRef.current = next;
     setSettings(next);
     saveAmbientBackgroundSettings(accountKey, next);
   }, [accountKey]);

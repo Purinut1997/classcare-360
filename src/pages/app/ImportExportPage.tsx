@@ -1888,7 +1888,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
-                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-black text-slate-700 hover:bg-slate-100"
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-black text-slate-700 hover:bg-slate-100"
                 onClick={() => setShowSchemaGuideModal(true)}
                 type="button"
               >
@@ -1936,7 +1936,7 @@ export function ImportExportPage({ session }: ImportExportPageProps) {
               <button
                 type="button"
                 onClick={() => setShowSchemaGuideModal(true)}
-                className="inline-flex items-center gap-1 text-xs font-black text-cyan-700 hover:text-cyan-800 hover:underline"
+                className="inline-flex min-h-10 items-center gap-1 px-2 text-xs font-black text-cyan-700 hover:text-cyan-800 hover:underline"
               >
                 <HelpCircle size={14} />
                 ดูโครงร่าง

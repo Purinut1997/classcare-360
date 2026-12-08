@@ -912,7 +912,7 @@ export function DesirableCharacteristicsPage({ session }: DesirableCharacteristi
     <div className="space-y-6 pb-28">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-50 flex items-center gap-2 rounded-xl bg-[#1C342B] px-4 py-3 text-sm font-medium text-white shadow-2xl transition-all">
+        <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 sm:right-6 z-50 flex items-center gap-2 rounded-xl bg-[#1C342B] px-4 py-3 text-sm font-medium text-white shadow-2xl transition-all">
           <Sparkles className="h-4 w-4 text-amber-400" />
           <span>{toastMessage}</span>
         </div>
@@ -1708,14 +1708,14 @@ export function DesirableCharacteristicsPage({ session }: DesirableCharacteristi
       )}
 
       {/* Generous bottom spacer so page can scroll comfortably past bottom dock */}
-      <div className="h-32 sm:h-20 lg:h-10" aria-hidden="true" />
+      <div className="h-10 md:h-6" aria-hidden="true" />
       </div>
 
       {/* ======================================================== */}
-      {/* FLOATING ACTION DOCK                                     */}
+      {/* FLOATING ACTION DOCK: Sticky to prevent top filter occlusion */}
       {/* ======================================================== */}
       {viewMode === 'board' && filteredStudents.length > 0 && (
-        <div className="fixed inset-x-4 bottom-20 z-30 lg:sticky lg:bottom-4 lg:z-10 mx-auto max-w-sm sm:max-w-md rounded-2xl border border-[#DCE3D7] bg-[#FAFBF8]/95 p-3.5 shadow-xl backdrop-blur-md">
+        <div className="mt-4 md:sticky md:bottom-4 z-20 mx-auto max-w-sm sm:max-w-md rounded-2xl border border-[#DCE3D7] bg-[#FAFBF8]/95 p-3 shadow-xl backdrop-blur-md">
           {/* Summary Text */}
           <div className="flex items-center justify-center gap-3 sm:gap-4 text-xs sm:text-sm font-bold text-[#1C342B]">
             <span>

@@ -447,7 +447,7 @@ export function HelpCenterPage({ session }: HelpCenterPageProps) {
           </div>
 
           {/* Category Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 pb-1">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {categories.map((cat) => {
               const Icon = cat.icon;
               const isActive = selectedCategory === cat.id;
@@ -458,7 +458,7 @@ export function HelpCenterPage({ session }: HelpCenterPageProps) {
 
               return (
                 <button
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black transition ${
+                  className={`inline-flex min-h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition ${
                     isActive
                       ? 'bg-slate-900 text-white shadow-xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -470,7 +470,7 @@ export function HelpCenterPage({ session }: HelpCenterPageProps) {
                   <Icon size={13} aria-hidden="true" />
                   <span>{cat.label}</span>
                   <span
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+                    className={`rounded-md px-1.5 py-0.5 text-[11px] ${
                       isActive ? 'bg-white/20 text-white' : 'bg-white text-slate-500'
                     }`}
                   >
@@ -498,13 +498,13 @@ export function HelpCenterPage({ session }: HelpCenterPageProps) {
                         <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl shadow-xs ${guide.iconTone}`}>
                           <Icon size={16} aria-hidden="true" />
                         </span>
-                        <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[10px] font-black text-slate-600">
+                        <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-black text-slate-600">
                           {guide.categoryLabel}
                         </span>
                       </div>
                       {guide.isNew ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white shadow-xs">
-                          <Sparkles size={10} aria-hidden="true" />
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-black text-white shadow-xs">
+                          <Sparkles size={11} aria-hidden="true" />
                           อัปเดตล่าสุด
                         </span>
                       ) : null}
@@ -518,7 +518,7 @@ export function HelpCenterPage({ session }: HelpCenterPageProps) {
                     </p>
                   </div>
 
-                  <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
+                  <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-bold text-slate-500">
                       <ImageIcon className="text-emerald-600" size={13} aria-hidden="true" />
                       <span>{guide.steps.length} ขั้นตอน · มีภาพประกอบ</span>

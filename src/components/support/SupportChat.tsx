@@ -1370,17 +1370,17 @@ export function SupportChat({
                   type="button"
                   title="ตั้งค่า Gemini API Key"
                   onClick={() => setIsSettingsOpen(true)}
-                  className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white transition"
+                  className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white transition"
                 >
-                  <Settings size={15} />
+                  <Settings size={16} />
                 </button>
                 <button
                   type="button"
                   aria-label="ปิดหน้าต่าง"
-                  className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white transition"
+                  className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white transition"
                   onClick={() => setOpen(false)}
                 >
-                  <X size={17} />
+                  <X size={18} />
                 </button>
               </div>
             </div>
@@ -1742,12 +1742,13 @@ export function SupportChat({
                       value={aiInput}
                       onChange={(e) => setAiInput(e.target.value)}
                       disabled={isAiLoading}
-                      className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:border-[#2F7D5B] focus:outline-none shadow-2xs"
+                      className="min-h-11 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base sm:text-sm text-slate-800 placeholder-slate-400 focus:border-[#2F7D5B] focus:outline-none shadow-2xs"
                     />
                     <button
                       type="submit"
+                      aria-label="ส่งข้อความ"
                       disabled={isAiLoading || !aiInput.trim()}
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#1C342B] text-white shadow-xs hover:bg-[#2F7D5B] disabled:opacity-40 transition"
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#1C342B] text-white shadow-xs hover:bg-[#2F7D5B] disabled:opacity-40 transition"
                     >
                       <Send size={15} />
                     </button>
@@ -2475,11 +2476,11 @@ export function SupportChat({
         </section>
       ) : null}
 
-      {/* Floating Toggle Button with Glowing Cute Mascot (Desktop only, mobile/tablet uses Center Dock Button) */}
+      {/* Floating Toggle Button with Glowing Cute Mascot (Tablet/Desktop uses floating launcher, mobile uses Center Dock Button) */}
       <button
         aria-expanded={open}
         aria-label="ผู้ช่วยครูอัจฉริยะและติดต่อผู้ดูแลระบบ"
-        className="group relative ml-auto hidden lg:grid h-15 w-15 place-items-center rounded-full border-2 border-white/70 bg-gradient-to-br from-[#8CC6A7] via-[#2F7D5B] to-[#1C342B] p-0.5 text-white shadow-xl shadow-[#1C342B]/30 transition-all duration-300 hover:-translate-y-1.5 hover:scale-105 hover:shadow-[#2F7D5B]/40 active:scale-95 cursor-pointer pointer-events-auto"
+        className="group relative ml-auto hidden md:grid h-15 w-15 place-items-center rounded-full border-2 border-white/70 bg-gradient-to-br from-[#8CC6A7] via-[#2F7D5B] to-[#1C342B] p-0.5 text-white shadow-xl shadow-[#1C342B]/30 transition-all duration-300 hover:-translate-y-1.5 hover:scale-105 hover:shadow-[#2F7D5B]/40 active:scale-95 cursor-pointer pointer-events-auto"
         onClick={() => setOpen((value) => !value)}
       >
         {/* Subtle hover aura ring */}
@@ -2512,7 +2513,7 @@ export function SupportChat({
 
         {/* Floating Tooltip Bubble with Pointer Arrow (Only appears on hover, never blocks buttons) */}
         {!open && (
-          <div className="pointer-events-none absolute right-full mr-3 hidden lg:flex opacity-0 group-hover:opacity-100 items-center gap-2 rounded-2xl border border-[#DCE3D7] bg-white/95 px-3.5 py-2 text-xs font-black text-[#1C342B] shadow-2xl backdrop-blur-md whitespace-nowrap transition-all duration-200">
+          <div className="pointer-events-none absolute right-full mr-3 hidden md:flex opacity-0 group-hover:opacity-100 items-center gap-2 rounded-2xl border border-[#DCE3D7] bg-white/95 px-3.5 py-2 text-xs font-black text-[#1C342B] shadow-2xl backdrop-blur-md whitespace-nowrap transition-all duration-200">
             <CuteCareyAvatar type={mascotType} size={20} />
             <span className="text-[#1C342B]">
               มีอะไรให้{currentMascot.name}ช่วยไหม{politeEnding === "male" ? "ครับ" : "คะ"}?

@@ -3659,7 +3659,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
         </div>
 
         {/* 4 Demographics & Quality Modern KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:min-w-[500px]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full xl:w-auto xl:min-w-[500px]">
           {/* 1. Classroom Students & Gender Breakdown */}
           <div className="rounded-2xl border border-sky-200/80 bg-gradient-to-br from-white via-sky-50/40 to-sky-100/30 p-3.5 shadow-2xs">
             <div className="flex items-center justify-between text-sky-800">
@@ -3751,7 +3751,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
               type="button"
               onClick={handleFocusAddStudent}
               disabled={studentLimitReached || !canWriteRoster}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#2F7D5B] px-3.5 text-xs font-black text-white shadow-sm hover:bg-[#27684c] active:scale-95 disabled:opacity-50 transition-all"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#2F7D5B] px-3.5 text-xs font-black text-white shadow-sm hover:bg-[#27684c] active:scale-95 disabled:opacity-50 transition-all"
             >
               <UserPlus size={15} />
               <span>เพิ่มนักเรียนใหม่</span>
@@ -3762,7 +3762,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
                 type="button"
                 onClick={() => setIsClassroomModalOpen(true)}
                 disabled={classroomLimitReached}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 disabled:opacity-50"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 disabled:opacity-50"
               >
                 <School size={15} className="text-[#2F7D5B]" />
                 <span>เพิ่มห้องเรียน</span>
@@ -3771,7 +3771,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
 
             <Link
               to="/app/dashboard?view=import-export"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <FileSpreadsheet size={15} className="text-emerald-600" />
               <span>นำเข้า / ส่งออก Excel</span>
@@ -3779,7 +3779,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
 
             <Link
               to="/app/dashboard?view=reports&reportView=roster"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 text-xs font-black text-slate-700 shadow-2xs hover:bg-slate-50 transition-all dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Printer size={15} className="text-sky-600" />
               <span>พิมพ์ใบรายชื่อ A4</span>
@@ -3787,7 +3787,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
 
             <Link
               to="/app/dashboard?view=students&studentView=quality"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 text-xs font-black text-amber-900 shadow-2xs hover:bg-amber-100 transition-all"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 text-xs font-black text-amber-900 shadow-2xs hover:bg-amber-100 transition-all"
             >
               <Sparkles size={15} className="text-amber-600" />
               <span>ตรวจคุณภาพข้อมูล</span>
@@ -3827,11 +3827,11 @@ export function StudentsPage({ session }: StudentsPageProps) {
 
       <nav
         aria-label="เมนูย่อย Student 360"
-        className="mt-5 flex gap-2 overflow-x-auto rounded-3xl border border-amber-200/70 bg-white/80 p-2 shadow-sm lg:hidden"
+        className="mt-5 flex w-full max-w-full min-w-0 gap-2 overflow-x-auto rounded-3xl border border-amber-200/70 bg-white/80 p-2 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
       >
         {studentTaskLinks.map((item) => (
           <Link
-            className={`inline-flex h-10 shrink-0 items-center justify-center rounded-2xl px-4 text-xs font-black ring-1 transition hover:-translate-y-0.5 ${
+            className={`inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center rounded-2xl px-4 text-xs font-black ring-1 transition hover:-translate-y-0.5 ${
               activeStudentView === item.value
                 ? 'bg-slate-950 text-white ring-slate-950'
                 : 'text-slate-600 ring-slate-200 hover:bg-slate-950 hover:text-white hover:ring-slate-950'
@@ -3852,7 +3852,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
                 <UserRound size={15} aria-hidden="true" />
                 {activeStudentView === 'home-visit' ? (
                   <>
-                    ห้อที่ปรึกษา
+                    ห้องที่ปรึกษา
                     {homeroomScope.homeroomClassrooms[0] && (
                       <span className="rounded-full bg-amber-200/60 px-2 py-0.5 text-[10px] font-black text-amber-900">
                         {homeroomScope.homeroomClassrooms.map((c) => c.name).join(', ')}
@@ -3972,7 +3972,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
                     type="button"
                   >
                     <RefreshCw size={15} className={isRealigning ? 'animate-spin' : ''} aria-hidden="true" />
-                    <span>{isRealigning ? 'กำลังจัดระเบียบ...' : 'แก้บัคนักเรียนอยู่ผิดห้องทันที'}</span>
+                    <span>{isRealigning ? 'กำลังจัดระเบียบ...' : 'จัดระเบียบห้องนักเรียนอัตโนมัติ'}</span>
                   </button>
                 </div>
               </div>
@@ -4234,7 +4234,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
                 type="button"
               >
                 <RefreshCw size={14} className={isRealigning ? 'animate-spin' : ''} aria-hidden="true" />
-                <span>{isRealigning ? 'กำลังจัดระเบียบ...' : 'แก้บัคนักเรียนอยู่ผิดห้อง'}</span>
+                <span>{isRealigning ? 'กำลังจัดระเบียบ...' : 'จัดระเบียบห้องนักเรียน'}</span>
               </button>
             </div>
           ) : null}

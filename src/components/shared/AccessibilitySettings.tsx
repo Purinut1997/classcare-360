@@ -12,7 +12,7 @@ import {
 } from '../../lib/ambientBackgroundPrefs';
 
 const pillBase =
-  'inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors';
+  'inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors';
 const pillActive = 'border-emerald-600 bg-emerald-50 text-emerald-900 shadow-2xs';
 const pillIdle = 'border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:text-slate-900';
 
@@ -61,7 +61,7 @@ export function AccessibilitySettings({ accountKey }: { accountKey: string }) {
   const activeStyleLabel = getAmbientStyleLabel(ambient.style);
 
   return (
-    <details className="no-print mx-4 my-2 rounded-xl border border-slate-200 bg-white text-sm sm:mx-6">
+    <details className="no-print relative z-20 mx-4 my-2 max-w-full overflow-x-clip rounded-xl border border-slate-200 bg-white text-sm sm:mx-6">
       <summary className="min-h-11 cursor-pointer px-4 py-3 font-semibold text-slate-700 select-none">
         <span>ปรับการอ่านและการใช้งาน</span>
         <span className="ml-2.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/80 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
@@ -77,7 +77,7 @@ export function AccessibilitySettings({ accountKey }: { accountKey: string }) {
             ขนาดตัวอักษร
             <select
               aria-label="ขนาดตัวอักษร"
-              className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-slate-800"
+              className="h-10 min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800"
               value={settings.scale}
               onChange={(event) => update({ ...settings, scale: event.target.value })}
             >

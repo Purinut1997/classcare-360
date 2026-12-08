@@ -542,12 +542,12 @@ export function TodayBentoDashboard({
           aria-label="รายงานสถิติเงินออมรายวัน"
           className="bento-card relative flex min-h-[246px] flex-col justify-between overflow-hidden p-5 lg:col-span-5"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#f5dfc0] bg-[#fff5e6] text-[#c7741a]">
                 <PiggyBank size={14} aria-hidden="true" />
               </span>
-              <span className="truncate text-[14px] font-extrabold text-[#1f2924]">เงินออมรายวัน</span>
+              <span className="text-[14px] font-extrabold text-[#1f2924]">เงินออมรายวัน</span>
               <span
                 className="shrink-0 rounded-full bg-[#eef4f0] px-2 py-0.5 text-xs font-bold text-[#1c573d]"
                 title={isHomeroom ? 'ห้องที่ปรึกษา' : 'ห้องเรียนที่เลือก'}
@@ -559,13 +559,13 @@ export function TodayBentoDashboard({
             <div className="flex shrink-0 items-center gap-1.5">
               <Link
                 to="/app/dashboard?view=savings"
-                className="rounded-full bg-[#eaf5ef] px-2.5 py-1 text-xs font-bold text-[#1c573d] transition hover:brightness-95"
+                className="inline-flex min-h-9 items-center rounded-full bg-[#eaf5ef] px-3 py-1 text-xs font-bold text-[#1c573d] transition hover:brightness-95"
               >
                 บันทึกออม
               </Link>
               <Link
                 to="/app/dashboard?view=reports&reportView=savings"
-                className="rounded-full px-2 py-1 text-xs font-bold text-[#5c6861] transition hover:bg-[#f2f4f0]"
+                className="inline-flex min-h-9 items-center rounded-full px-2.5 py-1 text-xs font-bold text-[#5c6861] transition hover:bg-[#f2f4f0]"
               >
                 รายงาน ›
               </Link>

@@ -226,14 +226,14 @@ export function Sidebar({
               onClick={onToggleCollapse}
               title={collapsed ? 'ขยายแถบเมนู' : 'พับแถบเมนู'}
               aria-label={collapsed ? 'ขยายแถบเมนู' : 'พับแถบเมนู'}
-              className="hidden lg:grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[#7c8780] transition hover:bg-[#f3f4f1] hover:text-[#1f2924]"
+              className="hidden md:grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[#7c8780] transition hover:bg-[#f3f4f1] hover:text-[#1f2924]"
             >
               {collapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
             </button>
           ) : null}
           {forMobileDrawer ? (
             <button
-              className="ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[#75827a] hover:bg-[#f3f4f1] hover:text-[#1f2924] lg:hidden"
+              className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl text-[#75827a] hover:bg-[#f3f4f1] hover:text-[#1f2924] md:hidden"
               aria-label="ปิดเมนู"
               onClick={onClose}
               type="button"
@@ -460,7 +460,7 @@ export function Sidebar({
     <>
       {/* Mobile Drawer Overlay Container */}
       <div
-        className={`fixed inset-0 z-[100] lg:hidden ${
+        className={`fixed inset-0 z-[100] md:hidden ${
           isMobileOpen ? 'visible pointer-events-auto' : 'invisible pointer-events-none'
         }`}
       >
@@ -483,8 +483,8 @@ export function Sidebar({
 
       {/* Desktop Static Sidebar */}
       <aside
-        className={`app-sidebar hidden lg:sticky lg:top-0 lg:flex lg:h-screen ${
-          isCollapsed ? 'is-collapsed lg:w-[72px]' : 'lg:w-[240px]'
+        className={`app-sidebar hidden md:sticky md:top-0 md:flex md:h-screen ${
+          isCollapsed ? 'is-collapsed md:w-[72px]' : 'md:w-[240px]'
         }`}
       >
         {renderContent(false)}

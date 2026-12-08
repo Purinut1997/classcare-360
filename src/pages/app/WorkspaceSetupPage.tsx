@@ -434,7 +434,7 @@ export function WorkspaceSetupPage({ session }: WorkspaceSetupPageProps) {
                       <div className="mt-2 flex items-center gap-2">
                         <h2 className="text-2xl font-black tracking-tight text-slate-950">{workspace.name}</h2>
                         {(session.profile.role === 'superadmin' || workspace.role === 'teacher_owner') ? (
-                          <button aria-label="เปลี่ยนชื่อ workspace" className="inline-grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-cyan-300 hover:text-cyan-700" onClick={() => { setEditingWorkspaceId(workspace.id); setEditingWorkspaceName(workspace.name); }} title="เปลี่ยนชื่อ workspace" type="button"><Pencil size={16} /></button>
+                          <button aria-label="เปลี่ยนชื่อ workspace" className="inline-grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-cyan-300 hover:text-cyan-700" onClick={() => { setEditingWorkspaceId(workspace.id); setEditingWorkspaceName(workspace.name); }} title="เปลี่ยนชื่อ workspace" type="button"><Pencil size={16} /></button>
                         ) : null}
                       </div>
                     )}

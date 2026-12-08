@@ -1544,7 +1544,7 @@ export function SuperadminDashboard({ embedded = false }: SuperadminDashboardPro
         </header>
 
         <nav aria-label="เมนูย่อย Superadmin" className="mt-4 rounded-2xl border border-slate-200/90 bg-white p-2 shadow-sm">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {controlCenterSections.map((section) => {
               const Icon = section.icon;
               const isSelected = activeSection === section.key;
@@ -1651,7 +1651,7 @@ export function SuperadminDashboard({ embedded = false }: SuperadminDashboardPro
                   type="button"
                   onClick={() => void testDbPing()}
                   disabled={isPinging}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-black text-slate-700 hover:bg-slate-50 shadow-sm transition"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-black text-slate-700 hover:bg-slate-50 shadow-sm transition"
                 >
                   <Activity size={14} className={isPinging ? 'animate-spin text-cyan-600' : 'text-slate-400'} />
                   <span>{isPinging ? 'กำลังวัด Ping...' : dbPingMs !== null ? `Ping: ${dbPingMs}ms` : 'ทดสอบ Ping DB'}</span>
@@ -1832,7 +1832,7 @@ export function SuperadminDashboard({ embedded = false }: SuperadminDashboardPro
               type="button"
               onClick={() => setNotice(null)}
               aria-label="ปิดการแจ้งเตือน"
-              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-amber-700 hover:bg-amber-100"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-amber-700 hover:bg-amber-100"
             >
               <X size={15} />
             </button>

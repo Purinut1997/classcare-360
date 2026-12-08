@@ -650,12 +650,12 @@ export function SubjectCardsHub({
       ) : null}
 
       {/* Filter Bar: Classroom Pills + Search */}
-      <div className="flex flex-col gap-3 rounded-3xl border border-[#E5E8E1] bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex flex-col gap-3 rounded-3xl border border-[#E5E8E1] bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between min-w-0 max-w-full">
+        <div className="flex w-full min-w-0 max-w-full flex-1 items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onClick={() => onSelectClassroomFilter('all')}
-            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-black transition ${
+            className={`inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-3.5 text-xs font-black transition ${
               selectedClassroomId === 'all'
                 ? 'bg-[#1C342B] text-white shadow-xs'
                 : 'border border-[#DCE3D7] bg-[#FAFBF8] text-[#4C5751] hover:bg-[#EFF3EC]'
@@ -672,7 +672,7 @@ export function SubjectCardsHub({
                 key={room.id}
                 type="button"
                 onClick={() => onSelectClassroomFilter(room.id)}
-                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-black transition ${
+                className={`inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-3.5 text-xs font-black transition ${
                   isSelected
                     ? 'bg-[#2F7D5B] text-white shadow-xs'
                     : 'border border-[#DCE3D7] bg-white text-[#4C5751] hover:bg-[#FAFBF8]'
@@ -744,7 +744,7 @@ export function SubjectCardsHub({
               <button
                 type="button"
                 onClick={() => openQuickAddModal(false)}
-                className="inline-flex h-7 items-center gap-1 rounded-xl border border-[#DCE3D7] bg-white px-2.5 text-[11px] font-black text-[#2F7D5B] hover:bg-[#FAFBF8]"
+                className="inline-flex h-10 items-center gap-1 rounded-xl border border-[#DCE3D7] bg-white px-3 text-xs font-black text-[#2F7D5B] hover:bg-[#FAFBF8]"
               >
                 <Plus size={12} aria-hidden="true" />
                 <span>เพิ่มรายวิชาหลัก</span>
@@ -826,9 +826,9 @@ export function SubjectCardsHub({
                               }}
                               title={`แก้ไขรหัสวิชาหรือระดับชั้น ${card.subjectName}`}
                               aria-label={`แก้ไขรายวิชา ${card.subjectName}`}
-                              className="grid h-8 w-8 place-items-center rounded-full bg-white/85 text-slate-500 ring-1 ring-black/5 transition hover:bg-emerald-50 hover:text-emerald-700 hover:ring-emerald-200"
+                              className="grid h-10 w-10 place-items-center rounded-full bg-white/85 text-slate-500 ring-1 ring-black/5 transition hover:bg-emerald-50 hover:text-emerald-700 hover:ring-emerald-200"
                             >
-                              <Edit3 size={14} aria-hidden="true" />
+                              <Edit3 size={15} aria-hidden="true" />
                             </button>
                           ) : null}
                           {onDeleteSubject ? (
@@ -840,12 +840,12 @@ export function SubjectCardsHub({
                               }}
                               title={`ลบการ์ดวิชา ${card.subjectName} (${card.gradeLevel || ''})`}
                               aria-label={`ลบรายวิชา ${card.subjectName}`}
-                              className="grid h-8 w-8 place-items-center rounded-full bg-white/85 text-slate-400 ring-1 ring-black/5 transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200"
+                              className="grid h-10 w-10 place-items-center rounded-full bg-white/85 text-slate-400 ring-1 ring-black/5 transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200"
                             >
-                              <Trash2 size={14} aria-hidden="true" />
+                              <Trash2 size={15} aria-hidden="true" />
                             </button>
                           ) : null}
-                          <span className="grid h-8 w-8 place-items-center rounded-full bg-white/85 text-[#5C6861] ring-1 ring-black/5 transition group-hover:bg-[#2F7D5B] group-hover:text-white">
+                          <span className="grid h-10 w-10 place-items-center rounded-full bg-white/85 text-[#5C6861] ring-1 ring-black/5 transition group-hover:bg-[#2F7D5B] group-hover:text-white">
                             <ChevronRight size={16} aria-hidden="true" />
                           </span>
                         </div>
@@ -865,7 +865,7 @@ export function SubjectCardsHub({
                                     event.stopPropagation();
                                     onOpenSubject(card, room.id);
                                   }}
-                                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-bold transition ${
+                                  className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
                                     hasRoomCols
                                       ? 'bg-[#1C342B] text-white shadow-2xs hover:bg-[#2F7D5B]'
                                       : 'bg-white/90 text-[#3B4740] ring-1 ring-black/10 hover:bg-[#EAF5EF] hover:text-[#1C342B]'
@@ -1025,9 +1025,9 @@ export function SubjectCardsHub({
                             }}
                             title={`ตั้งค่ารหัสวิชาซ่อมเสริม ${card.subjectName}`}
                             aria-label={`แก้ไขวิชาซ่อมเสริม ${card.subjectName}`}
-                            className="grid h-8 w-8 place-items-center rounded-full bg-slate-50 text-slate-500 ring-1 ring-black/5 transition hover:bg-violet-50 hover:text-violet-700 hover:ring-violet-200"
+                            className="grid h-10 w-10 place-items-center rounded-full bg-slate-50 text-slate-500 ring-1 ring-black/5 transition hover:bg-violet-50 hover:text-violet-700 hover:ring-violet-200"
                           >
-                            <Edit3 size={14} aria-hidden="true" />
+                            <Edit3 size={15} aria-hidden="true" />
                           </button>
                         ) : null}
                         {onDeleteSubject ? (
@@ -1039,12 +1039,12 @@ export function SubjectCardsHub({
                             }}
                             title={`ลบวิชาซ่อมเสริม ${card.subjectName} (${card.gradeLevel || ''})`}
                             aria-label={`ลบวิชาซ่อมเสริม ${card.subjectName}`}
-                            className="grid h-8 w-8 place-items-center rounded-full bg-slate-50 text-slate-400 ring-1 ring-black/5 transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200"
+                            className="grid h-10 w-10 place-items-center rounded-full bg-slate-50 text-slate-400 ring-1 ring-black/5 transition hover:bg-rose-50 hover:text-rose-600 hover:ring-rose-200"
                           >
-                            <Trash2 size={14} aria-hidden="true" />
+                            <Trash2 size={15} aria-hidden="true" />
                           </button>
                         ) : null}
-                        <span className="grid h-8 w-8 place-items-center rounded-full bg-slate-50 text-slate-500 ring-1 ring-black/5 transition group-hover:bg-violet-700 group-hover:text-white">
+                        <span className="grid h-10 w-10 place-items-center rounded-full bg-slate-50 text-slate-500 ring-1 ring-black/5 transition group-hover:bg-violet-700 group-hover:text-white">
                           <ChevronRight size={16} aria-hidden="true" />
                         </span>
                       </div>

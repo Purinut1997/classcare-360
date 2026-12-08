@@ -6926,7 +6926,7 @@ function TeacherReportsPage({ session }: ReportsPageProps) {
 
       {/* Sticky Smartphone Bottom Print/Export Bar */}
       {printableReport ? (
-        <div className="fixed inset-x-0 bottom-16 z-30 flex items-center justify-between gap-2 border-t border-slate-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md md:hidden">
+        <div className="sticky bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-20 -mx-4 mt-4 flex items-center justify-between gap-2 border-y border-slate-200 bg-white/95 px-3 py-2.5 shadow-lg backdrop-blur-md md:hidden">
           <button
             type="button"
             onClick={() => setDisplayMode((m) => (m === 'a4' ? 'mobile' : 'a4'))}

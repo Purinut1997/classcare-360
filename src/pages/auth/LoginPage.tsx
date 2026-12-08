@@ -333,10 +333,10 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                 </div>
               </div>
               <Link
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#5A6F64] hover:text-[#2F7D5B] transition group bg-[#F6F7F3] hover:bg-[#E9F0EA] px-3 py-1.5 rounded-full border border-[#DCE3D7]"
+                className="inline-flex min-h-10 items-center gap-1.5 text-xs font-bold text-[#5A6F64] hover:text-[#2F7D5B] transition group bg-[#F6F7F3] hover:bg-[#E9F0EA] px-3.5 py-2 rounded-full border border-[#DCE3D7]"
                 to="/"
               >
-                <ArrowLeft size={13} className="group-hover:-translate-x-0.5 transition-transform" />
+                <ArrowLeft size={14} className="group-hover:-translate-x-0.5 transition-transform" />
                 <span>หน้าหลัก</span>
               </Link>
             </div>
@@ -352,7 +352,7 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                     key={item.mode}
                     onClick={() => switchMode(item.mode)}
                     type="button"
-                    className={`flex items-center justify-center gap-1.5 py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`flex min-h-11 items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-bold transition-all ${
                       isActive
                         ? 'bg-white text-[#1C342B] shadow-sm font-black ring-1 ring-[#DCE3D7]'
                         : 'text-[#5A6F64] hover:text-[#1C342B] hover:bg-white/50'
@@ -375,7 +375,7 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                   <div className="relative">
                     <User className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5A6F64]" size={17} />
                     <input
-                      className="h-11 w-full rounded-xl border border-[#DCE3D7] bg-white pl-10 pr-4 text-sm font-semibold text-[#1C342B] outline-none transition focus:border-[#2F7D5B] focus:ring-4 focus:ring-[#2F7D5B]/15 placeholder:text-slate-400"
+                      className="h-11 w-full rounded-xl border border-[#DCE3D7] bg-white pl-10 pr-4 text-base sm:text-sm font-semibold text-[#1C342B] outline-none transition focus:border-[#2F7D5B] focus:ring-4 focus:ring-[#2F7D5B]/15 placeholder:text-slate-400"
                       onChange={(event) => setDisplayName(event.target.value)}
                       placeholder="เช่น ครูสมชาย ใจดี"
                       value={displayName}
@@ -393,7 +393,7 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                   <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5A6F64]" size={17} />
                   <input
                     autoComplete="email"
-                    className="h-11 w-full rounded-xl border border-[#DCE3D7] bg-white pl-10 pr-4 text-sm font-semibold text-[#1C342B] outline-none transition focus:border-[#2F7D5B] focus:ring-4 focus:ring-[#2F7D5B]/15 placeholder:text-slate-400"
+                    className="h-11 w-full rounded-xl border border-[#DCE3D7] bg-white pl-10 pr-4 text-base sm:text-sm font-semibold text-[#1C342B] outline-none transition focus:border-[#2F7D5B] focus:ring-4 focus:ring-[#2F7D5B]/15 placeholder:text-slate-400"
                     onChange={(event) => setEmail(event.target.value)}
                     placeholder="teacher@school.ac.th"
                     type="email"
@@ -413,7 +413,7 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                       <button
                         type="button"
                         onClick={() => switchMode('forgot')}
-                        className="text-[11px] font-bold text-[#2F7D5B] hover:underline"
+                        className="inline-flex min-h-9 items-center px-1.5 text-xs font-bold text-[#2F7D5B] hover:underline"
                       >
                         ลืมรหัสผ่าน?
                       </button>
@@ -423,7 +423,7 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                     <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5A6F64]" size={17} />
                     <input
                       autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                      className="h-11 w-full rounded-xl border border-[#DCE3D7] bg-white pl-10 pr-11 text-sm font-semibold text-[#1C342B] outline-none transition focus:border-[#2F7D5B] focus:ring-4 focus:ring-[#2F7D5B]/15 placeholder:text-slate-400"
+                      className="h-11 w-full rounded-xl border border-[#DCE3D7] bg-white pl-10 pr-12 text-base sm:text-sm font-semibold text-[#1C342B] outline-none transition focus:border-[#2F7D5B] focus:ring-4 focus:ring-[#2F7D5B]/15 placeholder:text-slate-400"
                       minLength={mode === 'register' ? 8 : 1}
                       onChange={(event) => setPassword(event.target.value)}
                       placeholder={mode === 'register' ? 'ความยาวอย่างน้อย 8 ตัวอักษร' : 'กรอกรหัสผ่านของคุณ'}
@@ -435,9 +435,9 @@ export function LoginPage({ session, sessionWarning }: LoginPageProps) {
                       type="button"
                       aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
                       onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#5A6F64] hover:text-[#1C342B] rounded-lg transition"
+                      className="absolute right-1 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center text-[#5A6F64] hover:text-[#1C342B] rounded-lg transition"
                     >
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                     </button>
                   </div>
                 </div>

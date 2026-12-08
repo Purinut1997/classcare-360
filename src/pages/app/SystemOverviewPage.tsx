@@ -970,7 +970,7 @@ export function SystemOverviewPage({ session }: SystemOverviewPageProps) {
 
             {/* Row 2: 12-Col Term Attendance Heatmap + Actionable Watchlist */}
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-              <div className="xl:col-span-7">
+              <div className="min-w-0 xl:col-span-7">
                 <TermAttendanceHeatmap
                   days={scoped.heatmapDays}
                   selectedDate={todayStr}

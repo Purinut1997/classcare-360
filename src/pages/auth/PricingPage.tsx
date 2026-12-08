@@ -103,22 +103,23 @@ export function PricingPage() {
           <div className="flex items-center gap-2 sm:gap-3">
             <Link
               to="/"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#4a5e54] transition hover:bg-white hover:text-[#1C342B]"
+              aria-label="กลับหน้าแรก"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#4a5e54] transition hover:bg-white hover:text-[#1C342B]"
             >
-              <ArrowLeft size={14} aria-hidden="true" />
+              <ArrowLeft size={15} aria-hidden="true" />
               <span className="hidden sm:inline">หน้าแรก</span>
             </Link>
             <Link
               to="/login"
-              className="inline-flex h-9 items-center justify-center rounded-xl border border-[#cfdcd3] bg-white px-3.5 text-xs font-black text-[#1C342B] shadow-2xs transition hover:border-[#2F7D5B]/40 hover:bg-[#edf6f1]"
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-[#cfdcd3] bg-white px-3.5 text-xs font-black text-[#1C342B] shadow-2xs transition hover:border-[#2F7D5B]/40 hover:bg-[#edf6f1]"
             >
               เข้าสู่ระบบ
             </Link>
             <Link
               to="/app/package"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C342B] px-3.5 text-xs font-black text-white shadow-xs transition hover:bg-[#2F7D5B]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#1C342B] px-3.5 text-xs font-black text-white shadow-xs transition hover:bg-[#2F7D5B]"
             >
-              <Crown size={13} className="text-amber-300" aria-hidden="true" />
+              <Crown size={14} className="text-amber-300" aria-hidden="true" />
               <span>สมัคร VIP</span>
             </Link>
           </div>
@@ -324,10 +325,13 @@ export function PricingPage() {
 
         {/* Feature Comparison Matrix */}
         <section className="mt-12 overflow-hidden rounded-3xl border border-[#dce4dc] bg-white shadow-xs">
-          <div className="border-b border-[#e6ede8] px-6 py-5 sm:px-7">
+          <div className="border-b border-[#e6ede8] px-5 py-4 sm:px-7 sm:py-5">
             <h2 className="font-display text-lg font-black text-[#1C342B] sm:text-xl">เปรียบเทียบสิทธิ์การใช้งานแต่ละแพ็กเกจ</h2>
             <p className="mt-1 text-xs font-semibold text-[#5b6f64]">
               แสดงรายละเอียดโควตาและฟังก์ชันหลักอย่างโปร่งใส เพื่อให้เลือกแพ็กเกจที่เหมาะกับขนาดโรงเรียนของคุณ
+            </p>
+            <p className="mt-2 inline-flex items-center rounded-lg bg-[#f3f7f4] px-2.5 py-1 text-xs font-bold text-[#2F7D5B] md:hidden">
+              ← เลื่อนตารางซ้าย–ขวาเพื่อเทียบครบทุกแพ็กเกจ →
             </p>
           </div>
           <div className="overflow-x-auto">

@@ -196,7 +196,7 @@ export function DutyScheduleView({
             {/* View Mode Toggle */}
             <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
               <button
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
                   viewMode === "matrix"
                     ? "bg-white text-cyan-900 shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -208,7 +208,7 @@ export function DutyScheduleView({
                 ตารางสัปดาห์
               </button>
               <button
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
                   viewMode === "cards"
                     ? "bg-white text-cyan-900 shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -327,7 +327,11 @@ export function DutyScheduleView({
 
         {/* Schedule Matrix Table View */}
         {viewMode === "matrix" ? (
-          <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200 shadow-xs">
+          <>
+          <p className="mt-4 rounded-xl bg-cyan-50 px-3 py-1.5 text-xs font-bold text-cyan-800 lg:hidden">
+            ← เลื่อนซ้าย–ขวาเพื่อดูเวรครบทั้งสัปดาห์ (หรือกด &ldquo;การ์ดรายวัน&rdquo;) →
+          </p>
+          <div className="mt-2 lg:mt-5 w-full max-w-full overflow-x-auto rounded-2xl border border-slate-200 shadow-xs">
             <table className="w-full min-w-[920px] table-fixed text-left text-sm">
               <thead className="bg-slate-950 text-white">
                 <tr>
@@ -351,7 +355,7 @@ export function DutyScheduleView({
                             onClick={() => onSelectDutyDate(day.date)}
                             type="button"
                           >
-                            <span className="block text-xs font-black">
+                            <span className="block whitespace-nowrap text-xs font-black">
                               {day.label}{" "}
                               {new Intl.DateTimeFormat("th-TH", {
                                 day: "numeric",
@@ -359,18 +363,18 @@ export function DutyScheduleView({
                               }).format(new Date(`${day.date}T12:00:00`))}
                             </span>
                             {isToday ? (
-                              <span className="mt-0.5 inline-block rounded-full bg-cyan-400 px-2 py-0.2 text-[9px] font-black text-slate-950">
+                              <span className="mt-0.5 inline-block rounded-full bg-cyan-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
                                 วันนี้
                               </span>
                             ) : null}
                           </button>
                           <button
-                            className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-white/25 hover:text-white"
+                            className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold text-cyan-200 hover:bg-white/25 hover:text-white"
                             onClick={() => onOpenInspection(day.date)}
                             title="ตรวจเวรวันนี้"
                             type="button"
                           >
-                            <CheckCircle2 size={11} />
+                            <CheckCircle2 size={12} />
                             ตรวจเวร
                           </button>
                         </div>
@@ -481,6 +485,7 @@ export function DutyScheduleView({
               </tbody>
             </table>
           </div>
+          </>
         ) : (
           /* Daily Cards View (Ideal for Tablet / Mobile) */
           <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">

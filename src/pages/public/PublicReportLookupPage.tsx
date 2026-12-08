@@ -269,27 +269,28 @@ export function PublicReportLookupPage() {
     <main className="min-h-screen" style={{ background: 'linear-gradient(160deg, #152821 0%, #1C342B 48%, #F6F7F3 48%)' }}>
 
       {/* ── Navbar ────────────────────────────────────────────────────────── */}
-      <nav className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
-        <Link className="flex items-center gap-3" to="/">
-          <AppLogo className="h-10 w-10 rounded-xl bg-white object-contain p-1 ring-1 ring-white/25" />
-          <div>
-            <p className="text-sm font-black text-white">ClassCare 360</p>
-            <p className="text-[10px] font-semibold text-[#BCE0CE]">ระบบดูรายงานนักเรียน</p>
+      <nav className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-4 py-4 sm:px-8 sm:py-5">
+        <Link className="flex min-w-0 items-center gap-2.5 sm:gap-3" to="/">
+          <AppLogo className="h-10 w-10 shrink-0 rounded-xl bg-white object-contain p-1 ring-1 ring-white/25" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-black text-white">ClassCare 360</p>
+            <p className="hidden truncate text-xs font-semibold text-[#BCE0CE] sm:block">ระบบดูรายงานนักเรียน</p>
           </div>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <Link
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white/85 transition hover:bg-white/10 hover:text-white"
+            className="inline-flex h-10 items-center gap-1 rounded-xl px-3 text-xs font-bold text-white/90 transition hover:bg-white/10 hover:text-white"
             to="/"
           >
             <ChevronLeft size={15} aria-hidden="true" />
-            กลับหน้าแรก
+            <span>หน้าแรก</span>
           </Link>
           <Link
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-black text-[#1C342B] shadow-lg transition hover:bg-[#E9F0EA]"
+            className="inline-flex h-10 items-center gap-1 rounded-xl bg-white px-2.5 sm:px-3.5 text-xs font-black text-[#1C342B] shadow-lg transition hover:bg-[#E9F0EA]"
             to="/login"
           >
-            เข้าสู่ระบบครู
+            <span className="hidden sm:inline">เข้าสู่ระบบครู</span>
+            <span className="sm:hidden">เข้าสู่ระบบ</span>
             <ChevronRight size={15} aria-hidden="true" />
           </Link>
         </div>

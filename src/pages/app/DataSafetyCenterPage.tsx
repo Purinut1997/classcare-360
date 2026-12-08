@@ -1367,7 +1367,7 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
           {/* Backup Card */}
           <div className="nexus-card flex flex-col justify-between p-5 sm:p-6">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-black text-emerald-800 ring-1 ring-emerald-200">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-800 ring-1 ring-emerald-200">
                 <Download size={13} /> สำรองข้อมูลโรงเรียน
               </span>
               <h2 className="mt-3 text-xl font-black text-slate-950">สำรองข้อมูลของ “{schoolName}”</h2>
@@ -1383,7 +1383,7 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
                   { label: 'ประวัติฝาก-ถอนเงินออม', val: `${stats.savingsTransactions} รายการ` },
                 ].map((item) => (
                   <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                    <p className="text-[11px] font-bold text-slate-500">{item.label}</p>
+                    <p className="text-xs font-bold text-slate-500">{item.label}</p>
                     <p className="mt-0.5 text-sm font-black text-slate-900">{item.val}</p>
                   </div>
                 ))}
@@ -1419,16 +1419,16 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
 
             {driveBackups.length > 0 ? (
               <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-3">
-                <p className="text-[11px] font-black text-slate-700">ไฟล์สำรองล่าสุดบน Google Drive ({driveBackups.length})</p>
+                <p className="text-xs font-black text-slate-700">ไฟล์สำรองล่าสุดบน Google Drive ({driveBackups.length})</p>
                 <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
                   {driveBackups.slice(0, 6).map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-2.5 py-1.5 text-[11px]"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-xs"
                     >
                       <div className="min-w-0">
                         <p className="truncate font-black text-slate-800">{item.original_filename || 'backup.json'}</p>
-                        <p className="text-[10px] font-semibold text-slate-400">
+                        <p className="text-[11px] font-semibold text-slate-500">
                           {formatThaiDateTime(item.created_at)} · {formatFileBytes(item.size_bytes)}
                         </p>
                       </div>

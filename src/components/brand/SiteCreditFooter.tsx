@@ -13,9 +13,9 @@ export function SiteCreditFooter({
 
   return (
     <footer
-      className={`no-print print:hidden w-full border-t py-4 text-center text-[11px] font-semibold tracking-wide ${
+      className={`no-print print:hidden w-full border-t py-3 text-center text-xs font-semibold tracking-wide ${
         isDark
-          ? 'border-white/10 bg-[#152821] text-slate-300/75'
+          ? 'border-white/10 bg-[#152821] text-slate-300/80'
           : 'border-[#DCE3D7]/70 bg-transparent text-[#5A6F64]'
       } ${className}`}
     >
@@ -35,7 +35,7 @@ export function SiteCreditFooter({
         </span>
         <Link
           to="/privacy"
-          className={isDark ? 'hover:text-white hover:underline' : 'hover:text-[#1C342B] hover:underline'}
+          className={`inline-flex min-h-10 items-center px-1.5 py-2 ${isDark ? 'hover:text-white hover:underline' : 'hover:text-[#1C342B] hover:underline'}`}
         >
           นโยบายความเป็นส่วนตัว
         </Link>
@@ -44,7 +44,7 @@ export function SiteCreditFooter({
         </span>
         <Link
           to="/terms"
-          className={isDark ? 'hover:text-white hover:underline' : 'hover:text-[#1C342B] hover:underline'}
+          className={`inline-flex min-h-10 items-center px-1.5 py-2 ${isDark ? 'hover:text-white hover:underline' : 'hover:text-[#1C342B] hover:underline'}`}
         >
           ข้อกำหนดการใช้งาน
         </Link>

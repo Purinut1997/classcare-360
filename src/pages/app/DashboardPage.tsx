@@ -1637,7 +1637,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
           <button
             type="button"
             onClick={() => handleSetDashboardViewMode('today')}
-            className={`flex-1 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold transition sm:flex-initial ${
+            className={`min-h-10 flex-1 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold transition sm:flex-initial ${
               dashboardViewMode === 'today'
                 ? 'bg-white text-[#1c573d] shadow-2xs'
                 : 'text-[#5b6a5f] hover:text-[#1f2924]'
@@ -1648,7 +1648,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
           <button
             type="button"
             onClick={() => handleSetDashboardViewMode('analytics')}
-            className={`flex-1 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold transition sm:flex-initial ${
+            className={`min-h-10 flex-1 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold transition sm:flex-initial ${
               dashboardViewMode === 'analytics'
                 ? 'bg-white text-[#1d547c] shadow-2xs'
                 : 'text-[#5b6a5f] hover:text-[#1f2924]'
@@ -1659,7 +1659,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
           <button
             type="button"
             onClick={() => handleSetDashboardViewMode('shortcuts')}
-            className={`flex-1 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold transition sm:flex-initial ${
+            className={`min-h-10 flex-1 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-bold transition sm:flex-initial ${
               dashboardViewMode === 'shortcuts'
                 ? 'bg-white text-[#1c573d] shadow-2xs'
                 : 'text-[#5b6a5f] hover:text-[#1f2924]'
@@ -1674,7 +1674,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
             <button
               type="button"
               onClick={() => setSelectedClassroomId(myAdvisoryClassroom.id)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#f0d9ae] bg-[#fdf4e1] px-3 py-1.5 text-xs font-bold text-[#8b5312] transition hover:bg-[#f9e7c4]"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-[#f0d9ae] bg-[#fdf4e1] px-3.5 py-1.5 text-xs font-bold text-[#8b5312] transition hover:bg-[#f9e7c4]"
               title="สลับกลับไปดูข้อมูลห้องที่ปรึกษาของคุณทันที"
             >
               <Star size={12} className="fill-[#d98b26] text-[#d98b26]" aria-hidden="true" />
@@ -1684,7 +1684,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
 
           {classrooms.length > 0 ? (
             <div
-              className={`inline-flex items-center gap-1.5 rounded-full border bg-white px-3 py-1.5 shadow-2xs ${
+              className={`relative inline-flex min-h-10 items-center gap-1.5 rounded-full border bg-white px-3.5 py-1 shadow-2xs ${
                 isSelectedClassroomHomeroom
                   ? 'border-[#bfe0cd] text-[#1c573d]'
                   : 'border-[#e3e7e0] text-[#1f2924]'
@@ -1697,7 +1697,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
               )}
               <select
                 aria-label="เลือกห้องเรียน"
-                className="cursor-pointer appearance-none bg-transparent pr-4 text-xs font-bold text-[#1f2924] focus:outline-none"
+                className="min-h-9 cursor-pointer appearance-none [-webkit-appearance:none] bg-none bg-transparent pr-6 text-xs font-bold text-[#1f2924] focus:outline-none"
                 value={selectedClassroomId}
                 onChange={(e) => setSelectedClassroomId(e.target.value)}
               >
@@ -1711,7 +1711,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
                   );
                 })}
               </select>
-              <ChevronDown className="pointer-events-none -ml-4 text-[#7b8a7e]" size={14} aria-hidden="true" />
+              <ChevronDown className="pointer-events-none absolute right-3 text-[#7b8a7e]" size={14} aria-hidden="true" />
             </div>
           ) : null}
 
@@ -1722,7 +1722,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
               <Link
                 to="/app/package"
                 title={vipBadge.tooltip}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-bold transition hover:brightness-[0.98] ${
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition hover:brightness-[0.98] ${
                   vipBadge.isVip
                     ? vipBadge.isExpiringSoon
                       ? 'border-rose-300 bg-rose-50 text-rose-800'

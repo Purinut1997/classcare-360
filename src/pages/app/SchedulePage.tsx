@@ -1829,8 +1829,8 @@ export function SchedulePage({ session }: SchedulePageProps) {
 
               {/* Day Selector Bar (Visible when mobileScheduleMode === 'day') */}
               {mobileScheduleMode === 'day' && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] -mx-1 px-1">
+                <div className="space-y-2 min-w-0 max-w-full">
+                  <div className="grid grid-cols-5 gap-1 sm:flex sm:items-center sm:gap-1.5 sm:overflow-x-auto pb-1 [scrollbar-width:none]">
                     {settings.activeDays.map((day) => {
                       const isSelected = mobileDay === day;
                       const pillTheme = thaiDayPillThemes[day] || {
@@ -1845,13 +1845,13 @@ export function SchedulePage({ session }: SchedulePageProps) {
                           key={day}
                           type="button"
                           onClick={() => setMobileDay(day)}
-                          className={`flex items-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-black transition-all shrink-0 active:scale-95 ${
+                          className={`flex min-h-10 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-xs font-black transition-all sm:shrink-0 sm:rounded-2xl sm:px-3 active:scale-95 ${
                             isSelected ? pillTheme.active : `${pillTheme.idle} ${pillTheme.border}`
                           }`}
                         >
-                          <span>{day}</span>
+                          <span className="truncate">{day.replace('พฤหัสบดี', 'พฤหัส')}</span>
                           <span
-                            className={`rounded-full px-1.5 py-0.2 text-[10px] font-black ${
+                            className={`rounded-full px-1.5 py-0.5 text-[11px] font-black leading-none ${
                               isSelected ? 'bg-black/20 text-current' : 'bg-slate-100 text-slate-600'
                             }`}
                           >
@@ -1863,11 +1863,11 @@ export function SchedulePage({ session }: SchedulePageProps) {
                   </div>
 
                   {/* Day Overview Sub-bar */}
-                  <div className="flex items-center justify-between rounded-xl bg-slate-100/90 px-3 py-1.5 text-xs font-bold text-slate-600">
+                  <div className="flex items-center justify-between rounded-xl bg-slate-100/90 px-3 py-2 text-xs font-bold text-slate-600">
                     <span className="font-black text-slate-900">
                       วัน{mobileDay} · สอน {getDayScheduledCount(mobileDay)} คาบ
                     </span>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-xs text-slate-600">
                       ว่าง {periods.length - getDayScheduledCount(mobileDay)} คาบ
                     </span>
                   </div>
@@ -1935,7 +1935,10 @@ export function SchedulePage({ session }: SchedulePageProps) {
             )}
 
             <div className={mobileScheduleMode === 'day' ? 'hidden lg:block' : 'block'}>
-              <div className="mt-2 lg:mt-0 overflow-x-auto">
+              <p className="mt-2 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 lg:hidden">
+                ← เลื่อนซ้าย–ขวาเพื่อดูตารางรวม 5 วันครบทุกคาบ →
+              </p>
+              <div className="mt-2 lg:mt-0 w-full max-w-full overflow-x-auto">
                 <div className="min-w-[980px] rounded-[2.5rem] border border-slate-200/90 bg-white/95 p-5 shadow-[0_20px_50px_rgba(15,23,42,0.06)] backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95">
                 {/* School & Teacher Header Banner */}
                 <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-800/60">

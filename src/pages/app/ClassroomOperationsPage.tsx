@@ -1759,7 +1759,7 @@ export function ClassroomOperationsPage({
             {teacherScope.hasHomeroom ? (
               <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-black">
                 <button
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition ${
+                  className={`inline-flex min-h-10 items-center gap-1 rounded-lg px-3 py-1.5 transition ${
                     scopeFilter === "homeroom"
                       ? "bg-white text-[#1C342B] shadow-sm ring-1 ring-[#DCE3D7]"
                       : "text-[#5A6F64] hover:text-[#1C342B]"
@@ -1767,11 +1767,11 @@ export function ClassroomOperationsPage({
                   onClick={() => handleScopeChange("homeroom")}
                   type="button"
                 >
-                  <Star size={11} className="text-[#D98B26]" aria-hidden="true" />
+                  <Star size={12} className="text-[#D98B26]" aria-hidden="true" />
                   เฉพาะในที่ปรึกษา ({teacherScope.homeroomClassrooms.length})
                 </button>
                 <button
-                  className={`rounded-lg px-2.5 py-1 transition ${
+                  className={`min-h-10 rounded-lg px-3 py-1.5 transition ${
                     scopeFilter === "all"
                       ? "bg-white text-cyan-900 shadow-sm ring-1 ring-slate-200"
                       : "text-slate-600 hover:text-slate-900"

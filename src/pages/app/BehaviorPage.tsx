@@ -1430,14 +1430,14 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
         )}
 
         {/* Generous bottom spacer so page can scroll comfortably past bottom dock */}
-        <div className="h-32 sm:h-20 lg:h-10" aria-hidden="true" />
+        <div className="h-12 md:h-8" aria-hidden="true" />
       </div>
 
       {/* ======================================================== */}
-      {/* FLOATING ACTION DOCK: Matches Style 5                      */}
+      {/* FLOATING ACTION DOCK: Sticky so it never overlaps top cards */}
       {/* ======================================================== */}
       {viewMode === 'board' && classroomStudents.length > 0 && (
-        <div className="fixed inset-x-4 bottom-20 z-30 lg:sticky lg:bottom-4 lg:z-10 mx-auto max-w-sm sm:max-w-md rounded-2xl border border-[#c7bca9] bg-[#fbf8f3]/95 p-3.5 shadow-xl backdrop-blur-md">
+        <div className="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-4 z-20 mx-auto mt-3 max-w-sm sm:max-w-md rounded-2xl border border-[#c7bca9] bg-[#fbf8f3]/95 p-3 shadow-xl backdrop-blur-md">
           {/* Summary Text */}
           <div className="flex items-center justify-center gap-3 sm:gap-4 text-sm sm:text-base font-bold text-[#1c1917]">
             <span>

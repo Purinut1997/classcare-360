@@ -1319,16 +1319,16 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                   {/* Integrated Month Navigation Controls right beside month title */}
                   <div className="inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-2xs">
                     <button
-                      className="grid h-8 w-8 place-items-center rounded-xl text-slate-700 hover:bg-slate-100 active:scale-95 transition"
+                      className="grid h-10 w-10 place-items-center rounded-xl text-slate-700 hover:bg-slate-100 active:scale-95 transition"
                       onClick={() => shiftMonth(-1)}
                       type="button"
                       title="เดือนก่อนหน้า"
                       aria-label="เดือนก่อนหน้า"
                     >
-                      <ChevronLeft size={16} aria-hidden="true" />
+                      <ChevronLeft size={17} aria-hidden="true" />
                     </button>
                     <button
-                      className="rounded-xl px-2.5 py-1 text-xs font-black text-slate-700 hover:bg-slate-100 active:scale-95 transition"
+                      className="min-h-10 rounded-xl px-3 py-1.5 text-xs font-black text-slate-700 hover:bg-slate-100 active:scale-95 transition"
                       onClick={() => setCurrentMonth(new Date(today.getFullYear(), today.getMonth(), 1))}
                       type="button"
                       title="กลับมาเดือนปัจจุบัน"
@@ -1336,13 +1336,13 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                       เดือนนี้
                     </button>
                     <button
-                      className="grid h-8 w-8 place-items-center rounded-xl text-slate-700 hover:bg-slate-100 active:scale-95 transition"
+                      className="grid h-10 w-10 place-items-center rounded-xl text-slate-700 hover:bg-slate-100 active:scale-95 transition"
                       onClick={() => shiftMonth(1)}
                       type="button"
                       title="เดือนถัดไป"
                       aria-label="เดือนถัดไป"
                     >
-                      <ChevronRight size={16} aria-hidden="true" />
+                      <ChevronRight size={17} aria-hidden="true" />
                     </button>
                   </div>
 
@@ -1364,7 +1364,7 @@ export function SchoolCalendarPage({ session }: SchoolCalendarPageProps) {
                 return (
                   <button
                     aria-pressed={isActive}
-                    className={`calendar-filter inline-flex items-center gap-1.5 rounded-2xl border px-2.5 sm:px-3.5 py-1.5 text-xs font-black transition-colors shrink-0 ${
+                    className={`calendar-filter inline-flex min-h-10 items-center gap-1.5 rounded-2xl border px-3 sm:px-3.5 py-2 text-xs font-black transition-colors shrink-0 ${
                       isActive
                         ? activeCls
                         : 'border-[#DCE3D7] bg-white text-[#5A6F64] hover:bg-[#FAFBF8]'

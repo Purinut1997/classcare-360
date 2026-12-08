@@ -53,7 +53,7 @@
 }
 
 .app-ambient-snow-overlay {
-  z-index: 2;
+  z-index: 1;
 }
 
 .app-ambient-stage {
@@ -62,7 +62,7 @@
   overflow: hidden;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .app-ambient-stage {
     left: 240px;
   }
@@ -137,13 +137,12 @@
 
 .app-shell-main {
   position: relative;
-  z-index: 1;
 }
 .app-sidebar {
   z-index: 2;
 }
 .app-mobile-nav {
-  z-index: 3;
+  z-index: 40;
 }
 
 /* Soft blur-free atmospheric wash (static, single painted gradient) */

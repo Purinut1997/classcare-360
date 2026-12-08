@@ -1550,11 +1550,11 @@ export function SavingsPage({ session }: SavingsPageProps) {
                       const amount = Number(value);
                       setSelectedPresetAmount(value.trim() && Number.isFinite(amount) && amount > 0 && amount <= 9999999999.99 && Math.round(amount * 100) / 100 === amount ? amount : 0);
                     }}
-                    className="h-6 w-20 rounded-md border border-teal-200 bg-teal-50/60 px-1.5 text-right text-xs font-black text-slate-900 outline-none focus:ring-2 focus:ring-teal-400"
+                    className="h-9 w-20 rounded-md border border-teal-200 bg-teal-50/60 px-2 text-right text-xs font-black text-slate-900 outline-none focus:ring-2 focus:ring-teal-400"
                   />
                   <span>บาท</span>
                 </label>
-                <span className="px-1 text-[10px] font-bold text-[#8a8178]">ยอดด่วน</span>
+                <span className="px-1 text-xs font-bold text-[#8a8178]">ยอดด่วน</span>
                 {[10, 20, 50, 100].map((amt) => (
                   <button
                     key={amt}
@@ -1563,7 +1563,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
                       setSelectedPresetAmount(amt);
                       setCustomPresetAmount(String(amt));
                     }}
-                    className={`h-8 px-2.5 rounded-xl text-xs font-bold transition active:scale-95 shadow-2xs ${
+                    className={`min-h-10 px-3 rounded-xl text-xs font-bold transition active:scale-95 shadow-2xs ${
                       selectedPresetAmount === amt
                         ? 'bg-[#332f2b] text-white ring-2 ring-amber-400'
                         : 'bg-white border border-[#c7bca9] text-[#44403c] hover:bg-amber-50'
@@ -1584,7 +1584,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
                     savingsDraft.markChanged();
                     setDraftDeposits(next);
                   }}
-                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border border-lime-400 bg-white text-xs font-bold text-[#1b3e04] hover:bg-lime-50 active:scale-95 transition shadow-2xs disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-1 min-h-10 px-3 rounded-xl border border-lime-400 bg-white text-xs font-bold text-[#1b3e04] hover:bg-lime-50 active:scale-95 transition shadow-2xs disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Coins size={13} className="text-[#1b3e04]" />
                   <span>+{selectedPresetAmount} ฿ ทุกคน</span>
@@ -1594,18 +1594,18 @@ export function SavingsPage({ session }: SavingsPageProps) {
                   <button
                     type="button"
                     onClick={() => setDraftDeposits({})}
-                    className="h-8 px-2.5 rounded-xl border border-rose-300 bg-white text-xs font-bold text-[#881337] hover:bg-rose-50 active:scale-95 transition shadow-2xs"
+                    className="min-h-10 px-3 rounded-xl border border-rose-300 bg-white text-xs font-bold text-[#881337] hover:bg-rose-50 active:scale-95 transition shadow-2xs"
                   >
                     ล้างยอดวันนี้
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleOpenBatchModal}
-                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-indigo-800 hover:bg-indigo-50 active:scale-95 transition shadow-2xs"
+                  className="inline-flex items-center gap-1 min-h-10 px-3 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-indigo-800 hover:bg-indigo-50 active:scale-95 transition shadow-2xs"
                 >
                   <ArrowDownToLine size={13} />
                   <span>ยอดยกมา</span>
@@ -1613,7 +1613,7 @@ export function SavingsPage({ session }: SavingsPageProps) {
                 <button
                   type="button"
                   onClick={handlePrintHandoverReport}
-                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border border-[#c7bca9] bg-white text-xs font-bold text-[#44403c] hover:bg-amber-50 active:scale-95 transition shadow-2xs"
+                  className="inline-flex items-center gap-1 min-h-10 px-3 rounded-xl border border-[#c7bca9] bg-white text-xs font-bold text-[#44403c] hover:bg-amber-50 active:scale-95 transition shadow-2xs"
                 >
                   <Printer size={13} />
                   <span>พิมพ์ใบส่งมอบ</span>
@@ -1690,9 +1690,9 @@ export function SavingsPage({ session }: SavingsPageProps) {
                           transactionType: 'deposit',
                         });
                       }}
-                      className="absolute top-1 right-1 flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-full bg-white/85 hover:bg-white text-stone-500 hover:text-stone-900 border border-stone-200/70 transition-all cursor-pointer z-20 shadow-2xs hover:scale-115 active:scale-90"
+                      className="absolute top-1 right-1 flex h-8 w-8 items-center justify-center rounded-full bg-white/85 hover:bg-white text-stone-500 hover:text-stone-900 border border-stone-200/70 transition-all cursor-pointer z-20 shadow-2xs hover:scale-110 active:scale-95"
                     >
-                      <Pencil className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
 
                     {/* Large Roll Number */}
@@ -2410,10 +2410,10 @@ export function SavingsPage({ session }: SavingsPageProps) {
       </div>
 
       {/* ======================================================== */}
-      {/* FLOATING ACTION DOCK: Matches Style 5                      */}
+      {/* FLOATING ACTION DOCK: Sticky clearance above MobileNav   */}
       {/* ======================================================== */}
       {viewMode === 'board' && classroomStudents.length > 0 && (
-        <div className="fixed inset-x-4 bottom-20 z-30 lg:sticky lg:bottom-4 lg:z-10 mx-auto max-w-sm sm:max-w-md rounded-2xl border border-[#c7bca9] bg-[#fbf8f3]/95 p-3.5 shadow-xl backdrop-blur-md">
+        <div className="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-4 z-20 mx-auto mt-3 max-w-sm sm:max-w-md rounded-2xl border border-[#c7bca9] bg-[#fbf8f3]/95 p-3 shadow-xl backdrop-blur-md">
           {/* Summary Text */}
           <div className="flex items-center justify-center gap-3 sm:gap-4 text-sm sm:text-base font-bold text-[#1c1917]">
             <span>

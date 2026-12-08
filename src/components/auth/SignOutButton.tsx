@@ -48,6 +48,8 @@ export function SignOutButton({ className = '' }: SignOutButtonProps) {
 
   return (
     <button
+      aria-label="ออกจากระบบ"
+      title="ออกจากระบบ"
       className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-600 transition hover:border-slate-300 hover:text-slate-950 ${className}`}
       onClick={handleSignOut}
       type="button"

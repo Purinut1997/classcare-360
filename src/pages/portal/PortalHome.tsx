@@ -891,7 +891,9 @@ export function PortalHome({ portalRole, session }: PortalHomeProps) {
 
             <div className="relative overflow-hidden border-t border-[#DCE3D7] bg-[#F5FBF7] p-6 xl:border-l xl:border-t-0 sm:p-8">
               <BotanicalCardSprig className="absolute right-2 top-2" color="#2F7D5B" opacity={0.18} />
-              <p className="relative font-display text-sm font-bold text-[#1C573D]">สรุปภาพรวมบุตรหลาน</p>
+              <p className="relative font-display text-sm font-bold text-[#1C573D]">
+                {portalRole === 'student' ? 'สรุปภาพรวมของฉัน' : 'สรุปภาพรวมบุตรหลาน'}
+              </p>
               <div className="relative mt-4 grid gap-2.5">
                 <div className="flex items-center justify-between rounded-xl border border-[#BFE0CD]/80 bg-white/90 p-3 shadow-2xs">
                   <span className="text-xs font-bold text-[#5B6A5F]">ร้อยละเวลาเรียนสะสม</span>
@@ -937,8 +939,8 @@ export function PortalHome({ portalRole, session }: PortalHomeProps) {
                         รหัส {student.code} · {student.nickname} · ห้อง {student.classroomName}
                       </p>
                     </div>
-                    <span className="rounded-full border border-[#BFE0CD] bg-[#E6F4EC] px-2.5 py-0.5 text-[11px] font-bold text-[#1C573D]">
-                      {student.relation}
+                    <span className="rounded-full border border-[#BFE0CD] bg-[#E6F4EC] px-2.5 py-0.5 text-xs font-bold text-[#1C573D]">
+                      {portalRole === 'student' ? 'นักเรียน' : student.relation}
                     </span>
                   </div>
                 </button>
@@ -976,7 +978,7 @@ export function PortalHome({ portalRole, session }: PortalHomeProps) {
         {/* Portal Interactive Tabs */}
         {activeStudent && (
           <div className="mt-5">
-            <div className="flex flex-wrap gap-2 rounded-2xl border border-[#DCE3D7] bg-white p-2 shadow-2xs">
+            <div className="flex flex-nowrap gap-2 overflow-x-auto rounded-2xl border border-[#DCE3D7] bg-white p-2 shadow-2xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {[
                 { key: 'attendance' as PortalTab, label: 'เวลาเรียน & ใบลา', icon: CalendarCheck2 },
                 { key: 'scores' as PortalTab, label: 'ผลการเรียน', icon: GraduationCap },
@@ -995,7 +997,7 @@ export function PortalHome({ portalRole, session }: PortalHomeProps) {
                     key={tab.key}
                     type="button"
                     onClick={() => setActiveTab(tab.key)}
-                    className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition ${
+                    className={`inline-flex min-h-11 shrink-0 whitespace-nowrap items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition ${
                       active
                         ? 'bg-[#1C342B] text-white shadow-xs'
                         : 'text-[#5B6A5F] hover:bg-[#FAFBF8] hover:text-[#1F2A22]'
