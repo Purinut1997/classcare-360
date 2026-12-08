@@ -63,6 +63,33 @@ function getOrderedModels(preferredModel?: string): string[] {
   );
 }
 
+function getModelThinkingConfig(model: string, mode: ProxyMode): Record<string, unknown> | undefined {
+  if (mode !== 'chat') return undefined;
+  const lower = model.trim().toLowerCase();
+  if (lower.startsWith('gemini-2.5-flash')) return { thinkingBudget: 0 };
+  if (lower.startsWith('gemini-2.5-pro')) return { thinkingBudget: 256 };
+  return undefined;
+}
+
+function extractResponseText(resultJson: unknown): string | null {
+  if (!resultJson || typeof resultJson !== 'object') return null;
+  const candidates = (resultJson as { candidates?: unknown }).candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const parts = (candidates[0] as { content?: { parts?: unknown } } | undefined)?.content?.parts;
+  if (!Array.isArray(parts)) return null;
+  const chunks: string[] = [];
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    const typed = part as { thought?: boolean; text?: unknown };
+    if (typed.thought) continue;
+    if (typeof typed.text === 'string' && typed.text.length > 0) {
+      chunks.push(typed.text);
+    }
+  }
+  const joined = chunks.join('');
+  return joined.length > 0 ? joined : null;
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -118,14 +145,14 @@ Deno.serve(async (request) => {
             .eq('workspace_id', workspaceId)
             .eq('profile_id', user.id)
             .eq('status', 'active')
-            .in('role', ['teacher_owner', 'teacher_member'])
+            .in('role', ['teacher_owner', 'teacher_member', 'viewer'])
             .maybeSingle()
         : serviceClient
             .from('workspace_memberships')
             .select('workspace_id,role,status')
             .eq('profile_id', user.id)
             .eq('status', 'active')
-            .in('role', ['teacher_owner', 'teacher_member'])
+            .in('role', ['teacher_owner', 'teacher_member', 'viewer'])
             .limit(1)
             .maybeSingle(),
     ]);
@@ -230,7 +257,7 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'Gemini API Key is not configured for this workspace or user' }, 400);
     }
 
-    const defaultMaxTokens = mode === 'chat' ? 2048 : 8192;
+    const defaultMaxTokens = mode === 'chat' ? 3072 : 8192;
     const requestedMaxTokens = Number(payload.maxOutputTokens) || defaultMaxTokens;
     const safeMaxTokens = Math.min(Math.max(Math.floor(requestedMaxTokens), 64), 8192);
 
@@ -272,7 +299,7 @@ Deno.serve(async (request) => {
     } else if (mode === 'chat' && Array.isArray(payload.messages) && payload.messages.length > 0) {
       contents = payload.messages
         .filter((m) => m.role === 'user' || m.role === 'assistant')
-        .slice(-10)
+        .slice(-14)
         .map((m) => ({
           role: m.role === 'assistant' ? 'model' : 'user',
           parts: [{ text: m.content }],
@@ -302,11 +329,20 @@ Deno.serve(async (request) => {
 
     for (const candidateModel of modelsToTry) {
       modelUsed = candidateModel;
+      const thinkingConfig = getModelThinkingConfig(candidateModel, mode);
+      const perModelBody = {
+        ...geminiBody,
+        generationConfig: {
+          ...generationConfig,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+        },
+      };
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${resolvedKey}`;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(geminiBody),
+        body: JSON.stringify(perModelBody),
+        signal: AbortSignal.timeout(15_000),
       });
       finalResponse = res;
       if (res.ok) break;
@@ -322,10 +358,8 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: errMessage, status }, status);
     }
 
-    const resultJson = (await finalResponse.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = resultJson.candidates?.[0]?.content?.parts?.[0]?.text;
+    const resultJson = (await finalResponse.json()) as unknown;
+    const rawText = extractResponseText(resultJson);
     if (!rawText) {
       return jsonResponse({ error: 'Gemini returned an empty response' }, 502);
     }

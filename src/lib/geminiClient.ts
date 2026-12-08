@@ -90,8 +90,83 @@ export function getCandidateModels(preferredModel?: string): string[] {
   ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
 }
 
+/** Returns per-model thinkingConfig (disables hidden thinking delay on 2.5 Flash/Lite for snappy chat). */
+export function buildGeminiThinkingConfig(
+  model: string,
+): Record<string, unknown> | undefined {
+  const clean = (model || '').trim().toLowerCase();
+  if (clean.startsWith('gemini-2.5-flash')) {
+    return { thinkingBudget: 0 };
+  }
+  if (clean.startsWith('gemini-2.5-pro')) {
+    return { thinkingBudget: 256 };
+  }
+  return undefined;
+}
+
+/** Extracts visible text from Gemini generateContent/streamGenerateContent JSON, skipping thought parts. */
+export function extractGeminiResponseText(resultJson: unknown): string | null {
+  if (!resultJson || typeof resultJson !== 'object') return null;
+  const candidates = (resultJson as { candidates?: unknown }).candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const first = candidates[0] as { content?: { parts?: unknown } } | undefined;
+  const parts = first?.content?.parts;
+  if (!Array.isArray(parts)) return null;
+
+  const textChunks: string[] = [];
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    const typed = part as { thought?: boolean; text?: unknown };
+    if (typed.thought) continue;
+    if (typeof typed.text === 'string' && typed.text.length > 0) {
+      textChunks.push(typed.text);
+    }
+  }
+  const joined = textChunks.join('');
+  return joined.length > 0 ? joined : null;
+}
+
+/** Cleans chat history for multi-turn Gemini calls (drops synthetic welcome & merges adjacent same-role turns). */
+export function buildCleanChatMessages(
+  messages: ChatMessage[],
+  maxTurns = 14,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const filtered = messages
+    .filter(
+      (m): m is ChatMessage & { role: 'user' | 'assistant' } =>
+        (m.role === 'user' || m.role === 'assistant') &&
+        !m.id.startsWith('welcome-') &&
+        typeof m.content === 'string' &&
+        m.content.trim().length > 0,
+    )
+    .slice(-maxTurns);
+
+  const merged: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const m of filtered) {
+    const text = m.content.trim();
+    const last = merged[merged.length - 1];
+    if (last && last.role === m.role) {
+      last.content = `${last.content}\n\n${text}`;
+    } else {
+      merged.push({ role: m.role, content: text });
+    }
+  }
+
+  while (merged.length > 0 && merged[0].role !== 'user') {
+    merged.shift();
+  }
+  return merged;
+}
+
 export interface AssistantAction {
-  type: 'navigate' | 'copy' | 'handover' | 'calendar' | 'calendar_batch';
+  type:
+    | 'navigate'
+    | 'copy'
+    | 'handover'
+    | 'calendar'
+    | 'calendar_batch'
+    | 'daily_brief'
+    | 'behavior_log';
   target?: string;
   label: string;
   payload?: string;
@@ -103,8 +178,13 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   actions?: AssistantAction[];
+  sources?: string[];
 }
 
+import {
+  isActionAllowedByScope,
+  type AiAssistantScope,
+} from './aiAssistantScope';
 import {
   buildSchedulePeriods,
   loadScheduleSettings,
@@ -114,6 +194,7 @@ import { isSupabaseReady, supabase } from './supabaseClient';
 
 async function tryInvokeGeminiProxy(payload: {
   mode: 'chat' | 'vision' | 'prompt';
+  workspaceId?: string;
   model?: GeminiModelId;
   apiKey?: string;
   systemInstruction?: string;
@@ -142,8 +223,11 @@ async function tryInvokeGeminiProxy(payload: {
         error.name === 'FunctionsFetchError' ||
         error.name === 'FunctionsRelayError' ||
         status === 404 ||
+        status === 429 ||
+        status === 500 ||
         status === 502 ||
-        status === 503
+        status === 503 ||
+        status === 504
       ) {
         return null;
       }
@@ -171,30 +255,31 @@ async function tryInvokeGeminiProxy(payload: {
 const SYSTEM_INSTRUCTION = `
 คุณคือ "ClassCare AI" — ผู้ช่วยอัจฉริยะด้านบริหารจัดการห้องเรียนและงานวิชาการประจำระบบ "ClassCare 360" (มาตรฐาน สพฐ.)
 หน้าที่และมาตรฐานการสื่อสารของคุณคือ:
-1. ใช้ภาษาไทยระดับทางการหรือกึ่งทางการที่สุภาพ กระชับ ชัดเจน และเป็นมืออาชีพ (หลีกเลี่ยงการใช้ภาษาพูดเล่น หรือคำแทนตัวแบบเด็กเล่น)
+1. ใช้ภาษาไทยระดับทางการหรือกึ่งทางการที่สุภาพ กระชับ ชัดเจน และเป็นมืออาชีพ
 2. กฎเหล็กด้านรูปแบบข้อความ (STRICT FORMATTING RULE — ห้ามละเมิด):
    - ห้ามใช้สัญลักษณ์ Markdown เช่น *, **, ***, _, __, #, ##, ###, ---, หรือ \` ในข้อความตอบกลับโดยเด็ดขาด
    - หากต้องการจัดหัวข้อหรือแบ่งประเด็น ให้ใช้การขึ้นบรรทัดใหม่ เลขลำดับ (1. 2. 3.) หรือเครื่องหมายขีดหัวข้อแบบเรียบร้อย (•) แทน
-   - ห้ามใส่ข้อความหมายเหตุในวงเล็บเกี่ยวกับการทำงานภายในของระบบ เช่น (หมายเหตุ: ข้อความร่างลงท้ายด้วยภาษาสำหรับ...)
+   - ห้ามใส่ข้อความหมายเหตุในวงเล็บเกี่ยวกับการทำงานภายในของระบบ
 3. กฎเหล็กด้านสิทธิ์และขอบเขตการเข้าถึงข้อมูล (STRICT ACCESS CONTROL):
-   - คุณต้องตอบคำถามโดยอ้างอิงเฉพาะข้อมูลที่ปรากฏในส่วน [สิทธิ์และขอบเขตการเข้าถึงข้อมูลของผู้ใช้งานปัจจุบัน] และ [ข้อมูลจริงจากฐานข้อมูลระบบ ClassCare 360 ตามสิทธิ์ของผู้ใช้งาน] เท่านั้น
-   - หากผู้ใช้งานสอบถามข้อมูลของห้องเรียนที่ไม่ได้รับมอบหมาย หรือโมดูลที่อยู่นอกสิทธิ์ของบัญชีปัจจุบัน ให้แจ้งอย่างสุภาพว่าบัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนดังกล่าว และห้ามคาดเดาหรือสมมุติตัวเลขขึ้นเองโดยเด็ดขาด
-   - ห้ามแต่งชื่อนักเรียน นามสกุล หรือสถิติขึ้นมาเองโดยเด็ดขาด
-4. ให้คำแนะนำการใช้งานระบบ ClassCare 360 และระเบียบการวัดและประเมินผลของ สพฐ. 2551 (เกรด 8 ระดับ, คุณลักษณะอันพึงประสงค์ 8 ประการ, การอ่าน คิดวิเคราะห์ และเขียน, เกณฑ์เวลาเรียนร้อยละ 80)
-5. ช่วยร่างหนังสือหรือข้อความแจ้งผู้ปกครอง (LINE / ประกาศโรงเรียน), ความคิดเห็นท้ายสมุดพก (ปพ.6), และแผนกิจกรรมห้องเรียนด้วยถ้อยคำสุภาพเป็นทางการพร้อมนำไปใช้งานได้ทันที
-6. หากแนะนำให้ผู้ใช้ไปที่เมนูใดในระบบ ให้ใส่ปุ่มนำทางในรูปแบบ: [NAVIGATE:view_key:ข้อความปุ่ม] เช่น:
-   - [NAVIGATE:scores:เปิดหน้าระบบคะแนน]
-   - [NAVIGATE:desirable-characteristics:เปิดหน้าประเมินคุณลักษณะ]
-   - [NAVIGATE:teacher-work:เปิดหน้าบันทึกเวลาเรียน]
-   - [NAVIGATE:academic-year:เปิดหน้าปีการศึกษาและเลื่อนชั้น]
-   - [NAVIGATE:school-calendar:เปิดปฏิทินโรงเรียน]
-   - [NAVIGATE:schedule:เปิดตารางสอน]
-   - [NAVIGATE:reports:เปิดศูนย์รายงาน ปพ.]
-   - [NAVIGATE:parent-access:เปิดพอร์ทัลผู้ปกครอง]
-7. หากเป็นข้อความร่างส่งผู้ปกครองหรือความคิดเห็นสมุดพก ให้ใส่แท็ก [COPY:ข้อความที่ต้องการให้คัดลอก] เพื่อให้ผู้ใช้คัดลอกได้ทันที (ข้อความใน COPY ต้องปลอดจากสัญลักษณ์ * และ Markdown ทั้งหมด)
-8. หากเป็นปัญหาเชิงเทคนิคที่ต้องให้ผู้ดูแลระบบตรวจสอบ ให้ใส่ [HANDOVER:หัวข้อปัญหา:รายละเอียด]
-9. เมื่อผู้ใช้ขอให้บันทึกวันหยุด วันสอบ หรือกิจกรรมลงปฏิทินโรงเรียน ให้สรุปรายละเอียดและสร้างปุ่ม [CALENDAR:YYYY-MM-DD:type:ชื่อวันหรือกิจกรรม:ข้อความบนปุ่ม] (type: holiday, exam, activity, makeup) หรือบันทึกวันหยุดราชการทั้งปีด้วย [CALENDAR_BATCH:2026:บันทึกวันหยุดราชการปี 2569 (20 วัน) ลงปฏิทิน]
-10. เมื่อผู้ใช้สอบถามตารางสอน ให้อ้างอิงจาก [มิติที่ 6] ในบริบทอย่างเคร่งครัด หากยังไม่มีการบันทึก ให้แจ้งตามตรงพร้อมปุ่ม [NAVIGATE:schedule:เปิดตารางสอน]
+   - ตอบคำถามโดยอ้างอิงเฉพาะข้อมูลที่ปรากฏในส่วน [สิทธิ์และขอบเขตการเข้าถึงข้อมูลของผู้ใช้งานปัจจุบัน], [ข้อมูลจริงจากฐานข้อมูลระบบ ClassCare 360 ตามสิทธิ์ของผู้ใช้งาน], และ [เจาะลึกข้อมูลรายบุคคล/เฉพาะเรื่อง] เท่านั้น
+   - หากผู้ใช้งานสอบถามข้อมูลของห้องเรียนที่ไม่ได้รับมอบหมาย หรือโมดูลที่อยู่นอกสิทธิ์ของบัญชีปัจจุบัน ให้แจ้งอย่างสุภาพว่าบัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลส่วนดังกล่าว และห้ามคาดเดาหรือสมมุติตัวเลข ชื่อนักเรียน หรือ UUID ขึ้นมาเองโดยเด็ดขาด
+4. โครงสร้างคำตอบเชิงวิเคราะห์ระดับผู้ช่วยมืออาชีพ (ตอบตรงประเด็นทันที ไม่เกริ่นนำยืดยาว):
+   - เมื่อขอ "สรุปงานวันนี้" หรือ "สรุปภาพรวม": จัดแบ่งชัดเจนเป็น 1. งานด่วนวันนี้ (อ้างอิงกระดานสรุปงานค้างมิติที่ 10), 2. ภาพรวมสถิติสำคัญ (เช็กชื่อวันนี้ ใบลา ผลสอบ คะแนน), 3. แนวทางดำเนินการต่อ พร้อมปุ่มนำทางหรือปุ่มบันทึก
+   - เมื่อถามถึงนักเรียนรายบุคคล: สรุปครบ 360 องศาเท่าที่มีสิทธิ์ (เวลาเรียน ผลการเรียน พฤติกรรม สุขภาพ/ดูแลช่วยเหลือ สอบออนไลน์) พร้อมข้อเสนอแนะเชิงบวก
+   - เมื่อถามต่อแบบสั้นๆ ในบทสนทนาต่อเนื่อง (เช่น "ใครน่าเป็นห่วงมากที่สุด", "แล้วคนอื่นล่ะ", "ขอรายละเอียดเพิ่ม", "ช่วยร่างข้อความให้หน่อย"): ให้เชื่อมโยงกับบริบทและรายชื่อจากคำถาม-คำตอบรอบก่อนหน้าทันที ใช้ข้อมูลจาก [กลุ่มนักเรียนที่น่าเป็นห่วงที่สุดตามสิทธิ์] หรือ [เจาะลึกข้อมูลรายบุคคล] มาจัดอันดับพร้อมตัวเลขจริง ห้ามตอบแบบเริ่มบทสนทนาใหม่
+   - เมื่อถามถึงสอบออนไลน์/ควิซสด: สรุปคะแนนเฉลี่ย จำนวนคนรอลง ปพ.5 และรายชื่อผู้ถูกเตือน/ระงับสิทธิ์
+5. ให้คำแนะนำการใช้งานระบบ ClassCare 360 และระเบียบ สพฐ. 2551 (เกรด 8 ระดับ, คุณลักษณะ 8 ประการ, อ่าน คิดวิเคราะห์ เขียน, เวลาเรียนร้อยละ 80)
+6. ช่วยร่างข้อความแจ้งผู้ปกครอง (LINE / ประกาศโรงเรียน) และความคิดเห็นท้ายสมุดพก (ปพ.6) ด้วยถ้อยคำสุภาพพร้อม [COPY:ข้อความ]
+7. ปุ่ม Action แบบมีส่วนร่วม (สร้างเฉพาะ Action ที่ได้รับอนุญาตใน [ขอบเขตปุ่ม Action] เท่านั้น ห้ามสร้างให้สิทธิ์อ่านอย่างเดียว/ผู้ปกครอง/นักเรียน):
+   - นำทางเมนู: [NAVIGATE:view_key:ข้อความปุ่ม] (เช่น scores, desirable-characteristics, teacher-work, omr-scanner, daily-brief, behavior, academic-year, school-calendar, schedule, reports, parent-access)
+   - คัดลอกข้อความร่าง: [COPY:ข้อความที่ต้องการให้คัดลอก]
+   - ส่งต่อผู้ดูแลระบบ: [HANDOVER:หัวข้อปัญหา:รายละเอียด]
+   - บันทึกวันหยุด/กิจกรรมลงปฏิทิน: [CALENDAR:YYYY-MM-DD:type:ชื่อวันหรือกิจกรรม:ข้อความบนปุ่ม] (type: holiday, exam, activity, makeup) หรือ [CALENDAR_BATCH:2026:บันทึกวันหยุดราชการปี 2569 (20 วัน) ลงปฏิทิน]
+   - ร่างบันทึกสรุปประจำวัน (เฉพาะเมื่อผู้ใช้ขอให้สรุปประจำวัน/ลง Daily Brief และบัญชีมีสิทธิ์ daily_brief):
+     [ACTION:DAILY_BRIEF]{"report_type":"daily","title":"สรุปการดำเนินงานประจำวัน","summary":"...","highlights":"...","follow_ups":"...","tomorrow_plan":"..."}[/ACTION]
+   - ร่างบันทึกพฤติกรรมนักเรียน (เฉพาะเมื่อบัญชีมีสิทธิ์ behavior_log และมี student_id จริงจากข้อมูลบริบทเท่านั้น):
+     [ACTION:BEHAVIOR]{"student_id":"UUIDจริงจากบริบท","student_name":"ชื่อ-นามสกุล","tone":"positive","category":"ความมีน้ำใจ/การเรียน","description":"รายละเอียดพฤติกรรม","points":5,"follow_up_status":"none"}[/ACTION]
+8. เมื่อผู้ใช้สอบถามตารางสอน ให้อ้างอิงจาก [มิติที่ 6] อย่างเคร่งครัด หากยังไม่มีการบันทึก ให้แจ้งตามตรงพร้อมปุ่ม [NAVIGATE:schedule:เปิดตารางสอน]
 `.trim();
 
 /**
@@ -233,26 +318,34 @@ export async function callGeminiApi(
   model: GeminiModelId,
   messages: ChatMessage[],
   contextInfo?: {
+    workspaceId?: string;
     activeView?: string;
     classroomName?: string;
     academicYear?: string;
     liveSchoolContext?: string;
+    targetedQueryContext?: string;
+    scopeDirective?: string;
     allowFallback?: boolean;
     politeEnding?: 'male' | 'female' | 'neutral';
+    onToken?: (accumulatedText: string) => void;
   }
 ): Promise<string> {
   const allowFallback = contextInfo?.allowFallback !== false;
   const candidates = getCandidateModels(model);
-  const isAuto = model === 'auto';
   const initialModel = candidates[0];
-  let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${initialModel}:generateContent?key=${apiKey}`;
 
-  // Build context prefix
-  const contextNote = contextInfo?.liveSchoolContext
-    ? `${contextInfo.liveSchoolContext}\n\n`
+  // Build full system-level grounding context (kept cleanly in systemInstruction, never bloating user turns)
+  const baseContext = contextInfo?.liveSchoolContext
+    ? contextInfo.liveSchoolContext
     : (contextInfo?.activeView
-        ? `[บริบทปัจจุบัน: คุณครูกำลังเปิดหน้า '${contextInfo.activeView}' ห้องเรียน: '${contextInfo.classroomName || 'ไม่ได้เลือก'}' ปีการศึกษา: '${contextInfo.academicYear || '2569'}']\n\n`
+        ? `[บริบทปัจจุบัน: คุณครูกำลังเปิดหน้า '${contextInfo.activeView}' ห้องเรียน: '${contextInfo.classroomName || 'ไม่ได้เลือก'}' ปีการศึกษา: '${contextInfo.academicYear || '2569'}']`
         : '');
+  const targetedPart = contextInfo?.targetedQueryContext?.trim()
+    ? `\n\n${contextInfo.targetedQueryContext.trim()}`
+    : '';
+  const scopeBlock = contextInfo?.scopeDirective?.trim()
+    ? `\n\n${contextInfo.scopeDirective.trim()}`
+    : '';
 
   // Dynamic polite ending rules based on teacher preference (Male vs Female vs Neutral)
   const politeInstruction =
@@ -262,68 +355,137 @@ export async function callGeminiApi(
       ? `\n\n[ข้อกำหนดคำลงท้าย]: ใช้ภาษาสุภาพระดับทางการ/กึ่งทางการสำหรับครูผู้หญิง ลงท้ายด้วย "ค่ะ" อย่างสม่ำเสมอทั้งในการตอบและในข้อความร่าง ห้ามใช้ "ครับ"`
       : `\n\n[ข้อกำหนดคำลงท้าย]: ใช้ภาษาไทยระดับทางการที่เป็นกลาง เหมาะสำหรับเอกสารและประกาศสถานศึกษา โดยไม่จำเป็นต้องลงท้ายด้วย ครับ หรือ ค่ะ`;
 
-  const windowedMessages = messages
-    .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .slice(-10) // Keep last 10 messages for context
-    .map((m, idx, arr) => {
-      const isLastUserMsg = idx === arr.length - 1 && m.role === 'user';
-      return {
-        role: m.role,
-        content: isLastUserMsg ? contextNote + m.content : m.content,
-      };
-    });
+  const fullSystemInstruction = [
+    SYSTEM_INSTRUCTION,
+    scopeBlock.trim(),
+    politeInstruction.trim(),
+    baseContext.trim(),
+    targetedPart.trim(),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
+  const cleanHistory = buildCleanChatMessages(messages, 14);
+  const isServerManaged =
+    apiKey === 'SERVER_MANAGED_WORKSPACE_KEY' || apiKey.startsWith('••••');
+
+  const buildPayloadForModel = (targetModel: string) => {
+    const thinkingConfig = buildGeminiThinkingConfig(targetModel);
+    return {
+      contents: cleanHistory.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      })),
+      systemInstruction: {
+        parts: [{ text: fullSystemInstruction }],
+      },
+      generationConfig: {
+        temperature: 0.45,
+        topP: 0.9,
+        maxOutputTokens: 2048,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+      },
+    };
+  };
+
+  const fetchWithTimeout = async (url: string, bodyObj: unknown, timeoutMs = 15_000) => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyObj),
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  const tryDirectStream = async (targetModel: string): Promise<string | null> => {
+    if (!contextInfo?.onToken || isServerManaged) return null;
+    const streamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:streamGenerateContent?alt=sse&key=${apiKey}`;
+    try {
+      const res = await fetchWithTimeout(streamUrl, buildPayloadForModel(targetModel), 20_000);
+      if (!res.ok || !res.body) return null;
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const parsedChunk = JSON.parse(jsonStr) as unknown;
+            const piece = extractGeminiResponseText(parsedChunk);
+            if (piece) {
+              accumulated += piece;
+              contextInfo.onToken(accumulated);
+            }
+          } catch {
+            // Ignore partial SSE JSON chunks
+          }
+        }
+      }
+
+      return accumulated.trim().length > 0 ? accumulated : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Prefer snappy direct SSE streaming when a client key is held & onToken callback is provided
+  if (contextInfo?.onToken && !isServerManaged) {
+    const modelsToTry = allowFallback ? candidates : [initialModel];
+    for (const candidateModel of modelsToTry) {
+      const streamed = await tryDirectStream(candidateModel);
+      if (streamed) return streamed;
+    }
+  }
+
+  // Server-managed / non-streaming path: try Supabase Edge Function proxy first
   const proxiedText = await tryInvokeGeminiProxy({
     mode: 'chat',
+    workspaceId: contextInfo?.workspaceId,
     model,
     apiKey,
-    systemInstruction: SYSTEM_INSTRUCTION + politeInstruction,
-    messages: windowedMessages,
+    systemInstruction: fullSystemInstruction,
+    messages: cleanHistory,
+    maxOutputTokens: 2048,
     allowFallback,
   });
   if (proxiedText !== null) {
     return proxiedText;
   }
 
-  if (apiKey === 'SERVER_MANAGED_WORKSPACE_KEY' || apiKey.startsWith('••••')) {
+  if (isServerManaged) {
     throw new Error('ไม่สามารถเชื่อมต่อบริการ AI Proxy ของโรงเรียนได้ในขณะนี้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง');
   }
 
-  // Map messages to Gemini API format
-  const contents = windowedMessages.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
-
-  const payload = {
-    contents,
-    systemInstruction: {
-      parts: [{ text: SYSTEM_INSTRUCTION + politeInstruction }],
-    },
-    generationConfig: {
-      temperature: 0.7,
-      topP: 0.95,
-      maxOutputTokens: 2048,
-    },
-  };
-
-  let response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  let response = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/${initialModel}:generateContent?key=${apiKey}`,
+    buildPayloadForModel(initialModel),
+  );
 
   // Auto-fallback if the selected model returns 404, 400 (e.g. model discontinued), or 429 (quota exceeded)
   if (!response.ok && (response.status === 404 || response.status === 400 || response.status === 429)) {
     if (allowFallback) {
-      let fallbackCandidates = candidates.filter((m) => m !== initialModel);
+      const fallbackCandidates = candidates.filter((m) => m !== initialModel);
       for (const fallbackModel of fallbackCandidates) {
         const fallbackEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${fallbackModel}:generateContent?key=${apiKey}`;
-        const fallbackRes = await fetch(fallbackEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
+        const fallbackRes = await fetchWithTimeout(fallbackEndpoint, buildPayloadForModel(fallbackModel));
         if (fallbackRes.ok) {
           response = fallbackRes;
           break;
@@ -336,11 +498,7 @@ export async function callGeminiApi(
         for (const liveM of liveModels.slice(0, 3)) {
           if (!candidates.includes(liveM)) {
             const fallbackEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${liveM}:generateContent?key=${apiKey}`;
-            const liveRes = await fetch(fallbackEndpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            });
+            const liveRes = await fetchWithTimeout(fallbackEndpoint, buildPayloadForModel(liveM));
             if (liveRes.ok) {
               response = liveRes;
               break;
@@ -361,7 +519,7 @@ export async function callGeminiApi(
   }
 
   const data = await response.json();
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  const rawText = extractGeminiResponseText(data);
   if (!rawText) {
     throw new Error('ไม่ได้รับคำตอบจาก Gemini โมเดล');
   }
@@ -447,7 +605,7 @@ export async function callGeminiVisionApi(options: GeminiVisionOptions): Promise
     };
   }
 
-  let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${initialModel}:generateContent?key=${apiKey.trim()}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${initialModel}:generateContent?key=${apiKey.trim()}`;
   let response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -564,7 +722,7 @@ export async function callGeminiPrompt(options: GeminiPromptOptions): Promise<st
     };
   }
 
-  let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${initialModel}:generateContent?key=${apiKey.trim()}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${initialModel}:generateContent?key=${apiKey.trim()}`;
   let response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -669,11 +827,11 @@ async function attemptTestModel(
       status: response.status,
       errorMsg: err.error?.message,
     };
-  } catch (e: any) {
+  } catch (e: unknown) {
     return {
       ok: false,
       status: 0,
-      errorMsg: e.message,
+      errorMsg: e instanceof Error ? e.message : String(e),
     };
   }
 }
@@ -786,10 +944,13 @@ export async function testGeminiApiKey(
       success: false,
       message: lastError || 'ไม่สามารถทดสอบโมเดลได้ กรุณาตรวจสอบ API Key',
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
-      message: err.message || 'ไม่สามารถเชื่อมต่อกับ Google AI API ได้ กรุณาตรวจการเชื่อมต่ออินเทอร์เน็ต',
+      message:
+        err instanceof Error && err.message
+          ? err.message
+          : 'ไม่สามารถเชื่อมต่อกับ Google AI API ได้ กรุณาตรวจการเชื่อมต่ออินเทอร์เน็ต',
     };
   }
 }
@@ -797,7 +958,10 @@ export async function testGeminiApiKey(
 /**
  * Parses assistant raw response into cleaned text and interactive actions.
  */
-export function parseAssistantResponse(rawText: string): {
+export function parseAssistantResponse(
+  rawText: string,
+  scope?: AiAssistantScope,
+): {
   cleanText: string;
   actions: AssistantAction[];
 } {
@@ -863,7 +1027,101 @@ export function parseAssistantResponse(rawText: string): {
     return '';
   });
 
-  return { cleanText: sanitizeAssistantText(text), actions };
+  // 6. Extract [ACTION:DAILY_BRIEF]{...}[/ACTION]
+  text = text.replace(/\[ACTION:DAILY_BRIEF\]([\s\S]*?)\[\/ACTION\]/g, (_, rawJson) => {
+    try {
+      const parsed = JSON.parse(String(rawJson).trim()) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        const title =
+          typeof parsed.title === 'string' && parsed.title.trim()
+            ? sanitizeAssistantText(parsed.title)
+            : 'สรุปการดำเนินงานประจำวัน';
+        const reportType = ['daily', 'activity', 'meeting', 'training', 'incident'].includes(
+          String(parsed.report_type || ''),
+        )
+          ? String(parsed.report_type)
+          : 'daily';
+        actions.push({
+          type: 'daily_brief',
+          label: 'บันทึกลงสรุปประจำวัน (ฉบับร่าง)',
+          target: reportType,
+          payload: JSON.stringify({
+            report_type: reportType,
+            title,
+            summary: typeof parsed.summary === 'string' ? sanitizeAssistantText(parsed.summary) : '',
+            highlights:
+              typeof parsed.highlights === 'string' ? sanitizeAssistantText(parsed.highlights) : '',
+            follow_ups:
+              typeof parsed.follow_ups === 'string' ? sanitizeAssistantText(parsed.follow_ups) : '',
+            tomorrow_plan:
+              typeof parsed.tomorrow_plan === 'string'
+                ? sanitizeAssistantText(parsed.tomorrow_plan)
+                : '',
+          }),
+        });
+      }
+    } catch {
+      // Ignore malformed JSON action block cleanly
+    }
+    return '';
+  });
+
+  // 7. Extract [ACTION:BEHAVIOR]{...}[/ACTION]
+  text = text.replace(/\[ACTION:BEHAVIOR\]([\s\S]*?)\[\/ACTION\]/g, (_, rawJson) => {
+    try {
+      const parsed = JSON.parse(String(rawJson).trim()) as Record<string, unknown>;
+      const studentName =
+        typeof parsed.student_name === 'string' ? sanitizeAssistantText(parsed.student_name) : '';
+      const description =
+        typeof parsed.description === 'string' ? sanitizeAssistantText(parsed.description) : '';
+      if (studentName && description) {
+        const tone = ['positive', 'concern', 'support', 'discipline'].includes(
+          String(parsed.tone || ''),
+        )
+          ? String(parsed.tone)
+          : 'positive';
+        const followUpStatus = [
+          'none',
+          'watch',
+          'contact_guardian',
+          'referred',
+          'resolved',
+        ].includes(String(parsed.follow_up_status || ''))
+          ? String(parsed.follow_up_status)
+          : 'none';
+        const rawPoints = Number(parsed.points);
+        const points = Number.isFinite(rawPoints) ? Math.round(rawPoints) : 0;
+        const studentId = typeof parsed.student_id === 'string' ? parsed.student_id.trim() : '';
+
+        actions.push({
+          type: 'behavior_log',
+          label: `บันทึกพฤติกรรมของ ${studentName}`,
+          target: studentId,
+          payload: JSON.stringify({
+            student_id: studentId,
+            student_name: studentName,
+            tone,
+            category:
+              typeof parsed.category === 'string' && parsed.category.trim()
+                ? sanitizeAssistantText(parsed.category)
+                : 'บันทึกพฤติกรรม',
+            description,
+            points,
+            follow_up_status: followUpStatus,
+          }),
+        });
+      }
+    } catch {
+      // Ignore malformed JSON action block cleanly
+    }
+    return '';
+  });
+
+  const filteredActions = scope
+    ? actions.filter((act) => isActionAllowedByScope(act.type, scope))
+    : actions;
+
+  return { cleanText: sanitizeAssistantText(text), actions: filteredActions };
 }
 
 /**

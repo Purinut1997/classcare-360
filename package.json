@@ -12,6 +12,7 @@
     "check:deploy": "node scripts/check-production-readiness.mjs && node scripts/check-navigation-context.mjs",
     "check:exam-workflow": "node scripts/check-exam-workflow.mjs",
     "check:classroom-workflow": "node scripts/check-classroom-workflow.mjs",
+    "check:ai-assistant": "node scripts/check-ai-assistant.mjs",
     "check:navigation": "node scripts/check-navigation-context.mjs",
     "check:supabase": "node scripts/check-supabase-connection.mjs",
     "preview": "vite preview --host 127.0.0.1",

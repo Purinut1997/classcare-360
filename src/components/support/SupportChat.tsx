@@ -7,31 +7,32 @@ import {
   useState,
 } from "react";
 import {
-  AlertCircle,
-  ArrowLeft,
   Award,
   BarChart3,
   Bot,
   CalendarDays,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Clock3,
+  ClipboardList,
   Copy,
   Crown,
   ExternalLink,
+  FileText,
+  History,
   Key,
   LifeBuoy,
   Lightbulb,
   Lock,
+  Maximize2,
   MessageCircle,
-  MessageSquare,
+  Minimize2,
   Palette,
   Plus,
   RefreshCw,
   School,
   Send,
   Settings,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
@@ -52,7 +53,6 @@ import type { AppSessionContext } from "../../types/core";
 import {
   ALL_PROMPT_CATEGORIES,
   getContextPrompts,
-  type PromptChip,
 } from "../../lib/aiPrompts";
 import {
   AVAILABLE_GEMINI_MODELS,
@@ -62,10 +62,18 @@ import {
   parseAssistantResponse,
   sanitizeAssistantText,
   testGeminiApiKey,
+  type AssistantAction,
   type ChatMessage,
   type GeminiModelId,
 } from "../../lib/geminiClient";
 import { roleLabels } from "../../lib/roles";
+import { getBangkokDate } from "../../lib/date";
+import {
+  isActionAllowedByScope,
+  resolveAiAssistantScope,
+  type AiAssistantScope,
+} from "../../lib/aiAssistantScope";
+import { buildTargetedQueryContext } from "../../lib/aiDataQueryEngine";
 import {
   deletePersonalAiConfig,
   deleteWorkspaceAiConfig,
@@ -76,8 +84,67 @@ import {
   type EffectiveAiConfig,
 } from "../../lib/aiSettings";
 import { usePlanAccessPolicies } from "../../lib/planAccessPolicy";
-import { fetchLiveSchoolDataContext } from "../../lib/schoolContextService";
+import {
+  fetchLiveSchoolContextBundle,
+  invalidateSchoolContextCache,
+  type LiveSchoolContextBundle,
+} from "../../lib/schoolContextService";
 import { getThaiPublicHolidays, resolveCalendarYear } from "../../lib/thaiHolidays";
+
+type AiChatThread = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+};
+
+const MAX_SAVED_AI_THREADS = 8;
+
+function getAiThreadsStorageKey(session: AppSessionContext): string {
+  return `classcare_ai_threads_v2:${session.workspace?.id || "global"}:${session.profile.id}`;
+}
+
+function createWelcomeMessage(
+  activeLabel: string,
+  politeEnding: "female" | "male" | "neutral",
+  scope: AiAssistantScope,
+): ChatMessage {
+  const suffix = politeEnding === "male" ? " ครับ" : politeEnding === "female" ? " ค่ะ" : "";
+  return {
+    id: `welcome-${Date.now()}`,
+    role: "assistant",
+    content: `สวัสดี${suffix} ยินดีต้อนรับสู่ผู้ช่วยอัจฉริยะ ClassCare AI (${scope.personaTitle})\n\nขณะนี้ท่านกำลังใช้งานหน้า "${activeLabel}" สามารถเลือกคำสั่งลัดด้านล่าง หรือสอบถามสรุปงานวันนี้ ข้อมูลรายบุคคล ผลสอบออนไลน์ ใบลาเรียน และการร่างข้อความภายในขอบเขตสิทธิ์ของบัญชีนี้ได้ทันที${suffix}`,
+    timestamp: new Date().toLocaleTimeString("th-TH", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  };
+}
+
+function loadAiThreads(
+  storageKey: string,
+  fallbackWelcome: ChatMessage,
+): AiChatThread[] {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AiChatThread[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.slice(0, MAX_SAVED_AI_THREADS);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [
+    {
+      id: `thread-${Date.now()}`,
+      title: "บทสนทนาใหม่",
+      updatedAt: new Date().toISOString(),
+      messages: [fallbackWelcome],
+    },
+  ];
+}
 
 type Ticket = {
   id: string;
@@ -127,9 +194,13 @@ export function SupportChat({
   const navigate = useNavigate();
   usePlanAccessPolicies();
   const isVip = isUserVip(session);
+  const assistantScope = useMemo(() => resolveAiAssistantScope(session), [session]);
+  const threadsStorageKey = useMemo(() => getAiThreadsStorageKey(session), [session]);
 
   // Widget Open State
   const [open, setOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   // Main Tab: 'ai' (ถามน้องแคร์) | 'ticket' (แจ้งปัญหาถึงผู้ดูแล)
   const [activeTab, setActiveTab] = useState<"ai" | "ticket">("ai");
 
@@ -137,36 +208,30 @@ export function SupportChat({
   // AI Chat Assistant State
   // -------------------------------------------------------------
   const [aiConfig, setAiConfig] = useState<EffectiveAiConfig | null>(null);
-  const [aiMessages, setAiMessages] = useState<ChatMessage[]>(() => {
+  const [politeEnding, setPoliteEnding] = useState<"female" | "male" | "neutral">(() => {
     try {
-      const saved = window.sessionStorage.getItem("classcare_ai_messages");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
+      const saved = window.localStorage.getItem("classcare_ai_polite_ending") as "female" | "male" | "neutral";
+      if (saved && ["female", "male", "neutral"].includes(saved)) {
+        return saved;
       }
     } catch {
-      // Ignore parse errors
+      // Ignore storage errors
     }
-    const savedEnding = window.localStorage.getItem("classcare_ai_polite_ending");
-    const initSuffix = savedEnding === "male" ? "ครับ" : savedEnding === "female" ? "ค่ะ" : "";
-    const greetingEnd = initSuffix ? ` ${initSuffix}` : "";
-
-    return [
-      {
-        id: `welcome-${Date.now()}`,
-        role: "assistant",
-        content: `สวัสดี${greetingEnd} ยินดีต้อนรับสู่ผู้ช่วยอัจฉริยะ ClassCare AI\n\nขณะนี้ท่านกำลังใช้งานหน้า "${activeLabel}" สามารถเลือกคำสั่งลัดด้านล่าง หรือพิมพ์คำถามเกี่ยวกับการใช้งานระบบ การร่างข้อความแจ้งผู้ปกครอง และข้อมูลภายในขอบเขตสิทธิ์ของบัญชีนี้ได้ทันที${greetingEnd}`,
-        timestamp: new Date().toLocaleTimeString("th-TH", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      },
-    ];
+    return "female";
   });
+  const [aiThreads, setAiThreads] = useState<AiChatThread[]>(() => {
+    const welcome = createWelcomeMessage(activeLabel, "female", resolveAiAssistantScope(session));
+    return loadAiThreads(getAiThreadsStorageKey(session), welcome);
+  });
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => aiThreads[0]?.id || "");
+  const [aiMessages, setAiMessages] = useState<ChatMessage[]>(() => aiThreads[0]?.messages || []);
+  const [executedActionKeys, setExecutedActionKeys] = useState<Record<string, boolean>>({});
+  const [retryPromptByMsgId, setRetryPromptByMsgId] = useState<Record<string, string>>({});
+  const [contextRefreshedNotice, setContextRefreshedNotice] = useState(false);
   const [aiInput, setAiInput] = useState("");
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const [loadingPhaseText, setLoadingPhaseText] = useState("กำลังเตรียมข้อมูลตามสิทธิ์...");
+  const [streamingText, setStreamingText] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPromptLibraryOpen, setIsPromptLibraryOpen] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -197,7 +262,9 @@ export function SupportChat({
       if (saved && ["bear", "cat", "bunny", "girl", "shiba"].includes(saved)) {
         return saved;
       }
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
     return "bear";
   });
 
@@ -205,7 +272,9 @@ export function SupportChat({
     setMascotType(type);
     try {
       window.localStorage.setItem("classcare_ai_mascot_avatar", type);
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const currentMascot = useMemo(
@@ -213,23 +282,26 @@ export function SupportChat({
     [mascotType]
   );
 
-  // Polite ending setting: 'female' (ค่ะ/นะคะ) vs 'male' (ครับ/นะครับ) vs 'neutral'
-  const [politeEnding, setPoliteEnding] = useState<"female" | "male" | "neutral">(() => {
-    try {
-      const saved = window.localStorage.getItem("classcare_ai_polite_ending") as "female" | "male" | "neutral";
-      if (saved && ["female", "male", "neutral"].includes(saved)) {
-        return saved;
-      }
-    } catch {}
-    return "female";
-  });
-
   const handleSelectPoliteEnding = (ending: "female" | "male" | "neutral") => {
     setPoliteEnding(ending);
     try {
       window.localStorage.setItem("classcare_ai_polite_ending", ending);
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
   };
+
+  // Reload isolated threads cleanly when switching user or workspace
+  useEffect(() => {
+    const loaded = loadAiThreads(
+      threadsStorageKey,
+      createWelcomeMessage(activeLabel, politeEnding, assistantScope),
+    );
+    setAiThreads(loaded);
+    setActiveThreadId(loaded[0].id);
+    setAiMessages(loaded[0].messages);
+    setExecutedActionKeys({});
+  }, [threadsStorageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -258,11 +330,25 @@ export function SupportChat({
     );
   }, [open]);
 
-  // Context-aware prompt chips
+  // Context-aware + role-scoped prompt chips
   const dynamicChips = useMemo(
-    () => getContextPrompts(activeView),
-    [activeView]
+    () => getContextPrompts(activeView, session.profile.role),
+    [activeView, session.profile.role]
   );
+
+  const visiblePromptCategories = useMemo(() => {
+    if (assistantScope.isPortalUser) {
+      return ALL_PROMPT_CATEGORIES.filter((c) => c.id === "troubleshooting");
+    }
+    if (assistantScope.role === "viewer") {
+      return ALL_PROMPT_CATEGORIES.map((cat) =>
+        cat.id === "live_work_summary"
+          ? { ...cat, prompts: cat.prompts.filter((p) => p.id !== "lw-1") }
+          : cat,
+      );
+    }
+    return ALL_PROMPT_CATEGORIES;
+  }, [assistantScope]);
 
   // Load AI configuration
   const loadAiConfig = useCallback(async () => {
@@ -328,38 +414,98 @@ export function SupportChat({
     void loadAiConfig();
   }, [loadAiConfig]);
 
-  // Persist messages in sessionStorage so they remain during page switches and clear only when closing the tab/browser
+  // Pre-warm 10-dimension context bundle immediately when opening AI chat so sending is instantaneous
   useEffect(() => {
-    if (aiMessages.length > 0) {
+    if (!open || activeTab !== "ai" || !isVip || !aiConfig?.apiKey) return;
+    void fetchLiveSchoolContextBundle(session, activeView);
+  }, [open, activeTab, isVip, aiConfig?.apiKey, session, activeView]);
+
+  // Persist messages per active user/workspace thread
+  useEffect(() => {
+    if (aiMessages.length === 0) return;
+    setAiThreads((prev) => {
+      const firstUser = aiMessages.find((m) => m.role === "user");
+      const derivedTitle = firstUser
+        ? `${firstUser.content.slice(0, 36)}${firstUser.content.length > 36 ? "..." : ""}`
+        : "บทสนทนาใหม่";
+      const existingIdx = prev.findIndex((t) => t.id === activeThreadId);
+      const updatedThread: AiChatThread = {
+        id: activeThreadId || `thread-${Date.now()}`,
+        title: derivedTitle,
+        updatedAt: new Date().toISOString(),
+        messages: aiMessages.slice(-40),
+      };
+      const next =
+        existingIdx >= 0
+          ? [updatedThread, ...prev.filter((_, i) => i !== existingIdx)]
+          : [updatedThread, ...prev];
+      const trimmed = next.slice(0, MAX_SAVED_AI_THREADS);
       try {
-        window.sessionStorage.setItem("classcare_ai_messages", JSON.stringify(aiMessages));
+        window.localStorage.setItem(threadsStorageKey, JSON.stringify(trimmed));
       } catch {
         // Ignore storage errors
       }
-    }
-  }, [aiMessages]);
+      return trimmed;
+    });
+  }, [aiMessages, activeThreadId, threadsStorageKey]);
 
-  // Handle manual reset chat conversation (via 🔄 button)
+  // Handle manual reset / start new chat thread
   const handleResetChat = useCallback(() => {
-    const suffix = politeEnding === "male" ? " ครับ" : politeEnding === "female" ? " ค่ะ" : "";
-    const freshWelcome: ChatMessage = {
-      id: `welcome-${Date.now()}`,
-      role: "assistant",
-      content: `สวัสดี${suffix} ยินดีต้อนรับสู่ผู้ช่วยอัจฉริยะ ClassCare AI\n\nขณะนี้ท่านกำลังใช้งานหน้า "${activeLabel}" สามารถเลือกคำสั่งลัดด้านล่าง หรือพิมพ์คำถามเกี่ยวกับการใช้งานระบบและการร่างข้อความได้ทันที${suffix}`,
-      timestamp: new Date().toLocaleTimeString("th-TH", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
+    const freshWelcome = createWelcomeMessage(activeLabel, politeEnding, assistantScope);
+    const newId = `thread-${Date.now()}`;
+    setActiveThreadId(newId);
     setAiMessages([freshWelcome]);
-    try {
-      window.sessionStorage.setItem("classcare_ai_messages", JSON.stringify([freshWelcome]));
-    } catch {
-      // Ignore
-    }
+    setExecutedActionKeys({});
+    setIsHistoryOpen(false);
     setAiInput("");
     setIsAiLoading(false);
-  }, [activeLabel, politeEnding]);
+  }, [activeLabel, politeEnding, assistantScope]);
+
+  const handleSelectThread = useCallback((thread: AiChatThread) => {
+    setActiveThreadId(thread.id);
+    setAiMessages(thread.messages);
+    setIsHistoryOpen(false);
+  }, []);
+
+  const handleDeleteThread = useCallback(
+    (threadId: string) => {
+      setAiThreads((prev) => {
+        const remaining = prev.filter((t) => t.id !== threadId);
+        if (remaining.length === 0) {
+          const fresh = createWelcomeMessage(activeLabel, politeEnding, assistantScope);
+          const nextId = `thread-${Date.now()}`;
+          const fallbackList: AiChatThread[] = [
+            { id: nextId, title: "บทสนทนาใหม่", updatedAt: new Date().toISOString(), messages: [fresh] },
+          ];
+          setActiveThreadId(nextId);
+          setAiMessages([fresh]);
+          try {
+            window.localStorage.setItem(threadsStorageKey, JSON.stringify(fallbackList));
+          } catch {
+            // Ignore storage errors
+          }
+          return fallbackList;
+        }
+        if (threadId === activeThreadId) {
+          setActiveThreadId(remaining[0].id);
+          setAiMessages(remaining[0].messages);
+        }
+        try {
+          window.localStorage.setItem(threadsStorageKey, JSON.stringify(remaining));
+        } catch {
+          // Ignore storage errors
+        }
+        return remaining;
+      });
+    },
+    [activeLabel, activeThreadId, assistantScope, politeEnding, threadsStorageKey],
+  );
+
+  const handleRefreshContext = useCallback(() => {
+    invalidateSchoolContextCache(session.workspace?.id);
+    setContextRefreshedNotice(true);
+    window.setTimeout(() => setContextRefreshedNotice(false), 2500);
+  }, [session.workspace?.id]);
 
   // Auto scroll to bottom
   useEffect(() => {
@@ -378,7 +524,7 @@ export function SupportChat({
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [category, setCategory] = useState("other");
-  const [priority, setPriority] = useState("normal");
+  const [priority] = useState("normal");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -516,35 +662,62 @@ export function SupportChat({
 
     setAiMessages((prev) => [...prev, userMsg]);
     setAiInput("");
+    setStreamingText(null);
+    setLoadingPhaseText("กำลังเตรียมข้อมูลตามสิทธิ์...");
     setIsAiLoading(true);
 
+    let activeBundle: LiveSchoolContextBundle | null = null;
     try {
       const activeKey = aiConfig?.apiKey;
       const model = selectedModel || aiConfig?.model || "auto";
 
       let rawResponse: string;
+      let consultedSources: string[] | undefined;
 
       if (isVip && activeKey && activeKey.length > 10) {
-        // Fetch live factual school data (students, attendance, classrooms)
-        const liveSchoolContext = await fetchLiveSchoolDataContext(
-          session,
-          activeView
-        );
+        // Fetch 10-dimension permission-scoped bundle (pre-warmed from cache when chat opened)
+        activeBundle = await fetchLiveSchoolContextBundle(session, activeView);
+        const recentConversationText = aiMessages
+          .filter((m) => !m.id.startsWith("welcome-"))
+          .slice(-4)
+          .map((m) => m.content)
+          .join("\n");
 
-        // Use live Gemini API with real database ground truth
+        const targeted = await buildTargetedQueryContext({
+          prompt: text,
+          session,
+          scope: assistantScope,
+          authorizedStudents: activeBundle.authorizedStudents,
+          authorizedClassrooms: activeBundle.authorizedClassrooms,
+          recentConversationText,
+          topAtRiskStudents: activeBundle.topAtRiskStudents,
+        });
+
+        setLoadingPhaseText("กำลังวิเคราะห์คำตอบ...");
+        // Use live Gemini API with real database ground truth & streaming when supported
         rawResponse = await callGeminiApi(
           activeKey,
           model,
           [...aiMessages, userMsg],
           {
+            workspaceId: session.workspace?.id,
             activeView,
             classroomName: session.workspace?.classroomName,
             academicYear: session.workspace?.academicYear,
-            liveSchoolContext,
+            liveSchoolContext: activeBundle.context,
+            targetedQueryContext: targeted.extraContext,
+            scopeDirective: assistantScope.systemScopeDirective,
             allowFallback,
             politeEnding,
+            onToken: (accumulated) => {
+              setStreamingText(sanitizeAssistantText(accumulated));
+            },
           }
         );
+        consultedSources =
+          targeted.consultedSources.length > 0
+            ? targeted.consultedSources
+            : activeBundle.activeSummaryBadges.slice(0, 4);
       } else {
         // Use smart fallback engine (role & scope aware, formal tone)
         const fallback = getSmartFallbackResponse(text, activeLabel, politeEnding, {
@@ -552,6 +725,9 @@ export function SupportChat({
           role: session.profile.role,
           schoolName: session.workspace?.schoolName || session.workspace?.name,
         });
+        const allowedFallbackActions = fallback.actions.filter((act) =>
+          isActionAllowedByScope(act.type, assistantScope),
+        );
         const assistantMsg: ChatMessage = {
           id: `asst-${Date.now()}`,
           role: "assistant",
@@ -560,15 +736,15 @@ export function SupportChat({
             hour: "2-digit",
             minute: "2-digit",
           }),
-          actions: fallback.actions,
+          actions: allowedFallbackActions,
         };
         setAiMessages((prev) => [...prev, assistantMsg]);
         setIsAiLoading(false);
         return;
       }
 
-      // Parse Gemini response for actions
-      const parsed = parseAssistantResponse(rawResponse);
+      // Parse Gemini response for actions (enforcing role permission filter)
+      const parsed = parseAssistantResponse(rawResponse, assistantScope);
       const assistantMsg: ChatMessage = {
         id: `asst-${Date.now()}`,
         role: "assistant",
@@ -578,36 +754,95 @@ export function SupportChat({
           minute: "2-digit",
         }),
         actions: parsed.actions,
+        sources: consultedSources,
       };
 
       setAiMessages((prev) => [...prev, assistantMsg]);
-    } catch {
-      // Graceful fallback on API error (clean formal message, zero raw markdown)
-      const fallback = getSmartFallbackResponse(text, activeLabel, politeEnding, {
-        classroomName: session.workspace?.classroomName,
-        role: session.profile.role,
-        schoolName: session.workspace?.schoolName || session.workspace?.name,
-      });
-      setAiMessages((prev) => [
-        ...prev,
-        {
-          id: `asst-err-${Date.now()}`,
-          role: "assistant",
-          content: `${fallback.cleanText}\n\nหมายเหตุ: ระบบแสดงคำแนะนำมาตรฐานชั่วคราวเนื่องจากการเชื่อมต่อ AI ขัดข้อง`,
-          timestamp: new Date().toLocaleTimeString("th-TH", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          actions: fallback.actions,
-        },
-      ]);
+    } catch (err: unknown) {
+      const errDetail = err instanceof Error ? err.message : "เชื่อมต่อ AI ไม่สำเร็จ";
+      const errMsgId = `asst-err-${Date.now()}`;
+      setRetryPromptByMsgId((prev) => ({ ...prev, [errMsgId]: text }));
+
+      // Build smart local data digest instead of a generic clueless greeting when live bundle is available
+      if (activeBundle && !assistantScope.isPortalUser) {
+        const digestParts: string[] = [
+          `สรุปด่วนจากฐานข้อมูลสด (การเชื่อมต่อ Gemini ขัดข้องชั่วคราว: ${errDetail})`,
+        ];
+        if (activeBundle.quickLocalDigest.topRiskLines.length > 0) {
+          digestParts.push(
+            `กลุ่มนักเรียนที่น่าเป็นห่วงที่สุด:\n${activeBundle.quickLocalDigest.topRiskLines
+              .slice(0, 5)
+              .map((line) => `• ${line}`)
+              .join("\n")}`,
+          );
+        }
+        digestParts.push(`เวลาเรียนวันนี้:\n• ${activeBundle.quickLocalDigest.todayAttendanceLine}`);
+        if (activeBundle.quickLocalDigest.workQueueLines.length > 0) {
+          digestParts.push(
+            `งานค้างวันนี้:\n${activeBundle.quickLocalDigest.workQueueLines
+              .slice(0, 5)
+              .map((line) => `• ${line}`)
+              .join("\n")}`,
+          );
+        }
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            id: errMsgId,
+            role: "assistant",
+            content: digestParts.join("\n\n"),
+            timestamp: new Date().toLocaleTimeString("th-TH", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            sources: ["ฐานข้อมูลสด (โหมดสำรอง)"],
+          },
+        ]);
+      } else {
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            id: errMsgId,
+            role: "assistant",
+            content: `ขออภัย ไม่สามารถเชื่อมต่อบริการ AI ได้ในขณะนี้ (${errDetail})\n\nกรุณากดปุ่ม "ลองถาม AI อีกครั้ง" ด้านล่าง หรือตรวจสอบการตั้งค่า API Key / โควตาโมเดล`,
+            timestamp: new Date().toLocaleTimeString("th-TH", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          },
+        ]);
+      }
     } finally {
+      setStreamingText(null);
       setIsAiLoading(false);
     }
   };
 
-  // Direct Calendar Event Saver for AI Assistant
-  const handleSaveCalendarEvent = async (payloadStr: string) => {
+  const appendSystemAssistantBubble = useCallback(
+    (content: string, actions?: AssistantAction[]) => {
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: `asst-act-${Date.now()}`,
+          role: "assistant",
+          content,
+          timestamp: new Date().toLocaleTimeString("th-TH", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          actions,
+        },
+      ]);
+    },
+    [],
+  );
+
+  // Direct Calendar Event Saver for AI Assistant (permission-gated)
+  const handleSaveCalendarEvent = async (payloadStr: string, actionKey: string) => {
+    if (!assistantScope.canWriteCalendar) {
+      appendSystemAssistantBubble("บัญชีของคุณไม่มีสิทธิ์แก้ไขปฏิทินโรงเรียน");
+      return;
+    }
     try {
       const { date, type, title } = JSON.parse(payloadStr);
       if (!date || !title) return;
@@ -651,32 +886,28 @@ export function SupportChat({
       ];
       window.localStorage.setItem(storageKey, JSON.stringify(state));
 
-      // Broadcast update event so SchoolCalendarPage reloads live
       window.dispatchEvent(new CustomEvent("classcare-calendar-updated"));
+      invalidateSchoolContextCache(workspaceId);
+      setExecutedActionKeys((prev) => ({ ...prev, [actionKey]: true }));
 
+      const suffix = politeEnding === "male" ? "ครับ" : politeEnding === "female" ? "ค่ะ" : "";
       const typeThai = type === "holiday" ? "วันหยุด" : type === "exam" ? "วันสอบ" : "วันกิจกรรม";
-      setAiMessages((prev) => [
-        ...prev,
-        {
-          id: `asst-cal-saved-${Date.now()}`,
-          role: "assistant",
-          content: `**บันทึก ${typeThai} สำเร็จแล้วค่ะ!**\n\n- **รายการ:** ${title}\n- **วันที่:** ${date}\n- **นโยบายเวลาเรียน:** ${isHoliday ? "ไม่นับเป็นวันเรียน (ข้ามการเช็กชื่ออัตโนมัติ ไม่กระทบสถิติ 80%)" : "เช็กชื่อตามปกติ"}\n\nระบบอัปเดตลงในปฏิทินโรงเรียนเรียบร้อยแล้วค่ะ คุณครูสามารถเปิดดูในปฏิทินได้เลยนะคะ`,
-          timestamp: new Date().toLocaleTimeString("th-TH", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          actions: [
-            { type: "navigate", target: "/app/dashboard?view=school-calendar", label: "ไปที่หน้าปฏิทินโรงเรียน" },
-          ],
-        },
-      ]);
-    } catch (e: any) {
-      alert(`ไม่สามารถบันทึกปฏิทินได้: ${e.message || e}`);
+      appendSystemAssistantBubble(
+        `บันทึก${typeThai}เรียบร้อยแล้ว${suffix ? ` ${suffix}` : ""}\n\n• รายการ: ${title}\n• วันที่: ${date}\n• นโยบายเวลาเรียน: ${isHoliday ? "ไม่นับเป็นวันเรียน (ข้ามการเช็กชื่ออัตโนมัติ)" : "เช็กชื่อตามปกติ"}`,
+        [{ type: "navigate", target: "/app/dashboard?view=school-calendar", label: "ไปที่หน้าปฏิทินโรงเรียน" }],
+      );
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      appendSystemAssistantBubble(`ไม่สามารถบันทึกปฏิทินได้: ${msg}`);
     }
   };
 
-  // Batch Calendar Holidays Saver for Carey AI (All-in-one year insert)
-  const handleSaveBatchCalendarEvents = async (payloadStr: string) => {
+  // Batch Calendar Holidays Saver (permission-gated)
+  const handleSaveBatchCalendarEvents = async (payloadStr: string, actionKey: string) => {
+    if (!assistantScope.canWriteCalendar) {
+      appendSystemAssistantBubble("บัญชีของคุณไม่มีสิทธิ์แก้ไขปฏิทินโรงเรียน");
+      return;
+    }
     try {
       const parsed = payloadStr ? JSON.parse(payloadStr) : {};
       const targetYear = resolveCalendarYear(parsed.year || session.workspace?.academicYear || "2569");
@@ -688,13 +919,16 @@ export function SupportChat({
 
       if (isSupabaseReady && supabase && workspaceId) {
         try {
-          // Fetch existing days to prevent duplicating same title on same date
           const { data: existing } = await supabase
             .from("school_calendar_days")
             .select("calendar_date, title")
             .eq("workspace_id", workspaceId);
 
-          const existingSet = new Set((existing || []).map((e: any) => `${e.calendar_date}|${e.title}`));
+          const existingSet = new Set(
+            ((existing || []) as Array<{ calendar_date: string; title: string }>).map(
+              (e) => `${e.calendar_date}|${e.title}`,
+            ),
+          );
           const newRows = holidays
             .filter((h) => !existingSet.has(`${h.date}|${h.title}`))
             .map((h) => ({
@@ -717,11 +951,10 @@ export function SupportChat({
         }
       }
 
-      // Also persist to LocalStorage safety rules
       const storageKey = `classcare:data-safety:${workspaceId || session.profile.id}`;
       const state = JSON.parse(window.localStorage.getItem(storageKey) || "{}");
-      const existingRules = state.calendarRules || [];
-      const localSet = new Set(existingRules.map((r: any) => `${r.date}|${r.title}`));
+      const existingRules = (state.calendarRules || []) as Array<{ date: string; title: string }>;
+      const localSet = new Set(existingRules.map((r) => `${r.date}|${r.title}`));
 
       const additionalLocal = holidays
         .filter((h) => !localSet.has(`${h.date}|${h.title}`))
@@ -737,37 +970,178 @@ export function SupportChat({
       state.calendarRules = [...existingRules, ...additionalLocal];
       window.localStorage.setItem(storageKey, JSON.stringify(state));
 
-      // Broadcast live event so calendar page immediately updates
       window.dispatchEvent(new CustomEvent("classcare-calendar-updated"));
+      invalidateSchoolContextCache(workspaceId);
+      setExecutedActionKeys((prev) => ({ ...prev, [actionKey]: true }));
 
       const thaiYear = targetYear + 543;
-      setAiMessages((prev) => [
-        ...prev,
-        {
-          id: `asst-cal-batch-saved-${Date.now()}`,
-          role: "assistant",
-          content: `**บันทึกวันหยุดราชการไทยประจำปี ${thaiYear} ครบทั้งปีสำเร็จแล้วค่ะ!**\n\n- **จำนวนวันหยุด:** ${holidays.length} วัน (ปีใหม่, วันครู, มาฆบูชา, สงกรานต์, วันเฉลิมพระชนมพรรษา, วันแม่, วันพ่อ ฯลฯ)\n- **นโยบายเวลาเรียน:** ทุกวันหยุดถูกตั้งค่าเป็น **"ไม่นับเป็นวันเรียน (ข้ามเช็กชื่อ)"** ให้อัตโนมัติ เพื่อไม่ให้กระทบสถิติเวลาเรียน 80% ของนักเรียน\n\nคุณครูสามารถเปิดดูในปฏิทินโรงเรียนได้ทันทีเลยนะคะ`,
-          timestamp: new Date().toLocaleTimeString("th-TH", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          actions: [
-            { type: "navigate", target: "/app/dashboard?view=school-calendar", label: "เปิดดูปฏิทินโรงเรียน" },
-          ],
-        },
-      ]);
-    } catch (e: any) {
-      alert(`ไม่สามารถบันทึกวันหยุดทั้งปีได้: ${e.message || e}`);
+      const suffix = politeEnding === "male" ? "ครับ" : politeEnding === "female" ? "ค่ะ" : "";
+      appendSystemAssistantBubble(
+        `บันทึกวันหยุดราชการไทยประจำปี ${thaiYear} ครบทั้งปีเรียบร้อยแล้ว${suffix ? ` ${suffix}` : ""}\n\n• จำนวนวันหยุด: ${holidays.length} วัน\n• นโยบายเวลาเรียน: ตั้งค่าเป็นไม่นับเป็นวันเรียนอัตโนมัติเพื่อไม่กระทบสถิติ 80%`,
+        [{ type: "navigate", target: "/app/dashboard?view=school-calendar", label: "เปิดดูปฏิทินโรงเรียน" }],
+      );
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      appendSystemAssistantBubble(`ไม่สามารถบันทึกวันหยุดทั้งปีได้: ${msg}`);
     }
   };
 
-  // Action Click Handler (Navigate or Copy or Handover or Calendar or Batch Calendar)
-  const handleActionClick = (action: {
-    type: "navigate" | "copy" | "handover" | "calendar" | "calendar_batch";
-    target?: string;
-    label: string;
-    payload?: string;
-  }) => {
+  // Human-in-the-Loop Daily Brief Saver (permission-gated & never overwrites approved brief)
+  const handleSaveDailyBrief = async (payloadStr: string, actionKey: string) => {
+    if (!assistantScope.canWriteDailyBrief) {
+      appendSystemAssistantBubble("บัญชีของคุณไม่มีสิทธิ์บันทึกรายงานสรุปประจำวัน");
+      return;
+    }
+    const workspaceId = session.workspace?.id;
+    if (!isSupabaseReady || !supabase || !workspaceId) {
+      appendSystemAssistantBubble("ยังไม่สามารถเชื่อมต่อฐานข้อมูลเพื่อบันทึกสรุปประจำวันได้");
+      return;
+    }
+    try {
+      const parsed = JSON.parse(payloadStr) as {
+        report_type?: string;
+        title?: string;
+        summary?: string;
+        highlights?: string;
+        follow_ups?: string;
+        tomorrow_plan?: string;
+      };
+      const briefDate = getBangkokDate();
+      const reportType = parsed.report_type || "daily";
+      const title = (parsed.title || "สรุปการดำเนินงานประจำวัน").trim();
+
+      const { data: existing } = await supabase
+        .from("daily_school_briefs")
+        .select("id, status")
+        .eq("workspace_id", workspaceId)
+        .is("classroom_id", null)
+        .eq("brief_date", briefDate)
+        .eq("report_type", reportType)
+        .maybeSingle();
+
+      if (existing && (existing.status === "approved" || existing.status === "shared")) {
+        appendSystemAssistantBubble(
+          `สรุปประจำวันที่ ${briefDate} อยู่ในสถานะอนุมัติ/แชร์แล้ว ระบบจึงไม่เขียนทับอัตโนมัติ สามารถเปิดดูหรือแก้ไขเพิ่มเติมได้ที่หน้าสรุปประจำวัน`,
+          [{ type: "navigate", target: "/app/dashboard?view=daily-brief", label: "เปิดหน้าสรุปประจำวัน" }],
+        );
+        return;
+      }
+
+      if (existing?.id) {
+        const { error } = await supabase
+          .from("daily_school_briefs")
+          .update({
+            title,
+            summary: parsed.summary || "",
+            highlights: parsed.highlights || "",
+            follow_ups: parsed.follow_ups || "",
+            tomorrow_plan: parsed.tomorrow_plan || "",
+            updated_by: session.profile.id,
+          })
+          .eq("id", existing.id)
+          .eq("workspace_id", workspaceId);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from("daily_school_briefs").insert({
+          workspace_id: workspaceId,
+          classroom_id: null,
+          brief_date: briefDate,
+          report_type: reportType,
+          title,
+          summary: parsed.summary || "",
+          highlights: parsed.highlights || "",
+          follow_ups: parsed.follow_ups || "",
+          tomorrow_plan: parsed.tomorrow_plan || "",
+          status: "draft",
+          created_by: session.profile.id,
+          updated_by: session.profile.id,
+        });
+        if (error) throw error;
+      }
+
+      invalidateSchoolContextCache(workspaceId);
+      setExecutedActionKeys((prev) => ({ ...prev, [actionKey]: true }));
+      appendSystemAssistantBubble(
+        `บันทึกร่างสรุปประจำวัน (${briefDate}) เรียบร้อยแล้ว สามารถเข้าไปตรวจสอบ แนบภาพ หรือกดส่งตรวจได้ที่หน้าสรุปประจำวัน`,
+        [{ type: "navigate", target: "/app/dashboard?view=daily-brief", label: "เปิดดูสรุปประจำวัน" }],
+      );
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      appendSystemAssistantBubble(`ไม่สามารถบันทึกสรุปประจำวันได้: ${msg}`);
+    }
+  };
+
+  // Human-in-the-Loop Behavior Record Saver (permission & student-scope verified)
+  const handleSaveBehaviorRecord = async (payloadStr: string, actionKey: string) => {
+    if (!assistantScope.canWriteBehavior) {
+      appendSystemAssistantBubble("บัญชีของคุณไม่มีสิทธิ์บันทึกพฤติกรรมนักเรียน");
+      return;
+    }
+    const workspaceId = session.workspace?.id;
+    if (!isSupabaseReady || !supabase || !workspaceId) {
+      appendSystemAssistantBubble("ยังไม่สามารถเชื่อมต่อฐานข้อมูลเพื่อบันทึกพฤติกรรมได้");
+      return;
+    }
+    try {
+      const parsed = JSON.parse(payloadStr) as {
+        student_id?: string;
+        student_name?: string;
+        tone?: string;
+        category?: string;
+        description?: string;
+        points?: number;
+        follow_up_status?: string;
+      };
+      const bundle = await fetchLiveSchoolContextBundle(session, activeView);
+      const rawId = (parsed.student_id || "").trim();
+      const rawName = (parsed.student_name || "").trim().toLowerCase();
+
+      const targetStudent =
+        bundle.authorizedStudents.find((s) => s.id === rawId) ||
+        bundle.authorizedStudents.find(
+          (s) => `${s.first_name} ${s.last_name}`.trim().toLowerCase() === rawName,
+        );
+
+      if (!targetStudent) {
+        appendSystemAssistantBubble(
+          "ไม่พบรายชื่อนักเรียนที่ตรงกันในห้องเรียนที่คุณรับผิดชอบ จึงไม่สามารถบันทึกพฤติกรรมได้ กรุณาดำเนินการที่หน้าพฤติกรรมโดยตรง",
+          [{ type: "navigate", target: "/app/dashboard?view=behavior", label: "เปิดหน้าพฤติกรรม" }],
+        );
+        return;
+      }
+
+      const { error } = await supabase.from("behavior_records").insert({
+        workspace_id: workspaceId,
+        student_id: targetStudent.id,
+        tone: parsed.tone || "positive",
+        category: parsed.category || "บันทึกพฤติกรรม",
+        description: parsed.description || "-",
+        points: Number.isFinite(Number(parsed.points)) ? Math.round(Number(parsed.points)) : 0,
+        follow_up_status: parsed.follow_up_status || "none",
+        behavior_date: getBangkokDate(),
+        recorded_by: session.profile.id,
+        metadata: { source: "ai_assistant" },
+      });
+      if (error) throw error;
+
+      invalidateSchoolContextCache(workspaceId);
+      setExecutedActionKeys((prev) => ({ ...prev, [actionKey]: true }));
+      appendSystemAssistantBubble(
+        `บันทึกพฤติกรรมของ ${targetStudent.first_name} ${targetStudent.last_name} (${targetStudent.classroom_name}) เรียบร้อยแล้ว`,
+        [{ type: "navigate", target: "/app/dashboard?view=behavior", label: "เปิดหน้าพฤติกรรม" }],
+      );
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      appendSystemAssistantBubble(`ไม่สามารถบันทึกพฤติกรรมได้: ${msg}`);
+    }
+  };
+
+  // Action Click Handler
+  const handleActionClick = (action: AssistantAction, actionKey: string) => {
+    if (!isActionAllowedByScope(action.type, assistantScope)) {
+      appendSystemAssistantBubble("คำสั่งนี้อยู่นอกขอบเขตสิทธิ์การใช้งานของบัญชีปัจจุบัน");
+      return;
+    }
     if (action.type === "navigate" && action.target) {
       setOpen(false);
       navigate(action.target);
@@ -776,15 +1150,18 @@ export function SupportChat({
       setCopiedIndex(9999);
       setTimeout(() => setCopiedIndex(null), 2500);
     } else if (action.type === "handover") {
-      // Switch to Ticket tab and pre-fill form
       setActiveTab("ticket");
       setMode("new");
       setSubject(action.target || "ขอความช่วยเหลือจากแอดมิน");
       setBody(action.payload || "");
     } else if (action.type === "calendar" && action.payload) {
-      void handleSaveCalendarEvent(action.payload);
+      void handleSaveCalendarEvent(action.payload, actionKey);
     } else if (action.type === "calendar_batch" && action.payload) {
-      void handleSaveBatchCalendarEvents(action.payload);
+      void handleSaveBatchCalendarEvents(action.payload, actionKey);
+    } else if (action.type === "daily_brief" && action.payload) {
+      void handleSaveDailyBrief(action.payload, actionKey);
+    } else if (action.type === "behavior_log" && action.payload) {
+      void handleSaveBehaviorRecord(action.payload, actionKey);
     }
   };
 
@@ -854,7 +1231,11 @@ export function SupportChat({
       {open ? (
         <section
           aria-label="ผู้ช่วยอัจฉริยะ ClassCare AI และติดต่อผู้ดูแลระบบ"
-          className="relative mb-3 flex h-[min(700px,82dvh)] w-[min(430px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[26px] border border-[#2F7D5B]/35 bg-[#142720] text-slate-100 shadow-2xl shadow-slate-950/50 transition-all backdrop-blur-xl pointer-events-auto"
+          className={`relative mb-3 flex flex-col overflow-hidden rounded-[26px] border border-[#2F7D5B]/35 bg-[#142720] text-slate-100 shadow-2xl shadow-slate-950/50 transition-all backdrop-blur-xl pointer-events-auto ${
+            isExpanded
+              ? "h-[min(780px,86dvh)] w-[min(640px,calc(100vw-1.5rem))]"
+              : "h-[min(700px,82dvh)] w-[min(430px,calc(100vw-1.5rem))]"
+          }`}
         >
           {/* Header */}
           <header className="relative overflow-hidden border-b border-white/10 bg-gradient-to-br from-[#142720] via-[#1C342B] to-[#0f172a] px-4 py-3.5 sm:px-5">
@@ -951,17 +1332,39 @@ export function SupportChat({
                 </div>
               </div>
 
-              {/* Action buttons (Reset / Settings / Close) */}
+              {/* Action buttons (History / Expand / Reset / Settings / Close) */}
               <div className="flex items-center gap-1">
                 {activeTab === "ai" && (
-                  <button
-                    type="button"
-                    title="เริ่มบทสนทนาใหม่ (รีเซ็ตแชท)"
-                    onClick={handleResetChat}
-                    className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-slate-300 hover:bg-white/10 hover:text-cyan-300 transition"
-                  >
-                    <RefreshCw size={14} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      title="ประวัติบทสนทนา"
+                      onClick={() => setIsHistoryOpen((prev) => !prev)}
+                      className={`hidden sm:grid h-8 w-8 place-items-center rounded-lg border border-white/10 transition ${
+                        isHistoryOpen
+                          ? "bg-[#2F7D5B] text-white"
+                          : "text-slate-300 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <History size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      title={isExpanded ? "ย่อหน้าต่าง" : "ขยายหน้าต่างอ่านสรุป"}
+                      onClick={() => setIsExpanded((prev) => !prev)}
+                      className="hidden sm:grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white transition"
+                    >
+                      {isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      title="เริ่มบทสนทนาใหม่ (รีเซ็ตแชท)"
+                      onClick={handleResetChat}
+                      className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 text-slate-300 hover:bg-white/10 hover:text-cyan-300 transition"
+                    >
+                      <RefreshCw size={14} />
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -1021,7 +1424,82 @@ export function SupportChat({
           <div className="min-h-0 flex-1 overflow-y-auto bg-[#F8FAFC] text-slate-900 flex flex-col">
             {activeTab === "ai" ? (
               /* TAB 1: AI CHAT ASSISTANT */
-              <div className="flex flex-col flex-1 min-h-0">
+              <div className="flex flex-col flex-1 min-h-0 relative">
+                {/* Role Scope & Fresh Data Bar */}
+                <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3.5 py-2 text-[11px]">
+                  <div className="flex min-w-0 items-center gap-1.5 text-slate-600">
+                    <ShieldCheck size={13} className="shrink-0 text-[#2F7D5B]" />
+                    <span className="truncate font-bold text-[#1C342B]">
+                      {assistantScope.personaTitle}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsHistoryOpen((v) => !v)}
+                      className="sm:hidden inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700"
+                    >
+                      <History size={10} />
+                      <span>ประวัติ ({aiThreads.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRefreshContext}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#DCE3D7] bg-[#F6F8F5] px-2.5 py-0.5 text-[10px] font-bold text-[#1C342B] hover:bg-[#E9F0EA] transition"
+                    >
+                      <RefreshCw size={10} />
+                      <span>{contextRefreshedNotice ? "อัปเดตแล้ว ✓" : "รีเฟรชข้อมูล"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Thread History Switcher Drawer */}
+                {isHistoryOpen && (
+                  <div className="border-b border-slate-200 bg-slate-50/95 p-3 space-y-2 max-h-56 overflow-y-auto">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black text-slate-700">
+                        ประวัติการสนทนา ({aiThreads.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleResetChat}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#1C342B] px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-[#2F7D5B]"
+                      >
+                        <Plus size={10} />
+                        <span>หัวข้อใหม่</span>
+                      </button>
+                    </div>
+                    <div className="space-y-1">
+                      {aiThreads.map((th) => (
+                        <div
+                          key={th.id}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
+                            th.id === activeThreadId
+                              ? "border-[#2F7D5B] bg-[#E9F0EA] text-[#1C342B] font-bold"
+                              : "border-slate-200 bg-white text-slate-700"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectThread(th)}
+                            className="min-w-0 flex-1 truncate text-left"
+                          >
+                            {th.title}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="ลบบทสนทนา"
+                            onClick={() => handleDeleteThread(th.id)}
+                            className="shrink-0 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Chat Message Stream */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
                   {aiMessages.map((msg, idx) => {
@@ -1097,46 +1575,91 @@ export function SupportChat({
 
                         {/* Interactive Action Buttons + Inline Copy */}
                         {msg.role === "assistant" && (
-                          <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                            {msg.actions?.map((act, actIdx) => (
-                              <button
-                                key={actIdx}
-                                type="button"
-                                onClick={() => handleActionClick(act)}
-                                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-all shadow-2xs ${
-                                  act.type === "calendar_batch"
-                                    ? "bg-gradient-to-r from-[#1C342B] to-[#2F7D5B] text-white hover:brightness-110 px-3 py-1.5"
-                                    : act.type === "calendar"
-                                    ? "bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
-                                    : act.type === "navigate"
-                                    ? "bg-[#E9F0EA] text-[#1C342B] hover:bg-[#DCE3D7] border border-[#DCE3D7]"
-                                    : act.type === "copy"
-                                    ? "bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200"
-                                    : "bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200"
-                                }`}
-                              >
-                                {act.type === "calendar_batch" && <Sparkles size={12} />}
-                                {act.type === "calendar" && <CalendarDays size={12} />}
-                                {act.type === "navigate" && <ExternalLink size={12} />}
-                                {act.type === "copy" && <Copy size={12} />}
-                                {act.type === "handover" && <LifeBuoy size={12} />}
-                                <span>{act.label}</span>
-                              </button>
-                            ))}
-                            {!msg.actions?.some((a) => a.type === "copy") && idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(cleanContent);
-                                  setCopiedIndex(idx);
-                                  setTimeout(() => setCopiedIndex(null), 2000);
-                                }}
-                                className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
-                              >
-                                {copiedIndex === idx ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                                <span>{copiedIndex === idx ? "คัดลอกแล้ว" : "คัดลอก"}</span>
-                              </button>
+                          <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-2">
+                            {msg.sources && msg.sources.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10px] font-bold text-slate-400">แหล่งข้อมูล:</span>
+                                {msg.sources.map((src, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
+                                  >
+                                    {src}
+                                  </span>
+                                ))}
+                              </div>
                             )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {msg.actions?.map((act, actIdx) => {
+                                const actionKey = `${msg.id}:${actIdx}`;
+                                const isDone = Boolean(executedActionKeys[actionKey]);
+                                return (
+                                  <button
+                                    key={actIdx}
+                                    type="button"
+                                    disabled={isDone}
+                                    onClick={() => handleActionClick(act, actionKey)}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-all shadow-2xs disabled:opacity-60 ${
+                                      isDone
+                                        ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                        : act.type === "calendar_batch"
+                                        ? "bg-gradient-to-r from-[#1C342B] to-[#2F7D5B] text-white hover:brightness-110 px-3 py-1.5"
+                                        : act.type === "daily_brief"
+                                        ? "bg-indigo-50 text-indigo-800 hover:bg-indigo-100 border border-indigo-200"
+                                        : act.type === "behavior_log"
+                                        ? "bg-teal-50 text-teal-800 hover:bg-teal-100 border border-teal-200"
+                                        : act.type === "calendar"
+                                        ? "bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
+                                        : act.type === "navigate"
+                                        ? "bg-[#E9F0EA] text-[#1C342B] hover:bg-[#DCE3D7] border border-[#DCE3D7]"
+                                        : act.type === "copy"
+                                        ? "bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200"
+                                        : "bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200"
+                                    }`}
+                                  >
+                                    {isDone ? (
+                                      <Check size={12} />
+                                    ) : (
+                                      <>
+                                        {act.type === "calendar_batch" && <Sparkles size={12} />}
+                                        {act.type === "daily_brief" && <FileText size={12} />}
+                                        {act.type === "behavior_log" && <ClipboardList size={12} />}
+                                        {act.type === "calendar" && <CalendarDays size={12} />}
+                                        {act.type === "navigate" && <ExternalLink size={12} />}
+                                        {act.type === "copy" && <Copy size={12} />}
+                                        {act.type === "handover" && <LifeBuoy size={12} />}
+                                      </>
+                                    )}
+                                    <span>{isDone ? `${act.label} ✓` : act.label}</span>
+                                  </button>
+                                );
+                              })}
+                              {retryPromptByMsgId[msg.id] && (
+                                <button
+                                  type="button"
+                                  disabled={isAiLoading}
+                                  onClick={() => void handleSendAiMessage(retryPromptByMsgId[msg.id])}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                                >
+                                  <RefreshCw size={12} />
+                                  <span>ลองถาม AI อีกครั้ง</span>
+                                </button>
+                              )}
+                              {!msg.actions?.some((a) => a.type === "copy") && idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(cleanContent);
+                                    setCopiedIndex(idx);
+                                    setTimeout(() => setCopiedIndex(null), 2000);
+                                  }}
+                                  className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
+                                >
+                                  {copiedIndex === idx ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                                  <span>{copiedIndex === idx ? "คัดลอกแล้ว" : "คัดลอก"}</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1148,13 +1671,23 @@ export function SupportChat({
                     );
                   })}
 
-                  {/* Typing / Loading Indicator */}
-                  {isAiLoading && (
+                  {/* Progressive Streaming Bubble or Step-Aware Loading Indicator */}
+                  {isAiLoading && streamingText ? (
+                    <div className="flex items-end gap-2 max-w-[92%] justify-start mr-auto">
+                      <div className="shrink-0 mb-1 select-none">
+                        <CuteCareyAvatar type={mascotType} size={26} />
+                      </div>
+                      <div className="rounded-2xl rounded-bl-sm border border-slate-200/90 bg-white px-4 py-3 text-[13px] leading-[1.65] text-slate-800 shadow-2xs whitespace-pre-line">
+                        {streamingText}
+                        <span className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-xs bg-[#2F7D5B] align-middle" />
+                      </div>
+                    </div>
+                  ) : isAiLoading ? (
                     <div className="flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 px-3.5 py-2 rounded-2xl w-fit shadow-2xs">
                       <RefreshCw size={13} className="animate-spin text-[#2F7D5B]" />
-                      <span>กำลังประมวลผลข้อมูลตามสิทธิ์ผู้ใช้งาน...</span>
+                      <span>{loadingPhaseText}</span>
                     </div>
-                  )}
+                  ) : null}
 
                   {copiedIndex === 9999 && (
                     <div className="text-center text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 py-1.5 rounded-xl">
@@ -1908,7 +2441,7 @@ export function SupportChat({
               </div>
 
               <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-                {ALL_PROMPT_CATEGORIES.map((cat) => (
+                {visiblePromptCategories.map((cat) => (
                   <div key={cat.id} className="space-y-2">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#E9F0EA] border border-[#DCE3D7] text-[#1C342B] font-bold text-xs">
                       <span className="h-1.5 w-1.5 rounded-full bg-[#2F7D5B]" />
