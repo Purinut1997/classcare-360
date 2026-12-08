@@ -29,9 +29,11 @@ import {
   fetchOnlineExamSubmissions,
   formatThaiDateTimeShort,
   formatViolationEventLabel,
+  isExamViolationEvent,
   markSubmissionsSynced,
   matchesExamSetSession,
   pushProctorToBehaviorRecords,
+  resolveExamSecurityConfig,
   saveTeacherProctorNote,
   summarizeSessionHistoryMetrics,
   teacherUnlockExamSubmission,
@@ -80,15 +82,6 @@ function csvEscapeCell(value: unknown): string {
   const raw = String(value ?? '');
   const sanitized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${sanitized.replace(/"/g, '""')}"`;
-}
-
-function isViolationLogType(eventType: string): boolean {
-  return (
-    eventType === 'tab_switch' ||
-    eventType === 'app_background' ||
-    eventType === 'window_blur' ||
-    eventType === 'page_leave'
-  );
 }
 
 function GradebookStatusBadge({ item }: { item: OnlineExamSessionSummary }) {
@@ -1253,9 +1246,39 @@ function ExamSessionAuditModal({
                 : ' · ไม่จำกัดเวลา'}
               {' · '}
               {sessionSummary.anti_cheat_enabled !== false
-                ? `ป้องกันสลับจอ (เตือนครั้งที่ 1 / ระงับครั้งที่ ${maxViolations})`
+                ? `ป้องกันสลับจอ (ระงับเมื่อครบ ${maxViolations} ครั้ง)`
                 : 'ไม่ได้เปิดป้องกันสลับจอ'}
             </p>
+            {(() => {
+              const sec = resolveExamSecurityConfig(
+                {
+                  ...sessionSummary.exam_payload?.examSecurity,
+                  antiCheatEnabled:
+                    sessionSummary.anti_cheat_enabled ??
+                    sessionSummary.exam_payload?.examSecurity?.antiCheatEnabled,
+                },
+                sessionSummary.time_limit_minutes,
+              );
+              const shields = [
+                sec.blockCopyPaste ? 'กันคัดลอก' : null,
+                sec.antiScreenshotShield ? 'กันแคป/ม่านบังจอ' : null,
+                sec.dynamicWatermark ? 'ลายน้ำสด' : null,
+                sec.requireFullscreen ? 'เต็มจอ' : null,
+              ].filter((x): x is string => Boolean(x));
+              if (shields.length === 0) return null;
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {shields.map((label) => (
+                    <span
+                      key={label}
+                      className="rounded-full bg-[#eaf5ef] px-2 py-0.5 text-[10px] font-bold text-[#1c573d]"
+                    >
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           <button
@@ -1414,7 +1437,7 @@ function ExamSessionAuditModal({
               const isSuspended = sub.proctor_status === 'suspended';
               const isWarned = sub.proctor_status === 'warned';
               const logs = sub.proctor_logs || [];
-              const violationLogs = logs.filter((l) => isViolationLogType(l.eventType));
+              const violationLogs = logs.filter((l) => isExamViolationEvent(l.eventType));
               const isExpanded = Boolean(expandedTimelineIds[sub.id]);
               const busy = busySubId === sub.id;
 
@@ -1593,7 +1616,7 @@ function ExamSessionAuditModal({
                             <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1f2924]">
                               <span
                                 className={
-                                  isViolationLogType(log.eventType)
+                                  isExamViolationEvent(log.eventType)
                                     ? 'text-rose-700'
                                     : log.eventType === 'teacher_unlock'
                                       ? 'text-sky-700'

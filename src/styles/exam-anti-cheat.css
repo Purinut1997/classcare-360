@@ -1,0 +1,42 @@
+/* Hardened anti-cheat surface protection for Online Exam & Live Quiz student portal */
+
+.exam-guard-active {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+.exam-guard-active input,
+.exam-guard-active textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.exam-guard-active img {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.exam-print-blocked-notice {
+  display: none;
+}
+
+@media print {
+  body.exam-print-blocked .exam-guard-surface {
+    display: none !important;
+  }
+
+  body.exam-print-blocked .exam-print-blocked-notice {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 2rem;
+    text-align: center;
+    font-weight: 800;
+    font-size: 18px;
+    color: #991b1b;
+  }
+}

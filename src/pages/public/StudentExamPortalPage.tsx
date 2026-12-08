@@ -28,7 +28,13 @@ import {
   type MascotAvatarType,
 } from '../../components/support/CuteCareyAvatar';
 import { QuizCarey, QuizStageBackdrop } from '../../components/omr/QuizCarey';
+import {
+  ExamDynamicWatermark,
+  ExamGuardToast,
+  ExamPrivacyCurtain,
+} from '../../components/omr/ExamAntiCheatOverlay';
 import '../../styles/live-quiz-motion.css';
+import '../../styles/exam-anti-cheat.css';
 import { isSafeExamImageUrl } from '../../lib/examQuestionImages';
 import { roundScoreTo2Decimals } from '../../lib/examReadiness';
 import {
@@ -36,6 +42,7 @@ import {
   HYBRID_EXAM_CHANNEL_NAME,
   calculateLiveQuizQuestionPoints,
   checkOnlineExamProctorStatus,
+  classifyExamShortcutViolation,
   computeRemainingExamSeconds,
   computeStudentIdentityKey,
   evaluateExamScheduleWindow,
@@ -47,6 +54,7 @@ import {
   getChoiceDisplayOrder,
   getLiveQuizPublicState,
   getQuestionDisplayOrder,
+  isExamViolationEvent,
   isValidLiveQuizAvatar,
   joinOnlineExamByPin,
   normalizeAnswerText,
@@ -143,6 +151,11 @@ export function StudentExamPortalPage() {
     questionNumber?: number | null;
   } | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [privacyCurtain, setPrivacyCurtain] = useState<{
+    reason: string;
+    mode: 'focus_loss' | 'timed_shield' | 'fullscreen_required';
+  } | null>(null);
+  const [guardToast, setGuardToast] = useState<string | null>(null);
 
   // Mobile Exam state
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -179,6 +192,50 @@ export function StudentExamPortalPage() {
   const blurGraceTimerRef = useRef<number | null>(null);
   const hiddenGraceTimerRef = useRef<number | null>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const privacyCurtainTimerRef = useRef<number | null>(null);
+  const focusRestoreTimerRef = useRef<number | null>(null);
+  const guardToastTimerRef = useRef<number | null>(null);
+  const hasEverEnteredFullscreenRef = useRef(false);
+
+  const showGuardToast = useCallback((msg: string) => {
+    setGuardToast(msg);
+    if (guardToastTimerRef.current !== null) {
+      window.clearTimeout(guardToastTimerRef.current);
+    }
+    guardToastTimerRef.current = window.setTimeout(() => {
+      guardToastTimerRef.current = null;
+      setGuardToast(null);
+    }, 3200);
+  }, []);
+
+  const activateTimedPrivacyCurtain = useCallback((reason: string, durationMs = 2600) => {
+    setZoomedImage(null);
+    setPrivacyCurtain({ reason, mode: 'timed_shield' });
+    if (privacyCurtainTimerRef.current !== null) {
+      window.clearTimeout(privacyCurtainTimerRef.current);
+    }
+    privacyCurtainTimerRef.current = window.setTimeout(() => {
+      privacyCurtainTimerRef.current = null;
+      setPrivacyCurtain((prev) => (prev?.mode === 'timed_shield' ? null : prev));
+    }, durationMs);
+  }, []);
+
+  const requestExamFullscreen = useCallback(async () => {
+    try {
+      if (
+        typeof document !== 'undefined' &&
+        document.fullscreenEnabled &&
+        !document.fullscreenElement &&
+        typeof document.documentElement.requestFullscreen === 'function'
+      ) {
+        await document.documentElement.requestFullscreen();
+        hasEverEnteredFullscreenRef.current = true;
+        setPrivacyCurtain((prev) => (prev?.mode === 'fullscreen_required' ? null : prev));
+      }
+    } catch {
+      // Gracefully ignore when browser or OS restricts fullscreen API
+    }
+  }, []);
 
   const handleSelectMascot = (mascot: MascotAvatarType) => {
     setSelectedMascot(mascot);
@@ -407,6 +464,15 @@ export function StudentExamPortalPage() {
     if (!evalNow.allowed) {
       setScheduleClockMs(Date.now());
       return;
+    }
+
+    if (
+      examSecurity.requireFullscreen &&
+      typeof document !== 'undefined' &&
+      document.fullscreenEnabled &&
+      !document.fullscreenElement
+    ) {
+      void requestExamFullscreen();
     }
 
     setIsEnteringRoom(true);
@@ -858,29 +924,38 @@ export function StudentExamPortalPage() {
     handleSubmitMobileExam,
   ]);
 
-  // Anti-cheat listener: 1st warning modal -> 2nd immediate suspension + question log
-  useEffect(() => {
-    const sessMode = joinData?.session?.mode;
-    if (
-      !hasEnteredRoom ||
-      submittedResult ||
-      Boolean(warningModalInfo) ||
-      (sessMode === 'live_quiz' && liveState?.status === 'closed') ||
-      !examSecurity.antiCheatEnabled ||
-      proctorStatus === 'suspended' ||
-      !activePin ||
-      !effectiveStudentName
-    ) {
-      return;
-    }
+  const isExamGuardActive =
+    hasEnteredRoom &&
+    !submittedResult &&
+    proctorStatus !== 'suspended' &&
+    !(joinData?.session?.mode === 'live_quiz' && liveState?.status === 'closed');
 
-    const triggerViolation = (eventType: ExamViolationEventType) => {
+  const triggerViolation = useCallback(
+    (eventType: ExamViolationEventType, options?: { bypassModalGuards?: boolean }) => {
+      const sessMode = joinData?.session?.mode;
+      if (
+        !hasEnteredRoom ||
+        submittedResult ||
+        (sessMode === 'live_quiz' && liveState?.status === 'closed') ||
+        !examSecurity.antiCheatEnabled ||
+        proctorStatus === 'suspended' ||
+        !activePin ||
+        !effectiveStudentName
+      ) {
+        return;
+      }
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (warningModalInfo || zoomedImage || isSubmitConfirmOpen) return;
+      if (warningModalInfo) return;
+      if (!options?.bypassModalGuards && (zoomedImage || isSubmitConfirmOpen)) return;
+
       const now = Date.now();
       if (now - enteredRoomAtRef.current < 3000) return;
       if (now - lastViolationAtRef.current < 4000) return;
       lastViolationAtRef.current = now;
+
+      if (options?.bypassModalGuards) {
+        setZoomedImage(null);
+      }
 
       const qIdxNow =
         sessMode === 'live_quiz'
@@ -910,6 +985,7 @@ export function StudentExamPortalPage() {
         setProctorLogs((prev) => [res.logEntry, ...prev].slice(0, 30));
         if (res.proctorStatus === 'suspended') {
           setWarningModalInfo(null);
+          setPrivacyCurtain(null);
           playLiveQuizSound('wrong', studentSoundEnabled);
         } else {
           setWarningModalInfo({
@@ -922,7 +998,50 @@ export function StudentExamPortalPage() {
           playLiveQuizSound('tick_urgent', studentSoundEnabled);
         }
       });
-    };
+    },
+    [
+      hasEnteredRoom,
+      submittedResult,
+      joinData?.session?.mode,
+      liveState?.status,
+      liveState?.current_question_index,
+      examSecurity.antiCheatEnabled,
+      examSecurity.maxViolations,
+      proctorStatus,
+      activePin,
+      effectiveStudentName,
+      effectiveStudentCode,
+      selectedRosterStudent?.id,
+      effectiveNickname,
+      selectedMascot,
+      answers,
+      flagged,
+      livePoints,
+      currentIdx,
+      rawQuestions,
+      mobileQuestions,
+      warningModalInfo,
+      zoomedImage,
+      isSubmitConfirmOpen,
+      studentSoundEnabled,
+    ],
+  );
+
+  // Anti-cheat listener: 1st warning modal -> 2nd immediate suspension + question log
+  useEffect(() => {
+    const sessMode = joinData?.session?.mode;
+    if (
+      !hasEnteredRoom ||
+      submittedResult ||
+      Boolean(warningModalInfo) ||
+      (sessMode === 'live_quiz' && liveState?.status === 'closed') ||
+      !examSecurity.antiCheatEnabled ||
+      proctorStatus === 'suspended' ||
+      !activePin ||
+      !effectiveStudentName
+    ) {
+      return;
+    }
 
     const clearGraceTimers = () => {
       if (hiddenGraceTimerRef.current !== null) {
@@ -986,26 +1105,251 @@ export function StudentExamPortalPage() {
     submittedResult,
     warningModalInfo,
     joinData?.session?.mode,
-    rawQuestions,
-    mobileQuestions,
     liveState?.status,
-    liveState?.current_question_index,
     examSecurity.antiCheatEnabled,
-    examSecurity.maxViolations,
     proctorStatus,
     activePin,
     effectiveStudentName,
-    effectiveStudentCode,
-    selectedRosterStudent?.id,
-    effectiveNickname,
-    selectedMascot,
-    answers,
-    flagged,
-    livePoints,
-    currentIdx,
-    zoomedImage,
-    isSubmitConfirmOpen,
-    studentSoundEnabled,
+    triggerViolation,
+  ]);
+
+  // Content, Copy/Paste, Screenshot Privacy Curtain, Print & Fullscreen Guard
+  useEffect(() => {
+    if (!isExamGuardActive) {
+      document.body.classList.remove('exam-print-blocked');
+      setPrivacyCurtain(null);
+      return;
+    }
+
+    const shouldBlockPrint = examSecurity.antiScreenshotShield || examSecurity.blockCopyPaste;
+    if (shouldBlockPrint) {
+      document.body.classList.add('exam-print-blocked');
+    } else {
+      document.body.classList.remove('exam-print-blocked');
+    }
+
+    const isEditableElement = (target: EventTarget | null) =>
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable);
+
+    const activateFocusLossCurtain = () => {
+      if (!examSecurity.antiScreenshotShield) return;
+      if (focusRestoreTimerRef.current !== null) {
+        window.clearTimeout(focusRestoreTimerRef.current);
+        focusRestoreTimerRef.current = null;
+      }
+      setZoomedImage(null);
+      setPrivacyCurtain((prev) => {
+        if (prev?.mode === 'timed_shield' || prev?.mode === 'fullscreen_required') return prev;
+        return {
+          reason: 'ซ่อนเนื้อหาข้อสอบเพื่อป้องกันการแคปหรือบันทึกหน้าจอขณะสลับหน้าต่าง',
+          mode: 'focus_loss',
+        };
+      });
+    };
+
+    const scheduleFocusRestore = () => {
+      if (!examSecurity.antiScreenshotShield || document.hidden) return;
+      if (focusRestoreTimerRef.current !== null) {
+        window.clearTimeout(focusRestoreTimerRef.current);
+      }
+      focusRestoreTimerRef.current = window.setTimeout(() => {
+        focusRestoreTimerRef.current = null;
+        if (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus())) {
+          setPrivacyCurtain((prev) => (prev?.mode === 'focus_loss' ? null : prev));
+        }
+      }, 250);
+    };
+
+    const onVisibilityShield = () => {
+      if (document.hidden) activateFocusLossCurtain();
+      else scheduleFocusRestore();
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (!examSecurity.blockCopyPaste) return;
+      e.preventDefault();
+      showGuardToast('ระบบป้องกันการโกง: ไม่อนุญาตให้คลิกขวาหรือกดค้างบันทึกภาพ');
+    };
+
+    const onDragDrop = (e: DragEvent) => {
+      if (!examSecurity.blockCopyPaste) return;
+      e.preventDefault();
+    };
+
+    const onSelectStart = (e: Event) => {
+      if (!examSecurity.blockCopyPaste) return;
+      if (!isEditableElement(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const onClipboardAttempt = (e: ClipboardEvent) => {
+      if (!examSecurity.blockCopyPaste) return;
+      e.preventDefault();
+      showGuardToast('ไม่อนุญาตให้คัดลอกหรือวางข้อความระหว่างทำข้อสอบ');
+      if (examSecurity.antiCheatEnabled) {
+        triggerViolation('copy_attempt', { bypassModalGuards: true });
+      }
+    };
+
+    const handleShortcutEvent = (e: KeyboardEvent, isKeyUp: boolean) => {
+      if (isKeyUp && e.key !== 'PrintScreen' && e.code !== 'PrintScreen') return;
+      if (!examSecurity.blockCopyPaste && !examSecurity.antiScreenshotShield) return;
+
+      const classified = classifyExamShortcutViolation({
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        isEditableTarget: isEditableElement(e.target),
+      });
+
+      if (classified.action === 'allow') return;
+      if (
+        (classified.eventType === 'copy_attempt' || classified.action === 'block_only') &&
+        !examSecurity.blockCopyPaste
+      ) {
+        return;
+      }
+      if (
+        (classified.eventType === 'screenshot_attempt' ||
+          classified.eventType === 'devtools_attempt') &&
+        !examSecurity.antiScreenshotShield
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (classified.triggerCurtain && classified.reason) {
+        activateTimedPrivacyCurtain(classified.reason);
+        if (e.key === 'PrintScreen' || e.code === 'PrintScreen') {
+          try {
+            void navigator.clipboard?.writeText('ไม่อนุญาตให้แคปหน้าจอข้อสอบ - ClassCare 360');
+          } catch {
+            // Ignore clipboard write restrictions
+          }
+        }
+      }
+
+      if (classified.reason) {
+        showGuardToast(classified.reason);
+      }
+
+      if (
+        classified.action === 'violation' &&
+        classified.eventType &&
+        examSecurity.antiCheatEnabled
+      ) {
+        triggerViolation(classified.eventType, { bypassModalGuards: true });
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => handleShortcutEvent(e, false);
+    const onKeyUp = (e: KeyboardEvent) => handleShortcutEvent(e, true);
+
+    const onBeforePrint = () => {
+      if (!examSecurity.antiScreenshotShield) return;
+      activateTimedPrivacyCurtain('ไม่อนุญาตให้พิมพ์หรือบันทึกหน้าข้อสอบ', 3000);
+      showGuardToast('ไม่อนุญาตให้พิมพ์หรือบันทึกหน้าข้อสอบ');
+      if (examSecurity.antiCheatEnabled) {
+        triggerViolation('screenshot_attempt', { bypassModalGuards: true });
+      }
+    };
+
+    const fullscreenSupported =
+      examSecurity.requireFullscreen &&
+      typeof document !== 'undefined' &&
+      document.fullscreenEnabled;
+
+    const onFullscreenChange = () => {
+      if (!fullscreenSupported) return;
+      if (document.fullscreenElement) {
+        hasEverEnteredFullscreenRef.current = true;
+        setPrivacyCurtain((prev) => (prev?.mode === 'fullscreen_required' ? null : prev));
+      } else {
+        setPrivacyCurtain({
+          reason: 'กรุณาอยู่ในโหมดเต็มหน้าจอตลอดการทำข้อสอบ',
+          mode: 'fullscreen_required',
+        });
+        if (hasEverEnteredFullscreenRef.current && examSecurity.antiCheatEnabled) {
+          triggerViolation('fullscreen_exit', { bypassModalGuards: true });
+        }
+      }
+    };
+
+    if (examSecurity.antiScreenshotShield) {
+      window.addEventListener('blur', activateFocusLossCurtain);
+      window.addEventListener('focus', scheduleFocusRestore);
+      document.addEventListener('visibilitychange', onVisibilityShield);
+      window.addEventListener('beforeprint', onBeforePrint);
+    }
+    if (examSecurity.blockCopyPaste) {
+      document.addEventListener('contextmenu', onContextMenu);
+      document.addEventListener('dragstart', onDragDrop);
+      document.addEventListener('drop', onDragDrop);
+      document.addEventListener('selectstart', onSelectStart);
+      document.addEventListener('copy', onClipboardAttempt);
+      document.addEventListener('cut', onClipboardAttempt);
+      document.addEventListener('paste', onClipboardAttempt);
+    }
+    if (examSecurity.blockCopyPaste || examSecurity.antiScreenshotShield) {
+      window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('keyup', onKeyUp, true);
+    }
+    if (fullscreenSupported) {
+      document.addEventListener('fullscreenchange', onFullscreenChange);
+      if (!document.fullscreenElement) {
+        setPrivacyCurtain({
+          reason: 'กรุณากดเปิดโหมดเต็มหน้าจอก่อนเริ่มทำข้อสอบ',
+          mode: 'fullscreen_required',
+        });
+      }
+    }
+
+    return () => {
+      document.body.classList.remove('exam-print-blocked');
+      if (focusRestoreTimerRef.current !== null) {
+        window.clearTimeout(focusRestoreTimerRef.current);
+        focusRestoreTimerRef.current = null;
+      }
+      if (privacyCurtainTimerRef.current !== null) {
+        window.clearTimeout(privacyCurtainTimerRef.current);
+        privacyCurtainTimerRef.current = null;
+      }
+      if (guardToastTimerRef.current !== null) {
+        window.clearTimeout(guardToastTimerRef.current);
+        guardToastTimerRef.current = null;
+      }
+      window.removeEventListener('blur', activateFocusLossCurtain);
+      window.removeEventListener('focus', scheduleFocusRestore);
+      document.removeEventListener('visibilitychange', onVisibilityShield);
+      window.removeEventListener('beforeprint', onBeforePrint);
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('dragstart', onDragDrop);
+      document.removeEventListener('drop', onDragDrop);
+      document.removeEventListener('selectstart', onSelectStart);
+      document.removeEventListener('copy', onClipboardAttempt);
+      document.removeEventListener('cut', onClipboardAttempt);
+      document.removeEventListener('paste', onClipboardAttempt);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [
+    isExamGuardActive,
+    examSecurity.antiScreenshotShield,
+    examSecurity.blockCopyPaste,
+    examSecurity.antiCheatEnabled,
+    examSecurity.requireFullscreen,
+    showGuardToast,
+    activateTimedPrivacyCurtain,
+    triggerViolation,
   ]);
 
   // Poll teacher unlock & session status while suspended or periodically during active exam
@@ -1390,7 +1734,28 @@ export function StudentExamPortalPage() {
               )}
               {examSecurity.antiCheatEnabled ? (
                 <li className="text-rose-800">
-                  <strong>ห้ามสลับหน้าจอ พับแอป หรือออกจากหน้าสอบ:</strong> ครั้งที่ 1 ระบบจะแจ้งเตือนและส่งประวัติให้คุณครู · ครั้งที่ 2 จะถูก <strong>ระงับสิทธิ์ทันที</strong> (ต้องให้คุณครูเปิดสิทธิ์ให้จึงจะทำต่อได้)
+                  <strong>ห้ามสลับหน้าจอ พับแอป หรือออกจากหน้าสอบ:</strong> ระบบจะแจ้งเตือนและส่งประวัติให้คุณครู เมื่อครบ{' '}
+                  <strong>{examSecurity.maxViolations} ครั้ง</strong> จะถูก <strong>ระงับสิทธิ์ทันที</strong> (ต้องให้คุณครูเปิดสิทธิ์ให้จึงจะทำต่อได้)
+                </li>
+              ) : null}
+              {examSecurity.antiScreenshotShield ? (
+                <li>
+                  <strong>ป้องกันแคปหน้าจอ บันทึกหน้าจอ &amp; สั่งพิมพ์:</strong> หน้าจอจะถูกซ่อนทันทีเมื่อหลุดโฟกัส กด PrintScreen หรือสั่งพิมพ์
+                </li>
+              ) : null}
+              {examSecurity.blockCopyPaste ? (
+                <li>
+                  <strong>ห้ามคัดลอก วางข้อความ &amp; คลิกขวา:</strong> ปิดการคลุมดำคัดลอกโจทย์-ตัวเลือก การวางข้อความ และการกดค้างบันทึกภาพ
+                </li>
+              ) : null}
+              {examSecurity.dynamicWatermark ? (
+                <li>
+                  <strong>ลายน้ำระบุตัวตนแบบเคลื่อนไหว:</strong> ระบบประทับชื่อ รหัส ห้องสอบ และเวลาสดไว้บนหน้าจอตลอดเวลา
+                </li>
+              ) : null}
+              {examSecurity.requireFullscreen ? (
+                <li>
+                  <strong>บังคับโหมดเต็มหน้าจอ:</strong> อุปกรณ์ที่รองรับต้องเปิดเต็มหน้าจอตลอดการทำข้อสอบ
                 </li>
               ) : null}
               {sess.mode === 'mobile_exam' && liveSettings.shuffleQuestions ? (
@@ -1432,13 +1797,7 @@ export function StudentExamPortalPage() {
 
   // ==================== 2B. ANTI-CHEAT SUSPENSION LOCK SCREEN ====================
   if (hasEnteredRoom && !submittedResult && proctorStatus === 'suspended') {
-    const latestViolation = proctorLogs.find(
-      (l) =>
-        l.eventType === 'tab_switch' ||
-        l.eventType === 'app_background' ||
-        l.eventType === 'window_blur' ||
-        l.eventType === 'page_leave',
-    );
+    const latestViolation = proctorLogs.find((l) => isExamViolationEvent(l.eventType));
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 p-4 text-white">
         <div className="w-full max-w-md rounded-3xl border border-rose-500/40 bg-slate-900 p-7 text-center shadow-2xl space-y-4">
@@ -1449,7 +1808,7 @@ export function StudentExamPortalPage() {
             ถูกระงับสิทธิ์การทดสอบชั่วคราว
           </h1>
           <p className="text-xs font-semibold leading-relaxed text-slate-300">
-            ระบบตรวจพบการสลับหน้าจอ / พับแอป / ออกจากหน้าสอบครบ {examSecurity.maxViolations} ครั้ง
+            ระบบตรวจพบพฤติกรรมผิดกติกาการสอบครบ {examSecurity.maxViolations} ครั้ง
             กรุณาติดต่อคุณครูผู้คุมสอบเพื่อเปิดสิทธิ์ให้คุณกลับมาทำต่อ
           </p>
 
@@ -1532,7 +1891,15 @@ export function StudentExamPortalPage() {
     const isTopChampion = liveState?.leaderboard?.[0]?.display_name === studentDisplayName;
 
     return (
-      <main className="live-quiz-motion relative flex min-h-screen flex-col justify-between overflow-hidden bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white">
+      <>
+      <div className="exam-print-blocked-notice">
+        ไม่อนุญาตให้พิมพ์หรือบันทึกหน้าข้อสอบ (ClassCare 360 Anti-Cheat)
+      </div>
+      <main
+        className={`exam-guard-surface live-quiz-motion relative flex min-h-screen flex-col justify-between overflow-hidden bg-gradient-to-br from-[#1b1448] via-[#261a66] to-[#34207c] p-4 text-white ${
+          isExamGuardActive && examSecurity.blockCopyPaste ? 'exam-guard-active' : ''
+        }`}
+      >
         <QuizStageBackdrop />
         <header className="relative z-10 flex items-center justify-between gap-2 rounded-2xl bg-white/10 px-3.5 py-2 text-xs font-bold backdrop-blur-xs">
           <div className="flex min-w-0 items-center gap-2">
@@ -1634,6 +2001,10 @@ export function StudentExamPortalPage() {
                       <img
                         src={liveQuestion.imageUrl}
                         alt={`ภาพประกอบข้อ ${liveQuestion.number}`}
+                        draggable={false}
+                        onContextMenu={(e) => {
+                          if (isExamGuardActive && examSecurity.blockCopyPaste) e.preventDefault();
+                        }}
                         className="mx-auto block max-h-56 max-w-full rounded-xl border border-slate-200 bg-white object-contain"
                       />
                       <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
@@ -1904,7 +2275,7 @@ export function StudentExamPortalPage() {
                 {warningModalInfo.questionNumber ? ` (ขณะทำข้อ ${warningModalInfo.questionNumber})` : ''}
               </p>
               <p className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
-                หากสลับหน้าจอหรือออกจากหน้านี้อีกครั้ง ระบบจะระงับสิทธิ์การทดสอบทันที
+                หากพบพฤติกรรมผิดกติกาอีกครั้ง (สลับจอ คัดลอก แคปหน้าจอ หรือออกจากหน้า) ระบบจะระงับสิทธิ์การทดสอบทันที
               </p>
               <button
                 type="button"
@@ -1943,6 +2314,10 @@ export function StudentExamPortalPage() {
               <img
                 src={zoomedImage.src}
                 alt={zoomedImage.title}
+                draggable={false}
+                onContextMenu={(e) => {
+                  if (isExamGuardActive && examSecurity.blockCopyPaste) e.preventDefault();
+                }}
                 className="mx-auto max-h-[85vh] max-w-[92vw] rounded-2xl bg-white p-2 object-contain shadow-2xl"
               />
               {zoomedImage.caption ? (
@@ -1951,9 +2326,43 @@ export function StudentExamPortalPage() {
                 </p>
               ) : null}
             </div>
+            {isExamGuardActive && examSecurity.dynamicWatermark ? (
+              <ExamDynamicWatermark
+                studentName={effectiveStudentName}
+                studentCode={effectiveStudentCode}
+                pinCode={activePin}
+                theme="dark"
+                zIndexClass="z-[55]"
+              />
+            ) : null}
           </div>
         ) : null}
+
+        {isExamGuardActive && examSecurity.dynamicWatermark ? (
+          <ExamDynamicWatermark
+            studentName={effectiveStudentName}
+            studentCode={effectiveStudentCode}
+            pinCode={activePin}
+            theme="dark"
+          />
+        ) : null}
+        {isExamGuardActive && privacyCurtain ? (
+          <ExamPrivacyCurtain
+            reason={privacyCurtain.reason}
+            studentLabel={effectiveStudentName}
+            pinCode={activePin}
+            requireFullscreenAction={privacyCurtain.mode === 'fullscreen_required'}
+            onRequestFullscreen={() => void requestExamFullscreen()}
+            onResume={
+              privacyCurtain.mode !== 'fullscreen_required'
+                ? () => setPrivacyCurtain(null)
+                : undefined
+            }
+          />
+        ) : null}
+        <ExamGuardToast message={guardToast} />
       </main>
+      </>
     );
   }
 
@@ -1998,7 +2407,15 @@ export function StudentExamPortalPage() {
   }).length;
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#f6f8f5] pb-24">
+    <>
+    <div className="exam-print-blocked-notice">
+      ไม่อนุญาตให้พิมพ์หรือบันทึกหน้าข้อสอบ (ClassCare 360 Anti-Cheat)
+    </div>
+    <main
+      className={`exam-guard-surface flex min-h-screen flex-col bg-[#f6f8f5] pb-24 ${
+        isExamGuardActive && examSecurity.blockCopyPaste ? 'exam-guard-active' : ''
+      }`}
+    >
       {/* Top Bar */}
       <header className="sticky top-0 z-20 border-b border-[#e5e8e1] bg-white/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
@@ -2100,6 +2517,10 @@ export function StudentExamPortalPage() {
                   <img
                     src={activeQ.imageUrl}
                     alt={`ภาพประกอบข้อ ${currentIdx + 1}`}
+                    draggable={false}
+                    onContextMenu={(e) => {
+                      if (isExamGuardActive && examSecurity.blockCopyPaste) e.preventDefault();
+                    }}
                     className="mx-auto block max-h-[320px] max-w-full rounded-xl border border-[#e3e9e0] bg-white object-contain shadow-2xs"
                   />
                   <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#4c5751] ring-1 ring-[#dce3d7]">
@@ -2361,7 +2782,7 @@ export function StudentExamPortalPage() {
               {warningModalInfo.questionNumber ? ` (ขณะทำข้อ ${warningModalInfo.questionNumber})` : ''}
             </p>
             <p className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
-              หากสลับหน้าจอ พับแอป หรือออกจากหน้านี้อีกครั้ง ระบบจะระงับสิทธิ์การสอบทันที (ต้องให้คุณครูเปิดสิทธิ์)
+              หากพบพฤติกรรมผิดกติกาอีกครั้ง (สลับจอ คัดลอก แคปหน้าจอ หรือออกจากหน้า) ระบบจะระงับสิทธิ์การสอบทันที (ต้องให้คุณครูเปิดสิทธิ์)
             </p>
             <button
               type="button"
@@ -2401,6 +2822,10 @@ export function StudentExamPortalPage() {
             <img
               src={zoomedImage.src}
               alt={zoomedImage.title}
+              draggable={false}
+              onContextMenu={(e) => {
+                if (isExamGuardActive && examSecurity.blockCopyPaste) e.preventDefault();
+              }}
               className="mx-auto max-h-[85vh] max-w-[92vw] rounded-2xl bg-white p-2 object-contain shadow-2xl"
             />
             {zoomedImage.caption ? (
@@ -2409,8 +2834,42 @@ export function StudentExamPortalPage() {
               </p>
             ) : null}
           </div>
+          {isExamGuardActive && examSecurity.dynamicWatermark ? (
+            <ExamDynamicWatermark
+              studentName={effectiveStudentName}
+              studentCode={effectiveStudentCode}
+              pinCode={activePin}
+              theme="dark"
+              zIndexClass="z-[55]"
+            />
+          ) : null}
         </div>
       ) : null}
+
+      {isExamGuardActive && examSecurity.dynamicWatermark ? (
+        <ExamDynamicWatermark
+          studentName={effectiveStudentName}
+          studentCode={effectiveStudentCode}
+          pinCode={activePin}
+          theme="light"
+        />
+      ) : null}
+      {isExamGuardActive && privacyCurtain ? (
+        <ExamPrivacyCurtain
+          reason={privacyCurtain.reason}
+          studentLabel={effectiveStudentName}
+          pinCode={activePin}
+          requireFullscreenAction={privacyCurtain.mode === 'fullscreen_required'}
+          onRequestFullscreen={() => void requestExamFullscreen()}
+          onResume={
+            privacyCurtain.mode !== 'fullscreen_required'
+              ? () => setPrivacyCurtain(null)
+              : undefined
+          }
+        />
+      ) : null}
+      <ExamGuardToast message={guardToast} />
     </main>
+    </>
   );
 }

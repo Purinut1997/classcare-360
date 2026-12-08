@@ -121,9 +121,14 @@ assert.equal(resolveStudentMascot(null), 'shiba');
 // Online exam schedule, proctoring, and resume helpers
 const secJs = ts.transpileModule(fs.readFileSync('src/lib/onlineExamSecurity.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
 const {
+  buildExamWatermarkText,
+  classifyExamShortcutViolation,
   evaluateExamScheduleWindow,
   computeRemainingExamSeconds,
   computeStudentIdentityKey,
+  formatViolationEventLabel,
+  isExamViolationEvent,
+  resolveExamSecurityConfig,
   stripInternalAnswerMeta,
   extractSubmissionProctorState,
   matchesExamSetSession,
@@ -292,5 +297,123 @@ assert.deepEqual(historyMetrics, {
   totalWarned: 4,
   totalUnlockedStudents: 2,
 });
+
+// Anti-cheat content protection, shortcut classification, and watermark assertions
+const defaultSec = resolveExamSecurityConfig(undefined);
+assert.equal(defaultSec.antiCheatEnabled, true);
+assert.equal(defaultSec.blockCopyPaste, true);
+assert.equal(defaultSec.antiScreenshotShield, true);
+assert.equal(defaultSec.dynamicWatermark, true);
+assert.equal(defaultSec.requireFullscreen, false);
+
+// Legacy compatibility: when antiCheatEnabled is false and new flags are absent, shields follow antiCheatEnabled
+const legacyDisabledSec = resolveExamSecurityConfig({ antiCheatEnabled: false });
+assert.equal(legacyDisabledSec.blockCopyPaste, false);
+assert.equal(legacyDisabledSec.antiScreenshotShield, false);
+assert.equal(legacyDisabledSec.dynamicWatermark, false);
+assert.equal(legacyDisabledSec.requireFullscreen, false);
+
+// Explicit overrides remain independent of antiCheatEnabled
+const customSec = resolveExamSecurityConfig({
+  antiCheatEnabled: false,
+  blockCopyPaste: true,
+  antiScreenshotShield: false,
+  dynamicWatermark: true,
+  requireFullscreen: true,
+});
+assert.equal(customSec.blockCopyPaste, true);
+assert.equal(customSec.antiScreenshotShield, false);
+assert.equal(customSec.dynamicWatermark, true);
+assert.equal(customSec.requireFullscreen, true);
+
+for (const vType of [
+  'tab_switch',
+  'app_background',
+  'window_blur',
+  'page_leave',
+  'copy_attempt',
+  'screenshot_attempt',
+  'devtools_attempt',
+  'fullscreen_exit',
+]) {
+  assert.equal(isExamViolationEvent(vType), true);
+  assert.ok(formatViolationEventLabel(vType).length > 0);
+}
+for (const nonV of ['teacher_unlock', 'teacher_note', 'reconnect_resume', 'unknown']) {
+  assert.equal(isExamViolationEvent(nonV), false);
+}
+
+assert.deepEqual(classifyExamShortcutViolation({ key: 'PrintScreen' }), {
+  action: 'violation',
+  eventType: 'screenshot_attempt',
+  triggerCurtain: true,
+  reason: 'ไม่อนุญาตให้แคปหน้าจอข้อสอบ',
+});
+assert.equal(
+  classifyExamShortcutViolation({ key: '4', code: 'Digit4', metaKey: true, shiftKey: true }).eventType,
+  'screenshot_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 's', metaKey: true, shiftKey: true }).eventType,
+  'screenshot_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'p', ctrlKey: true }).eventType,
+  'screenshot_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 's', metaKey: true }).eventType,
+  'screenshot_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'F12' }).eventType,
+  'devtools_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'I', ctrlKey: true, shiftKey: true }).eventType,
+  'devtools_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'i', metaKey: true, altKey: true }).eventType,
+  'devtools_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'u', ctrlKey: true }).eventType,
+  'devtools_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'c', ctrlKey: true }).eventType,
+  'copy_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'v', metaKey: true }).eventType,
+  'copy_attempt',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'a', ctrlKey: true, isEditableTarget: false }).action,
+  'block_only',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'a', ctrlKey: true, isEditableTarget: true }).action,
+  'allow',
+);
+assert.equal(
+  classifyExamShortcutViolation({ key: 'k' }).action,
+  'allow',
+);
+
+const wmWithCode = buildExamWatermarkText({
+  studentName: 'ด.ช.สมชาย ใจดี',
+  studentCode: '012',
+  pinCode: '482910',
+  nowDate: new Date('2026-12-08T09:25:10.000Z'),
+});
+assert.match(wmWithCode, /^ด\.ช\.สมชาย ใจดี \(#012\) · PIN 482910 · \d{2}:\d{2}:\d{2}$/);
+const wmNoCode = buildExamWatermarkText({
+  studentName: 'ด.ญ.มานี มีใจ',
+  pinCode: '482910',
+  nowDate: new Date('2026-12-08T09:25:10.000Z'),
+});
+assert.match(wmNoCode, /^ด\.ญ\.มานี มีใจ · PIN 482910 · \d{2}:\d{2}:\d{2}$/);
 
 console.log('PASS: exam readiness, AI payload validation, duplicate/low-confidence routing, simulation gradebook isolation, live quiz settings, and online exam security');

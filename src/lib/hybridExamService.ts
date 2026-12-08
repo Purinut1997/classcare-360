@@ -24,6 +24,8 @@ import {
 import {
   DEFAULT_EXAM_SECURITY_CONFIG,
   PROCTOR_ANSWER_META_KEY,
+  buildExamWatermarkText,
+  classifyExamShortcutViolation,
   computeRemainingExamSeconds,
   computeStudentIdentityKey,
   evaluateExamScheduleWindow,
@@ -31,6 +33,7 @@ import {
   formatCountdownDuration,
   formatThaiDateTimeShort,
   formatViolationEventLabel,
+  isExamViolationEvent,
   matchesExamSetSession,
   mergeResumeAnswers,
   resolveExamSecurityConfig,
@@ -44,6 +47,7 @@ import {
   type ExamUnlockToken,
   type ExamViolationEventType,
   type SessionHistorySummaryMetrics,
+  type ShortcutClassification,
   type SubmissionProctorState,
 } from './onlineExamSecurity';
 import type {
@@ -60,7 +64,9 @@ export {
   LIVE_QUIZ_AVATAR_IDS,
   LIVE_QUIZ_TIME_PRESETS,
   PROCTOR_ANSWER_META_KEY,
+  buildExamWatermarkText,
   calculateLiveQuizQuestionPoints,
+  classifyExamShortcutViolation,
   computeRemainingExamSeconds,
   computeStudentIdentityKey,
   evaluateExamScheduleWindow,
@@ -70,6 +76,7 @@ export {
   formatViolationEventLabel,
   getChoiceDisplayOrder,
   getQuestionDisplayOrder,
+  isExamViolationEvent,
   isValidLiveQuizAvatar,
   matchesExamSetSession,
   mergeResumeAnswers,
@@ -95,6 +102,7 @@ export type {
   LiveQuizScoringMode,
   LiveQuizSettings,
   SessionHistorySummaryMetrics,
+  ShortcutClassification,
   SubmissionProctorState,
 };
 
@@ -2609,12 +2617,8 @@ export async function pushProctorToBehaviorRecords(params: {
     return { ok: false, error: 'นักเรียนคนนี้ไม่ได้เลือกชื่อจากรายชื่อห้อง จึงยังบันทึกเข้าสมุดพฤติกรรมไม่ได้' };
   }
 
-  const logs = (params.submission.proctor_logs || []).filter(
-    (l) =>
-      l.eventType === 'tab_switch' ||
-      l.eventType === 'app_background' ||
-      l.eventType === 'window_blur' ||
-      l.eventType === 'page_leave',
+  const logs = (params.submission.proctor_logs || []).filter((l) =>
+    isExamViolationEvent(l.eventType),
   );
   const questionSummary = logs
     .map((l) =>

@@ -59,6 +59,7 @@ import {
   pushProctorToBehaviorRecords,
   rememberActiveExamPin,
   resolveDisplayNameForLiveQuiz,
+  resolveExamSecurityConfig,
   resolveLiveQuizSettings,
   resolveStudentMascot,
   saveTeacherProctorNote,
@@ -96,6 +97,59 @@ import type { OmrAssessmentOption } from './OmrScanner';
 
 const LIVE_QUIZ_SETTINGS_STORAGE_KEY = 'classcare_live_quiz_settings_v1';
 const LIVE_QUIZ_SOUND_STORAGE_KEY = 'classcare_live_quiz_sound_v1';
+const EXAM_SECURITY_PREFS_STORAGE_KEY = 'classcare_exam_security_prefs_v1';
+
+interface StoredExamSecurityPrefs {
+  antiCheatEnabled: boolean;
+  maxViolations: 1 | 2 | 3;
+  blockCopyPaste: boolean;
+  antiScreenshotShield: boolean;
+  dynamicWatermark: boolean;
+  requireFullscreen: boolean;
+}
+
+const DEFAULT_STORED_SECURITY_PREFS: StoredExamSecurityPrefs = {
+  antiCheatEnabled: true,
+  maxViolations: 2,
+  blockCopyPaste: true,
+  antiScreenshotShield: true,
+  dynamicWatermark: true,
+  requireFullscreen: false,
+};
+
+function loadSavedSecurityPrefs(): StoredExamSecurityPrefs {
+  try {
+    const raw = window.localStorage.getItem(EXAM_SECURITY_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_STORED_SECURITY_PREFS;
+    const parsed = JSON.parse(raw) as Partial<StoredExamSecurityPrefs>;
+    const maxV = parsed.maxViolations === 1 || parsed.maxViolations === 3 ? parsed.maxViolations : 2;
+    return {
+      antiCheatEnabled:
+        typeof parsed.antiCheatEnabled === 'boolean'
+          ? parsed.antiCheatEnabled
+          : DEFAULT_STORED_SECURITY_PREFS.antiCheatEnabled,
+      maxViolations: maxV,
+      blockCopyPaste:
+        typeof parsed.blockCopyPaste === 'boolean'
+          ? parsed.blockCopyPaste
+          : DEFAULT_STORED_SECURITY_PREFS.blockCopyPaste,
+      antiScreenshotShield:
+        typeof parsed.antiScreenshotShield === 'boolean'
+          ? parsed.antiScreenshotShield
+          : DEFAULT_STORED_SECURITY_PREFS.antiScreenshotShield,
+      dynamicWatermark:
+        typeof parsed.dynamicWatermark === 'boolean'
+          ? parsed.dynamicWatermark
+          : DEFAULT_STORED_SECURITY_PREFS.dynamicWatermark,
+      requireFullscreen:
+        typeof parsed.requireFullscreen === 'boolean'
+          ? parsed.requireFullscreen
+          : DEFAULT_STORED_SECURITY_PREFS.requireFullscreen,
+    };
+  } catch {
+    return DEFAULT_STORED_SECURITY_PREFS;
+  }
+}
 
 function loadSavedSoundEnabled(): boolean {
   try {
@@ -186,7 +240,28 @@ export function LiveQuizHostPanel({
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [availableFromLocal, setAvailableFromLocal] = useState('');
   const [availableUntilLocal, setAvailableUntilLocal] = useState('');
-  const [antiCheatEnabled, setAntiCheatEnabled] = useState(true);
+  const [securityPrefs, setSecurityPrefs] = useState<StoredExamSecurityPrefs>(() =>
+    loadSavedSecurityPrefs(),
+  );
+  const {
+    antiCheatEnabled,
+    maxViolations: antiCheatMaxViolations,
+    blockCopyPaste,
+    antiScreenshotShield,
+    dynamicWatermark,
+    requireFullscreen,
+  } = securityPrefs;
+  const updateSecurityPrefs = (patch: Partial<StoredExamSecurityPrefs>) => {
+    setSecurityPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(EXAM_SECURITY_PREFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
   const [proctorPanelOpen, setProctorPanelOpen] = useState(false);
   const [proctorNoteDrafts, setProctorNoteDrafts] = useState<Record<string, string>>({});
   const [busyProctorSubId, setBusyProctorSubId] = useState<string | null>(null);
@@ -556,7 +631,11 @@ export function LiveQuizHostPanel({
           availableUntil,
           timeLimitMinutes,
           antiCheatEnabled,
-          maxViolations: 2,
+          maxViolations: antiCheatMaxViolations,
+          blockCopyPaste,
+          antiScreenshotShield,
+          dynamicWatermark,
+          requireFullscreen,
         },
       });
 
@@ -1292,7 +1371,7 @@ export function LiveQuizHostPanel({
             <div className="flex items-center gap-2">
               <CalendarClock size={15} className="text-[#1c573d]" aria-hidden="true" />
               <h3 className="text-xs font-extrabold text-[#1c342b]">
-                กำหนดห้วงเวลาสอบ &amp; ป้องกันสลับหน้าจอ
+                กำหนดห้วงเวลาสอบ &amp; ระบบป้องกันการโกง (Anti-Cheat)
               </h3>
             </div>
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1c573d]">
@@ -1360,19 +1439,105 @@ export function LiveQuizHostPanel({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1f2924]">
-              <input
-                type="checkbox"
-                checked={antiCheatEnabled}
-                onChange={(e) => setAntiCheatEnabled(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[#2f7d5b]"
-              />
-              <ShieldAlert size={14} className="text-amber-600" aria-hidden="true" />
-              <span>
-                ป้องกันสลับจอ / พับแอป / ออกจากหน้าสอบ (ครั้งที่ 1 เตือน · ครั้งที่ 2 ระงับสิทธิ์ทันที)
-              </span>
-            </label>
+          <div className="space-y-2.5 pt-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1f2924]">
+                <input
+                  type="checkbox"
+                  checked={antiCheatEnabled}
+                  onChange={(e) => updateSecurityPrefs({ antiCheatEnabled: e.target.checked })}
+                  className="h-3.5 w-3.5 accent-[#2f7d5b]"
+                />
+                <ShieldAlert size={14} className="text-amber-600" aria-hidden="true" />
+                <span>ป้องกันสลับจอ / พับแอป / แบ่งหน้าจอ และตรวจจับการโกงอัตโนมัติ</span>
+              </label>
+
+              {antiCheatEnabled ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-bold text-[#5c6861]">ระงับสิทธิ์เมื่อครบ:</span>
+                  {([1, 2, 3] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => updateSecurityPrefs({ maxViolations: n })}
+                      className={`rounded-full px-2.5 py-0.5 font-extrabold transition ${
+                        antiCheatMaxViolations === n
+                          ? 'bg-[#2f7d5b] text-white shadow-2xs'
+                          : 'bg-white text-[#4c5751] ring-1 ring-[#dce3d7] hover:bg-[#f0f3ee]'
+                      }`}
+                    >
+                      {n === 2 ? '2 ครั้ง (แนะนำ)' : `${n} ครั้ง`}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="grid gap-2 rounded-xl border border-[#dce6dc] bg-white p-3 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={antiScreenshotShield}
+                  onChange={(e) => updateSecurityPrefs({ antiScreenshotShield: e.target.checked })}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2f7d5b]"
+                />
+                <span className="leading-snug">
+                  <strong className="block text-[#1f2924]">ป้องกันแคปหน้าจอ / บันทึกหน้าจอ / สั่งพิมพ์</strong>
+                  <span className="text-[11px] font-medium text-[#5c6861]">
+                    ซ่อนหน้าจอทันทีเมื่อหลุดโฟกัส กด PrintScreen หรือสั่งพิมพ์
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={blockCopyPaste}
+                  onChange={(e) => updateSecurityPrefs({ blockCopyPaste: e.target.checked })}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2f7d5b]"
+                />
+                <span className="leading-snug">
+                  <strong className="block text-[#1f2924]">ห้ามคลุมดำ คัดลอก วางข้อความ &amp; คลิกขวา</strong>
+                  <span className="text-[11px] font-medium text-[#5c6861]">
+                    ปิดการก๊อปปี้โจทย์-ตัวเลือก วางคำตอบ และกดค้างบันทึกภาพ
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={dynamicWatermark}
+                  onChange={(e) => updateSecurityPrefs({ dynamicWatermark: e.target.checked })}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2f7d5b]"
+                />
+                <span className="leading-snug">
+                  <strong className="block text-[#1f2924]">ลายน้ำชื่อ-รหัส-เวลาสดแบบเคลื่อนไหว</strong>
+                  <span className="text-[11px] font-medium text-[#5c6861]">
+                    ประทับตัวตนนักเรียนจางๆ ทั่วหน้าจอ ติดตามไปในภาพแคปและวิดีโอ
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={requireFullscreen}
+                  onChange={(e) => updateSecurityPrefs({ requireFullscreen: e.target.checked })}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2f7d5b]"
+                />
+                <span className="leading-snug">
+                  <strong className="block text-[#1f2924]">บังคับทำข้อสอบแบบเต็มหน้าจอ (Fullscreen)</strong>
+                  <span className="text-[11px] font-medium text-[#5c6861]">
+                    เหมาะสำหรับคอมพิวเตอร์/แท็บเล็ต Android (iPhone ข้ามอัตโนมัติ)
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <p className="text-[11px] font-medium text-[#5c6861]">
+              หมายเหตุ: เบราว์เซอร์ไม่สามารถบล็อกปุ่มแคประดับฮาร์ดแวร์หรือการถ่ายภาพจากกล้องอื่นได้ 100% ระบบจึงซ้อนม่านซ่อนโจทย์ทันทีเมื่อหลุดโฟกัสพร้อมลายน้ำระบุตัวตนรายบุคคล
+            </p>
           </div>
         </div>
 
@@ -1504,6 +1669,36 @@ export function LiveQuizHostPanel({
                     </span>
                   </button>
                 ) : null}
+                {(() => {
+                  const sec = resolveExamSecurityConfig(
+                    activeSession.exam_payload?.examSecurity,
+                    activeSession.time_limit_minutes,
+                  );
+                  return (
+                    <>
+                      {sec.antiScreenshotShield ? (
+                        <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-amber-200">
+                          กันแคป/ม่านบังจอ
+                        </span>
+                      ) : null}
+                      {sec.blockCopyPaste ? (
+                        <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-emerald-200">
+                          กันคัดลอก
+                        </span>
+                      ) : null}
+                      {sec.dynamicWatermark ? (
+                        <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-sky-200">
+                          ลายน้ำสด
+                        </span>
+                      ) : null}
+                      {sec.requireFullscreen ? (
+                        <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-rose-200">
+                          เต็มจอ
+                        </span>
+                      ) : null}
+                    </>
+                  );
+                })()}
                 <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-indigo-100">
                   {activeLiveSettings.secondsPerQuestion > 0
                     ? `${activeLiveSettings.secondsPerQuestion} วิ/ข้อ`
@@ -1939,7 +2134,19 @@ export function LiveQuizHostPanel({
                 {activeSession.status === 'closed' ? 'ปิดรับคำตอบแล้ว' : 'กำลังเปิดให้นักเรียนสอบบนมือถือ'}
               </span>
               {(activeSession.exam_payload?.liveQuizSettings?.shuffleQuestions ||
-                activeSession.exam_payload?.liveQuizSettings?.shuffleChoices) && (
+                activeSession.exam_payload?.liveQuizSettings?.shuffleChoices ||
+                (() => {
+                  const sec = resolveExamSecurityConfig(
+                    activeSession.exam_payload?.examSecurity,
+                    activeSession.time_limit_minutes,
+                  );
+                  return (
+                    sec.antiScreenshotShield ||
+                    sec.blockCopyPaste ||
+                    sec.dynamicWatermark ||
+                    sec.requireFullscreen
+                  );
+                })()) && (
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {activeSession.exam_payload?.liveQuizSettings?.shuffleQuestions ? (
                     <span className="rounded-full bg-[#e6f4ec] px-2.5 py-0.5 text-[10px] font-bold text-[#1c573d]">
@@ -1951,6 +2158,36 @@ export function LiveQuizHostPanel({
                       สลับตัวเลือก
                     </span>
                   ) : null}
+                  {(() => {
+                    const sec = resolveExamSecurityConfig(
+                      activeSession.exam_payload?.examSecurity,
+                      activeSession.time_limit_minutes,
+                    );
+                    return (
+                      <>
+                        {sec.antiScreenshotShield ? (
+                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            กันแคป/ม่านบังจอ
+                          </span>
+                        ) : null}
+                        {sec.blockCopyPaste ? (
+                          <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold text-rose-700">
+                            กันคัดลอก
+                          </span>
+                        ) : null}
+                        {sec.dynamicWatermark ? (
+                          <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[10px] font-bold text-sky-800">
+                            ลายน้ำสด
+                          </span>
+                        ) : null}
+                        {sec.requireFullscreen ? (
+                          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                            เต็มจอ
+                          </span>
+                        ) : null}
+                      </>
+                    );
+                  })()}
                 </div>
               )}
               <p className="font-mono text-4xl font-black tracking-[0.18em] text-[#1c342b]">

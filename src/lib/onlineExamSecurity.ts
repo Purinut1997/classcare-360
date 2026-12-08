@@ -5,9 +5,29 @@ export type ExamViolationEventType =
   | 'app_background'
   | 'window_blur'
   | 'page_leave'
+  | 'copy_attempt'
+  | 'screenshot_attempt'
+  | 'devtools_attempt'
+  | 'fullscreen_exit'
   | 'teacher_unlock'
   | 'teacher_note'
   | 'reconnect_resume';
+
+const EXAM_VIOLATION_EVENT_SET = new Set<string>([
+  'tab_switch',
+  'app_background',
+  'window_blur',
+  'page_leave',
+  'copy_attempt',
+  'screenshot_attempt',
+  'devtools_attempt',
+  'fullscreen_exit',
+]);
+
+/** Returns true when a proctor log event represents a student integrity violation. */
+export function isExamViolationEvent(eventType: string): boolean {
+  return EXAM_VIOLATION_EVENT_SET.has(eventType);
+}
 
 export interface ExamProctorLogEntry {
   id: string;
@@ -33,6 +53,10 @@ export interface ExamSecurityConfig {
   timeLimitMinutes: number;
   antiCheatEnabled: boolean;
   maxViolations: number;
+  blockCopyPaste: boolean;
+  antiScreenshotShield: boolean;
+  dynamicWatermark: boolean;
+  requireFullscreen: boolean;
   unlocks?: Record<string, ExamUnlockToken>;
 }
 
@@ -56,6 +80,10 @@ export const DEFAULT_EXAM_SECURITY_CONFIG: ExamSecurityConfig = {
   timeLimitMinutes: 0,
   antiCheatEnabled: true,
   maxViolations: 2,
+  blockCopyPaste: true,
+  antiScreenshotShield: true,
+  dynamicWatermark: true,
+  requireFullscreen: false,
 };
 
 function normalizeIsoTimestamp(value?: string | null): string | null {
@@ -90,15 +118,29 @@ export function resolveExamSecurityConfig(
   const cleanUnlocks =
     raw?.unlocks && typeof raw.unlocks === 'object' ? raw.unlocks : undefined;
 
+  const antiCheatEnabled =
+    typeof raw?.antiCheatEnabled === 'boolean'
+      ? raw.antiCheatEnabled
+      : DEFAULT_EXAM_SECURITY_CONFIG.antiCheatEnabled;
+
   return {
     availableFrom: normalizeIsoTimestamp(raw?.availableFrom),
     availableUntil: normalizeIsoTimestamp(raw?.availableUntil),
     timeLimitMinutes,
-    antiCheatEnabled:
-      typeof raw?.antiCheatEnabled === 'boolean'
-        ? raw.antiCheatEnabled
-        : DEFAULT_EXAM_SECURITY_CONFIG.antiCheatEnabled,
+    antiCheatEnabled,
     maxViolations,
+    blockCopyPaste:
+      typeof raw?.blockCopyPaste === 'boolean' ? raw.blockCopyPaste : antiCheatEnabled,
+    antiScreenshotShield:
+      typeof raw?.antiScreenshotShield === 'boolean'
+        ? raw.antiScreenshotShield
+        : antiCheatEnabled,
+    dynamicWatermark:
+      typeof raw?.dynamicWatermark === 'boolean' ? raw.dynamicWatermark : antiCheatEnabled,
+    requireFullscreen:
+      typeof raw?.requireFullscreen === 'boolean'
+        ? raw.requireFullscreen
+        : DEFAULT_EXAM_SECURITY_CONFIG.requireFullscreen,
     ...(cleanUnlocks ? { unlocks: cleanUnlocks } : {}),
   };
 }
@@ -327,6 +369,14 @@ export function formatViolationEventLabel(eventType: ExamViolationEventType): st
       return 'แบ่งหน้าจอ / เปิดหน้าต่างอื่นทับ';
     case 'page_leave':
       return 'พยายามออกจากหน้าสอบ';
+    case 'copy_attempt':
+      return 'พยายามคัดลอก / วางข้อความข้อสอบ';
+    case 'screenshot_attempt':
+      return 'พยายามแคปหน้าจอ / พิมพ์ข้อสอบ';
+    case 'devtools_attempt':
+      return 'พยายามเปิดเครื่องมือตรวจสอบหน้าเว็บ (DevTools)';
+    case 'fullscreen_exit':
+      return 'ออกจากโหมดเต็มหน้าจอระหว่างสอบ';
     case 'teacher_unlock':
       return 'ครูเปิดสิทธิ์ให้สอบต่อ';
     case 'teacher_note':
@@ -334,6 +384,128 @@ export function formatViolationEventLabel(eventType: ExamViolationEventType): st
     case 'reconnect_resume':
       return 'กลับมาเชื่อมต่อทำข้อสอบต่อ';
   }
+}
+
+export interface ShortcutClassification {
+  action: 'allow' | 'block_only' | 'violation';
+  eventType?: ExamViolationEventType;
+  triggerCurtain?: boolean;
+  reason?: string;
+}
+
+/** Classifies keyboard shortcuts into allowed, block-only, or integrity violation actions. */
+export function classifyExamShortcutViolation(input: {
+  key: string;
+  code?: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  isEditableTarget?: boolean;
+}): ShortcutClassification {
+  const key = input.key || '';
+  const lower = key.toLowerCase();
+  const code = input.code || '';
+  const ctrl = Boolean(input.ctrlKey);
+  const meta = Boolean(input.metaKey);
+  const shift = Boolean(input.shiftKey);
+  const alt = Boolean(input.altKey);
+  const mod = ctrl || meta;
+
+  if (key === 'PrintScreen' || code === 'PrintScreen') {
+    return {
+      action: 'violation',
+      eventType: 'screenshot_attempt',
+      triggerCurtain: true,
+      reason: 'ไม่อนุญาตให้แคปหน้าจอข้อสอบ',
+    };
+  }
+
+  if (
+    meta &&
+    shift &&
+    (['3', '4', '5', '6'].includes(key) ||
+      ['Digit3', 'Digit4', 'Digit5', 'Digit6'].includes(code) ||
+      lower === 's')
+  ) {
+    return {
+      action: 'violation',
+      eventType: 'screenshot_attempt',
+      triggerCurtain: true,
+      reason: 'ตรวจพบปุ่มลัดแคปหรือบันทึกหน้าจอ',
+    };
+  }
+
+  if (mod && (lower === 'p' || lower === 's')) {
+    return {
+      action: 'violation',
+      eventType: 'screenshot_attempt',
+      triggerCurtain: true,
+      reason: 'ไม่อนุญาตให้พิมพ์หรือบันทึกหน้าข้อสอบ',
+    };
+  }
+
+  if (
+    key === 'F12' ||
+    (mod && shift && ['i', 'j', 'c'].includes(lower)) ||
+    (meta && alt && ['i', 'j', 'c'].includes(lower)) ||
+    (mod && lower === 'u')
+  ) {
+    return {
+      action: 'violation',
+      eventType: 'devtools_attempt',
+      triggerCurtain: true,
+      reason: 'ไม่อนุญาตให้เปิดเครื่องมือตรวจสอบหน้าเว็บ',
+    };
+  }
+
+  if (mod && ['c', 'x', 'v'].includes(lower)) {
+    return {
+      action: 'violation',
+      eventType: 'copy_attempt',
+      triggerCurtain: false,
+      reason: 'ไม่อนุญาตให้คัดลอกหรือวางข้อความระหว่างสอบ',
+    };
+  }
+
+  if (mod && lower === 'a') {
+    if (!input.isEditableTarget) {
+      return {
+        action: 'block_only',
+        reason: 'ไม่อนุญาตให้คลุมดำเลือกข้อความข้อสอบ',
+      };
+    }
+    return { action: 'allow' };
+  }
+
+  return { action: 'allow' };
+}
+
+/** Builds a forensic watermark string stamping student identity, PIN, and Bangkok time. */
+export function buildExamWatermarkText(params: {
+  studentName: string;
+  studentCode?: string | null;
+  pinCode: string;
+  nowDate?: Date;
+}): string {
+  const name = params.studentName.trim() || 'นักเรียน';
+  const code = (params.studentCode || '').trim();
+  const pin = params.pinCode.trim();
+  const date = params.nowDate ?? new Date();
+  let timeStr = '';
+  try {
+    timeStr = new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(date);
+  } catch {
+    timeStr = date.toTimeString().slice(0, 8);
+  }
+  const codePart = code ? ` (#${code})` : '';
+  return `${name}${codePart} · PIN ${pin} · ${timeStr}`;
 }
 
 /** Formats an ISO timestamp concisely in Asia/Bangkok timezone. */
