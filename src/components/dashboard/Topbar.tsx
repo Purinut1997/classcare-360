@@ -24,10 +24,12 @@ import type { AppSessionContext } from '../../types/core';
 import { SignOutButton } from '../auth/SignOutButton';
 import type { HelpGuideItem } from '../guide/helpGuideData';
 import { ContextLink } from '../navigation/ContextLink';
+import { AccessibilitySettings } from '../shared/AccessibilitySettings';
 import { GlobalSearch } from './GlobalSearch';
 import type { AppNavItem } from '../../routes/appRoutes';
 
 interface TopbarProps {
+  accountKey?: string;
   activeLabel: string;
   navItems: AppNavItem[];
   onMenuToggle?: () => void;
@@ -43,12 +45,14 @@ function getInitials(displayName?: string) {
 }
 
 export function Topbar({
+  accountKey,
   activeLabel,
   navItems,
   session,
   contextualGuides = [],
   onSelectContextualGuide,
 }: TopbarProps) {
+  const resolvedAccountKey = accountKey || `${session?.workspace?.id || 'demo'}:${session?.profile?.id || 'guest'}`;
   const location = useLocation();
   const [isGuideMenuOpen, setIsGuideMenuOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
@@ -351,6 +355,14 @@ export function Topbar({
           ) : null}
         </div>
       ) : null}
+
+      <AccessibilitySettings
+        accountKey={resolvedAccountKey}
+        onBeforeOpen={() => {
+          setIsGuideMenuOpen(false);
+          setIsNotificationOpen(false);
+        }}
+      />
 
       <div className="relative shrink-0" ref={notificationPanelRef}>
         <button

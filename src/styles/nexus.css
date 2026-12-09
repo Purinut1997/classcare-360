@@ -201,16 +201,17 @@
 
 .app-ambient-sleigh {
   position: absolute;
-  top: 4.5rem;
+  top: 4.15rem;
   left: 0;
+  z-index: 0;
   width: clamp(135px, 15vw, 195px);
-  opacity: calc(0.62 * var(--amb-opacity));
+  opacity: calc(0.66 * var(--amb-opacity));
   animation: ambient-sleigh-glide calc(42s * var(--amb-speed-scale)) linear -11s infinite;
 }
 
 .app-ambient-garland {
   position: absolute;
-  top: 3.5rem;
+  top: 3.75rem;
   right: 1rem;
   width: clamp(120px, 13vw, 165px);
   opacity: calc(0.76 * var(--amb-opacity));
@@ -263,6 +264,10 @@
   .app-ambient-snowman-corner,
   .app-ambient-garland {
     display: none;
+  }
+  .app-ambient-sleigh {
+    top: 3.85rem;
+    width: 124px;
   }
   .app-ambient-santa-corner {
     width: 136px;
@@ -549,14 +554,78 @@
 
 @keyframes ambient-sleigh-glide {
   0% {
-    transform: translate3d(-260px, 8px, 0) rotate(-2deg);
+    transform: translate3d(-260px, 4px, 0) rotate(-1.5deg);
   }
   50% {
-    transform: translate3d(48vw, -10px, 0) rotate(1deg);
+    transform: translate3d(48vw, -4px, 0) rotate(1deg);
   }
   100% {
-    transform: translate3d(102vw, -18px, 0) rotate(-1.5deg);
+    transform: translate3d(102vw, -3px, 0) rotate(-1deg);
   }
+}
+
+/* Lightweight GPU-compositor-only animations for user-selectable loaders */
+@keyframes cc-loader-sleigh-bob {
+  from {
+    transform: translate3d(0, 0, 0) rotate(-0.8deg);
+  }
+  to {
+    transform: translate3d(0, -4px, 0) rotate(1.1deg);
+  }
+}
+
+@keyframes cc-loader-snow-fall {
+  0% {
+    transform: translate3d(0, -14px, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  88% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate3d(10px, 232px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes cc-loader-star-twinkle {
+  from {
+    opacity: 0.38;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+
+.cc-loader-sleigh-bob {
+  animation: cc-loader-sleigh-bob 2.2s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.cc-loader-snow-fall {
+  animation: cc-loader-snow-fall var(--flake-dur, 7.5s) linear var(--flake-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.cc-loader-star-twinkle {
+  animation: cc-loader-star-twinkle 2.6s ease-in-out var(--star-delay, 0s) infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-loader-sleigh-bob,
+  .cc-loader-snow-fall,
+  .cc-loader-star-twinkle {
+    animation: none !important;
+  }
+}
+
+html[data-cc-reduced-motion="true"] .cc-loader-sleigh-bob,
+html[data-cc-reduced-motion="true"] .cc-loader-snow-fall,
+html[data-cc-reduced-motion="true"] .cc-loader-star-twinkle {
+  animation: none !important;
 }
 
 @keyframes ambient-bauble-sway {

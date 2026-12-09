@@ -1,4 +1,3 @@
-import { AccessibilitySettings } from '../components/shared/AccessibilitySettings';
 import { AmbientBackground } from '../components/shared/AmbientBackground';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Home, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
@@ -17,6 +16,7 @@ import { getContextualGuidesForView } from '../components/guide/helpGuideData';
 import { SetupGuideModal } from '../components/guide/SetupGuideModal';
 import { SupportChat } from '../components/support/SupportChat';
 import { recordMenuUsageFromNavigation } from '../lib/menuUsage';
+import { syncActiveLoaderAccount } from '../lib/loaderThemePrefs';
 import {
   fetchActiveModuleMaintenance,
   getCachedModuleMaintenanceMap,
@@ -149,6 +149,11 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
     document.documentElement.classList.remove('dark');
   }, []);
 
+  // Keep per-user loading screen preference synced for active session & next boot
+  useEffect(() => {
+    syncActiveLoaderAccount(accountKey);
+  }, [accountKey]);
+
   return (
     <div
       className={`app-shell theme-light ${isSidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}
@@ -172,6 +177,7 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
           <GlobalBroadcastBanner isSuperadmin={isSuperadmin} />
           <NetworkStatusBanner />
           <Topbar
+            accountKey={accountKey}
             activeLabel={activeLabel}
             contextualGuides={contextualGuides}
             navItems={navItems}
@@ -179,7 +185,6 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
             session={session}
           />
           <ContextNav activeView={activeView} />
-          <AccessibilitySettings accountKey={accountKey} />
         </div>
         {activeModuleMaintenance && isSuperadmin ? (
           <div className="no-print mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-black text-amber-950 shadow-xs print:hidden">

@@ -1,9 +1,20 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, type CSSProperties } from 'react';
 import { AppLogo } from '../brand/AppLogo';
 import { CuteCareyAvatar, MascotAvatarType } from '../support/CuteCareyAvatar';
-import { Sparkles, ShieldCheck, Cpu, Zap, CheckCircle2 } from 'lucide-react';
+import { Sparkles, ShieldCheck, Cpu, Zap, CheckCircle2, X } from 'lucide-react';
+import {
+  DEFAULT_LOADER_THEME,
+  USER_LOADER_THEME_OPTIONS,
+  useActiveLoaderTheme,
+  type UserSelectableLoaderTheme,
+} from '../../lib/loaderThemePrefs';
 
-export type LoaderTheme = 'school' | 'quantum' | 'aurora' | 'titanium' | 'magic';
+export type LoaderTheme =
+  | UserSelectableLoaderTheme
+  | 'quantum'
+  | 'aurora'
+  | 'titanium'
+  | 'magic';
 
 export interface LoaderThemeOption {
   id: LoaderTheme;
@@ -13,53 +24,323 @@ export interface LoaderThemeOption {
   icon: string;
 }
 
-export const LOADER_THEMES: LoaderThemeOption[] = [
-  {
-    id: 'school',
-    name: 'Morning School Run',
-    badge: 'อบอุ่น น่ารัก เข้ากับธีมโรงเรียน',
-    tagline: 'ตัวละครนักเรียนน้อยวิ่งไปโรงเรียนท่ามกลางแสงเช้าและโทนสีเขียวพาสเทล',
-    icon: 'S',
-  },
-  {
-    id: 'quantum',
-    name: 'Quantum Holo',
-    badge: 'ล้ำยุค ไซเบอร์เนติก',
-    tagline: 'วงแหวนปฏิกรณ์ควอนตัมคู่ + แสงเลเซอร์โฮโลแกรม',
-    icon: 'Q',
-  },
-  {
-    id: 'aurora',
-    name: 'Aurora Circular Orb',
-    badge: 'วงกลมเรืองแสง พรีเมียม',
-    tagline: 'วงกลมแก้วฝ้า + วงแหวนเรเดียลโพรเกรสระดับสตูดิโอ',
-    icon: 'A',
-  },
-  {
-    id: 'titanium',
-    name: 'Titanium Pro',
-    badge: 'มินิมอลโมเดิร์น',
-    tagline: 'สไตล์โปร เลเซอร์สปินเนอร์แม่นยำสูง',
-    icon: 'T',
-  },
-  {
-    id: 'magic',
-    name: 'Carey Gentle',
-    badge: 'น้องแคร์ & ธรรมชาติ',
-    tagline: 'มาสคอตคู่ใบไม้ธรรมชาติ อบอุ่น สบายตา',
-    icon: 'C',
-  },
-];
+export const LOADER_THEMES: LoaderThemeOption[] = USER_LOADER_THEME_OPTIONS.map((item) => ({
+  id: item.id,
+  name: item.label,
+  badge: item.badge,
+  tagline: item.description,
+  icon: item.id === 'santa' ? 'S' : item.id === 'school' ? 'R' : item.id === 'paper-plane' ? 'P' : item.id === 'botanical' ? 'B' : 'L',
+}));
 
 interface NexusAuroraLoaderProps {
   message?: string;
   title: string;
   variant?: 'page' | 'panel';
   theme?: LoaderTheme;
+  isPreview?: boolean;
+  onDismissPreview?: () => void;
 }
 
-// System-wide official loader theme setting (Morning Sage & Warm School Theme)
-export const SYSTEM_LOADER_THEME: LoaderTheme = 'school';
+export const SYSTEM_LOADER_THEME: LoaderTheme = DEFAULT_LOADER_THEME;
+
+const SANTA_LOADER_FLAKES = [
+  { cx: 58, r: 2.3, dur: '6.8s', delay: '-1.2s' },
+  { cx: 132, r: 1.8, dur: '8.1s', delay: '-4.5s' },
+  { cx: 215, r: 2.5, dur: '7.2s', delay: '-2.6s' },
+  { cx: 298, r: 1.9, dur: '8.6s', delay: '-5.8s' },
+  { cx: 376, r: 2.4, dur: '6.9s', delay: '-0.9s' },
+  { cx: 448, r: 1.8, dur: '7.9s', delay: '-3.4s' },
+  { cx: 515, r: 2.2, dur: '8.3s', delay: '-2.1s' },
+];
+
+function SantaSleighScene({ percent }: { percent: number }) {
+  const clamped = Math.min(100, Math.max(0, percent));
+  const t = clamped / 100;
+  // Glide across M 44 128 Q 250 58 430 88 from left sky toward snowy school
+  const x = (1 - t) * (1 - t) * 44 + 2 * (1 - t) * t * 250 + t * t * 430;
+  const y = (1 - t) * (1 - t) * 128 + 2 * (1 - t) * t * 58 + t * t * 88;
+  const trailLen = 420;
+  const trailOffset = Math.max(0, trailLen - t * trailLen);
+
+  return (
+    <div className="relative w-full overflow-hidden rounded-3xl border border-[#cfe0ec] bg-[#edf6fc] shadow-inner">
+      <svg
+        viewBox="0 0 560 218"
+        className="block h-auto w-full"
+        role="img"
+        aria-label="ภาพประกอบซานต้าขี่เลื่อนกวางเรนเดียร์ผ่านหมู่บ้านหิมะ"
+      >
+        <defs>
+          <linearGradient id="ccSantaSkyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#d9ecfa" />
+            <stop offset="58%" stopColor="#eff7fd" />
+            <stop offset="100%" stopColor="#fdf8ec" />
+          </linearGradient>
+          <linearGradient id="ccSantaHillFar" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#d1e5f4" />
+            <stop offset="100%" stopColor="#bcd6eb" />
+          </linearGradient>
+          <linearGradient id="ccSantaHillNear" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="100%" stopColor="#e5f1fa" />
+          </linearGradient>
+          <linearGradient id="ccSantaTrailGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.18" />
+            <stop offset="65%" stopColor="#f59e0b" stopOpacity="0.72" />
+            <stop offset="100%" stopColor="#fde68a" stopOpacity="0.95" />
+          </linearGradient>
+        </defs>
+
+        {/* Soft Winter Sky */}
+        <rect width="560" height="218" fill="url(#ccSantaSkyGrad)" />
+
+        {/* Winter Crescent Moon */}
+        <circle cx="88" cy="44" r="22" fill="#fef3c7" opacity="0.6" />
+        <circle cx="86" cy="44" r="14" fill="#fde68a" />
+        <circle cx="92" cy="41" r="11.5" fill="#d9ecfa" />
+
+        {/* Subtle Twinkling Stars */}
+        <circle cx="164" cy="34" r="2.1" fill="#f59e0b" className="cc-loader-star-twinkle" style={{ '--star-delay': '0s' } as CSSProperties} />
+        <circle cx="242" cy="28" r="1.7" fill="#38bdf8" className="cc-loader-star-twinkle" style={{ '--star-delay': '-0.9s' } as CSSProperties} />
+        <circle cx="348" cy="38" r="2.2" fill="#f59e0b" className="cc-loader-star-twinkle" style={{ '--star-delay': '-1.6s' } as CSSProperties} />
+        <circle cx="436" cy="26" r="1.6" fill="#0ea5e9" className="cc-loader-star-twinkle" style={{ '--star-delay': '-0.5s' } as CSSProperties} />
+
+        {/* Soft Winter Clouds */}
+        <g fill="#ffffff" opacity="0.78">
+          <ellipse cx="145" cy="58" rx="34" ry="11" />
+          <ellipse cx="165" cy="54" rx="22" ry="9" />
+          <ellipse cx="388" cy="52" rx="38" ry="11" />
+          <ellipse cx="410" cy="48" rx="24" ry="9" />
+        </g>
+
+        {/* Distant Snowy Hills */}
+        <path d="M 0 164 Q 115 126 245 154 T 470 144 T 560 156 L 560 218 L 0 218 Z" fill="url(#ccSantaHillFar)" />
+
+        {/* Pine Trees Silhouette */}
+        <g fill="#7fa8c4" opacity="0.55">
+          <polygon points="44,162 56,132 68,162" />
+          <polygon points="62,164 76,128 90,164" />
+          <polygon points="188,160 198,136 208,160" />
+          <polygon points="312,158 325,126 338,158" />
+        </g>
+
+        {/* Foreground Snowy Ground */}
+        <path d="M 0 176 Q 150 154 300 170 T 560 162 L 560 218 L 0 218 Z" fill="url(#ccSantaHillNear)" />
+
+        {/* Cozy Snowy Schoolhouse on the Right */}
+        <g transform="translate(454, 108)">
+          {/* Building Body */}
+          <rect x="8" y="24" width="76" height="44" rx="5" fill="#fffaf0" stroke="#cbd5e1" strokeWidth="1.5" />
+          {/* Snow-capped Pitched Roof */}
+          <polygon points="2,26 46,2 90,26" fill="#c83e4d" />
+          <path d="M 2 26 Q 24 14 46 2 Q 68 14 90 26 Q 76 31 62 27 Q 46 31 30 27 Q 16 31 2 26 Z" fill="#ffffff" opacity="0.92" />
+          {/* Warm Windows */}
+          <rect x="17" y="34" width="14" height="14" rx="2.5" fill="#fde68a" stroke="#f59e0b" strokeWidth="1.2" />
+          <rect x="61" y="34" width="14" height="14" rx="2.5" fill="#fde68a" stroke="#f59e0b" strokeWidth="1.2" />
+          {/* Door */}
+          <rect x="39" y="42" width="14" height="26" rx="3" fill="#2f7d5b" />
+          <circle cx="50" cy="55" r="1.5" fill="#fde68a" />
+          {/* Mini Evergreen Tree beside School */}
+          <polygon points="-14,68 -4,44 6,68" fill="#2f7d5b" />
+          <polygon points="-11,54 -4,38 3,54" fill="#3fa176" />
+          <circle cx="-4" cy="36" r="2.2" fill="#f59e0b" />
+        </g>
+
+        {/* Golden Stardust Flight Trail */}
+        <path
+          d="M 44 128 Q 250 58 430 88"
+          fill="none"
+          stroke="#cbd5e1"
+          strokeWidth="2"
+          strokeDasharray="4 6"
+          opacity="0.55"
+        />
+        <path
+          d="M 44 128 Q 250 58 430 88"
+          fill="none"
+          stroke="url(#ccSantaTrailGrad)"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={trailLen}
+          strokeDashoffset={trailOffset}
+          style={{ transition: 'stroke-dashoffset 260ms ease-out' }}
+        />
+
+        {/* 7 Gentle Falling Snowflakes (CSS Transform Only) */}
+        <g aria-hidden="true">
+          {SANTA_LOADER_FLAKES.map((flake, idx) => (
+            <circle
+              key={idx}
+              cx={flake.cx}
+              cy={0}
+              r={flake.r}
+              fill="#ffffff"
+              className="cc-loader-snow-fall"
+              style={
+                {
+                  '--flake-dur': flake.dur,
+                  '--flake-delay': flake.delay,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </g>
+
+        {/* Santa & Reindeer Sleigh Gliding Left -> Right */}
+        <g
+          transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
+          style={{ transition: 'transform 260ms ease-out' }}
+        >
+          <g transform="translate(-88, -32)" className="cc-loader-sleigh-bob">
+            {/* Sparkle dots behind sleigh */}
+            <circle cx="-6" cy="24" r="2.4" fill="#fbbf24" opacity="0.85" />
+            <circle cx="-14" cy="29" r="1.7" fill="#fde68a" opacity="0.7" />
+            <circle cx="-22" cy="25" r="1.2" fill="#f59e0b" opacity="0.6" />
+
+            {/* Golden Reins */}
+            <path d="M 52 24 Q 72 28 92 22" fill="none" stroke="#f59e0b" strokeWidth="1.6" strokeLinecap="round" />
+
+            {/* Golden Sleigh Runner */}
+            <path
+              d="M 4 36 L 44 36 Q 53 36 55 29"
+              fill="none"
+              stroke="#d97706"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <line x1="14" y1="36" x2="14" y2="30" stroke="#d97706" strokeWidth="2.2" />
+            <line x1="36" y1="36" x2="36" y2="30" stroke="#d97706" strokeWidth="2.2" />
+
+            {/* Gift Sack & Box inside Sleigh */}
+            <ellipse cx="16" cy="18" rx="9" ry="8" fill="#b45309" />
+            <rect x="21" y="13" width="9" height="9" rx="1.5" fill="#2f7d5b" />
+            <line x1="25.5" y1="13" x2="25.5" y2="22" stroke="#fde68a" strokeWidth="1.5" />
+
+            {/* Red Sleigh Body */}
+            <path
+              d="M 6 19 L 12 31 L 46 31 Q 52 24 48 16 Q 42 22 32 22 L 16 22 Z"
+              fill="#dc2626"
+              stroke="#991b1b"
+              strokeWidth="1.2"
+            />
+            <path d="M 10 25 L 47 25" stroke="#fbbf24" strokeWidth="1.5" opacity="0.9" />
+
+            {/* Santa */}
+            <circle cx="34" cy="15" r="6.5" fill="#dc2626" />
+            <circle cx="35" cy="9" r="5" fill="#fde2c8" />
+            {/* Santa White Beard */}
+            <path d="M 31 11 Q 36 17 40 11 Q 37 14 31 11 Z" fill="#ffffff" />
+            {/* Santa Hat */}
+            <path d="M 29.5 7 Q 35 0 41 7 Z" fill="#dc2626" />
+            <rect x="29" y="6.5" width="12.5" height="2.4" rx="1.2" fill="#ffffff" />
+            <circle cx="28.5" cy="3.5" r="2.2" fill="#ffffff" />
+            {/* Waving Arm */}
+            <path d="M 38 14 L 46 9" stroke="#dc2626" strokeWidth="2.8" strokeLinecap="round" />
+            <circle cx="46.5" cy="8.5" r="2" fill="#ffffff" />
+
+            {/* Reindeer (Rudolph) */}
+            <g transform="translate(76, 8)">
+              {/* Legs */}
+              <line x1="8" y1="19" x2="3" y2="27" stroke="#92400e" strokeWidth="2.4" strokeLinecap="round" />
+              <line x1="13" y1="19" x2="10" y2="27" stroke="#b45309" strokeWidth="2.2" strokeLinecap="round" />
+              <line x1="25" y1="19" x2="31" y2="26" stroke="#92400e" strokeWidth="2.4" strokeLinecap="round" />
+              <line x1="28" y1="18" x2="35" y2="23" stroke="#b45309" strokeWidth="2.2" strokeLinecap="round" />
+              {/* Fluffy Tail */}
+              <circle cx="5" cy="14" r="2.4" fill="#fef3c7" />
+              {/* Reindeer Body & Neck */}
+              <ellipse cx="18" cy="16" rx="11.5" ry="6.2" fill="#b45309" />
+              <path d="M 24 14 L 31 6 L 35 8 L 28 17 Z" fill="#b45309" />
+              {/* Red Harness & Gold Bell */}
+              <path d="M 22 11 Q 24 16 21 21" fill="none" stroke="#dc2626" strokeWidth="2.2" />
+              <circle cx="25" cy="14" r="2" fill="#fbbf24" />
+              {/* Head */}
+              <ellipse cx="34.5" cy="7.5" rx="5.5" ry="4" fill="#b45309" />
+              {/* Eye */}
+              <circle cx="35.2" cy="6.6" r="1" fill="#1e293b" />
+              {/* Antlers */}
+              <path d="M 31 4 L 28 -3 M 29 0 L 25 -1 M 34 3.5 L 36 -3 M 35 -0.5 L 38 -1" stroke="#78350f" strokeWidth="1.5" strokeLinecap="round" />
+              {/* Glowing Rudolph Red Nose */}
+              <circle cx="40.2" cy="7.8" r="3.4" fill="#fecaca" opacity="0.65" />
+              <circle cx="40.2" cy="7.8" r="2.1" fill="#ef4444" />
+            </g>
+          </g>
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+function PaperPlaneScene({ percent }: { percent: number }) {
+  const clamped = Math.min(100, Math.max(0, percent));
+  const t = clamped / 100;
+  // Quadratic Bezier M 48 134 Q 280 28 512 96
+  const x = (1 - t) * (1 - t) * 48 + 2 * (1 - t) * t * 280 + t * t * 512;
+  const y = (1 - t) * (1 - t) * 134 + 2 * (1 - t) * t * 28 + t * t * 96;
+  const dx = 2 * (1 - t) * (280 - 48) + 2 * t * (512 - 280);
+  const dy = 2 * (1 - t) * (28 - 134) + 2 * t * (96 - 28);
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const pathLen = 485;
+  const dashOffset = Math.max(0, pathLen - t * pathLen);
+
+  return (
+    <div className="relative w-full overflow-hidden rounded-3xl border border-[#cce4dd] bg-[#eef8f5] shadow-inner">
+      <svg
+        viewBox="0 0 560 184"
+        className="block h-auto w-full"
+        role="img"
+        aria-label="ภาพประกอบเครื่องบินกระดาษกำลังร่อน"
+      >
+        <defs>
+          <linearGradient id="ccPlaneSkyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#dff4ef" />
+            <stop offset="100%" stopColor="#f9fcfa" />
+          </linearGradient>
+        </defs>
+        <rect width="560" height="184" fill="url(#ccPlaneSkyGrad)" />
+
+        {/* Calm Clouds */}
+        <g fill="#ffffff" opacity="0.88">
+          <ellipse cx="118" cy="52" rx="34" ry="12" />
+          <ellipse cx="140" cy="48" rx="22" ry="9" />
+          <ellipse cx="412" cy="46" rx="38" ry="13" />
+          <ellipse cx="436" cy="42" rx="22" ry="9" />
+        </g>
+
+        {/* Soft Rolling Meadow */}
+        <path d="M 0 156 Q 180 132 360 150 T 560 144 L 560 184 L 0 184 Z" fill="#d9efe6" />
+
+        {/* Dashed & Active Flight Path */}
+        <path
+          d="M 48 134 Q 280 28 512 96"
+          fill="none"
+          stroke="#99c9b8"
+          strokeWidth="2.5"
+          strokeDasharray="6 6"
+        />
+        <path
+          d="M 48 134 Q 280 28 512 96"
+          fill="none"
+          stroke="#2f7d5b"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeDasharray={pathLen}
+          strokeDashoffset={dashOffset}
+          style={{ transition: 'stroke-dashoffset 260ms ease-out' }}
+        />
+
+        {/* Paper Plane */}
+        <g
+          transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${angle.toFixed(1)})`}
+          style={{ transition: 'transform 260ms ease-out' }}
+        >
+          <polygon points="-18,-8 20,0 -18,10 -11,1" fill="#ffffff" stroke="#1f5c42" strokeWidth="1.6" strokeLinejoin="round" />
+          <polygon points="-11,1 20,0 -18,10" fill="#a7e3cb" />
+          <line x1="-11" y1="1" x2="20" y2="0" stroke="#1f5c42" strokeWidth="1.2" />
+        </g>
+      </svg>
+    </div>
+  );
+}
 
 function SchoolRunningScene({ percent }: { percent: number }) {
   const clamped = Math.min(100, Math.max(0, percent));
@@ -431,8 +712,10 @@ export function NexusAuroraVisual({
   message,
   title,
   theme: explicitTheme,
-}: Omit<NexusAuroraLoaderProps, 'variant'>) {
-  const currentTheme: LoaderTheme = explicitTheme || SYSTEM_LOADER_THEME;
+  isPreview = false,
+}: Omit<NexusAuroraLoaderProps, 'variant' | 'onDismissPreview'>) {
+  const activePreferredTheme = useActiveLoaderTheme();
+  const currentTheme: LoaderTheme = explicitTheme || activePreferredTheme || SYSTEM_LOADER_THEME;
 
   const [mascotType] = useState<MascotAvatarType>(() => {
     try {
@@ -444,13 +727,25 @@ export function NexusAuroraVisual({
     return 'bear';
   });
 
-  const [percent, setPercent] = useState(22);
+  const [percent, setPercent] = useState(isPreview ? 8 : 22);
   const [stepIndex, setStepIndex] = useState(0);
 
-  // Smooth continuous progression animation
   useEffect(() => {
+    setPercent(isPreview ? 8 : 22);
+    setStepIndex(0);
+  }, [isPreview, currentTheme]);
+
+  // Smooth continuous progression animation (runs 8->100 over ~2.6s in preview mode)
+  useEffect(() => {
+    const intervalMs = isPreview ? 150 : 280;
     const timer = setInterval(() => {
       setPercent((prev) => {
+        if (isPreview) {
+          const next = Math.min(100, prev + 6);
+          if (next > 72) setStepIndex(2);
+          else if (next > 38) setStepIndex(1);
+          return next;
+        }
         if (prev >= 96) return 96;
         const jump = Math.floor(Math.random() * 6) + 3;
         const next = Math.min(96, prev + jump);
@@ -458,9 +753,9 @@ export function NexusAuroraVisual({
         else if (next > 38) setStepIndex(1);
         return next;
       });
-    }, 280);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, []);
+  }, [isPreview, currentTheme]);
 
   const statusHint = useMemo(() => {
     if (percent < 38) return 'กำลังตรวจสอบสิทธิ์และเปิดประตูโรงเรียน...';
@@ -469,18 +764,109 @@ export function NexusAuroraVisual({
     return 'พร้อมเข้าห้องเรียนแล้ว กำลังเปิดหน้าจอ...';
   }, [percent]);
 
+  const botanicalRadius = 46;
+  const botanicalCircumference = 2 * Math.PI * botanicalRadius;
+  const botanicalOffset = botanicalCircumference - (Math.min(100, Math.max(0, percent)) / 100) * botanicalCircumference;
 
   return (
     <div className="relative flex flex-col items-center justify-center p-4 w-full max-w-xl mx-auto select-none">
       {/* ========================================================
-          THEME 0 (DEFAULT): MORNING SCHOOL RUN (น่ารัก อบอุ่น เข้ากับธีมโรงเรียน)
+          THEME 0 (DEFAULT): SANTA SLEIGH EXPRESS (ซานต้าขี่เลื่อนกวางเรนเดียร์)
+          ======================================================== */}
+      {currentTheme === 'santa' && (
+        <div className="relative w-full overflow-hidden rounded-[2rem] border border-[#cfe0ec] bg-white p-5 sm:p-7 text-center shadow-[0_22px_54px_rgba(30,58,84,0.10)]">
+          {/* Top Brand Row */}
+          <div className="relative z-10 mb-4 flex items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#d6e4da] bg-[#edf7f1] px-3 py-1">
+              <AppLogo className="h-5 w-5 rounded-md object-contain" />
+              <span className="font-display text-xs font-extrabold tracking-tight text-[#1c342b]">
+                ClassCare 360
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[#f5d0d4] bg-[#fff5f6] px-2.5 py-1 text-[11px] font-bold text-[#9f1239]">
+                ธีมปลายปี
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cfe0ec] bg-[#eef7fc] px-3 py-1 text-xs font-black font-mono text-[#1e40af]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#dc2626]" />
+                {percent}%
+              </span>
+            </div>
+          </div>
+
+          {/* Santa & Reindeer Sleigh Scene (Zero blur, pure SVG + transform) */}
+          <div className="relative z-10">
+            <SantaSleighScene percent={percent} />
+          </div>
+
+          {/* Title & Friendly Subtitle */}
+          <div className="relative z-10 mt-5">
+            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#1c342b]">
+              {title}
+            </h2>
+            <p className="mt-1 text-xs sm:text-[13px] font-semibold text-[#52655a]">
+              {message || statusHint}
+            </p>
+          </div>
+
+          {/* Festive Progress Bar */}
+          <div className="relative z-10 mt-4">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#e8f1f8] p-0.5 ring-1 ring-[#d4e3ee]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#2f7d5b] via-[#d97706] to-[#dc2626] transition-all duration-300 ease-out"
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Clean 3-Step Status Pills */}
+          <div className="relative z-10 mt-4 flex flex-wrap items-center justify-center gap-2">
+            {[
+              { label: 'ตรวจสอบสิทธิ์', step: 0 },
+              { label: 'เตรียมห้องเรียน', step: 1 },
+              { label: 'พร้อมใช้งาน', step: 2 },
+            ].map((item) => {
+              const isCompleted = stepIndex > item.step;
+              const isActive = stepIndex === item.step;
+              return (
+                <div
+                  key={item.step}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition-colors duration-300 ${
+                    isActive
+                      ? 'border-[#9ad0b4] bg-[#e6f4ec] font-extrabold text-[#1c573d]'
+                      : isCompleted
+                        ? 'border-[#cfe5d8] bg-[#f4faf6] font-bold text-[#2f7d5b]'
+                        : 'border-[#e4ebe6] bg-[#f8faf8] font-medium text-[#7b8d82]'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <CheckCircle2 size={12} className="shrink-0 text-[#2f7d5b]" />
+                  ) : (
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        isActive ? 'bg-[#2f7d5b]' : 'bg-[#bfd0c5]'
+                      }`}
+                    />
+                  )}
+                  <span>{item.label}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Warm Trust Footer */}
+          <div className="relative z-10 mt-4 flex items-center justify-center gap-2 text-[11px] font-semibold text-[#6c7e73]">
+            <ShieldCheck size={13} className="text-[#2f7d5b]" aria-hidden="true" />
+            <span>ซานต้ากำลังนำส่งข้อมูลห้องเรียน · ClassCare 360</span>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          THEME 1: MORNING SCHOOL RUN (นักเรียนวิ่งไปโรงเรียน)
           ======================================================== */}
       {currentTheme === 'school' && (
-        <div className="relative w-full overflow-hidden rounded-[2rem] border border-[#d6e4da] bg-white/95 p-5 sm:p-7 text-center shadow-[0_24px_60px_rgba(28,52,43,0.12)] backdrop-blur-md">
-          {/* Soft Botanical Top Accent */}
-          <div className="pointer-events-none absolute -top-20 -right-16 h-44 w-44 rounded-full bg-[#fef3c7]/60 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-20 -left-16 h-44 w-44 rounded-full bg-[#d1fae5]/60 blur-3xl" />
-
+        <div className="relative w-full overflow-hidden rounded-[2rem] border border-[#d6e4da] bg-white p-5 sm:p-7 text-center shadow-[0_22px_54px_rgba(28,52,43,0.10)]">
           {/* Top Brand Row */}
           <div className="relative z-10 mb-4 flex items-center justify-between gap-3">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#cce0d3] bg-[#edf7f1] px-3 py-1">
@@ -490,7 +876,7 @@ export function NexusAuroraVisual({
               </span>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-black font-mono text-[#92580e]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#2f7d5b] animate-pulse" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#2f7d5b]" />
               {percent}%
             </span>
           </div>
@@ -929,6 +1315,107 @@ export function NexusAuroraVisual({
         </div>
       )}
 
+      {/* ========================================================
+          THEME 2: CLASSROOM PAPER PLANE (เครื่องบินกระดาษห้องเรียน)
+          ======================================================== */}
+      {currentTheme === 'paper-plane' && (
+        <div className="relative w-full overflow-hidden rounded-[2rem] border border-[#cce4dd] bg-white p-5 sm:p-7 text-center shadow-[0_22px_54px_rgba(28,52,43,0.09)]">
+          <div className="relative z-10 mb-4 flex items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#cce4dd] bg-[#eef8f5] px-3 py-1">
+              <AppLogo className="h-5 w-5 rounded-md object-contain" />
+              <span className="font-display text-xs font-extrabold tracking-tight text-[#1c342b]">
+                ClassCare 360
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cce4dd] bg-[#eef8f5] px-3 py-1 text-xs font-black font-mono text-[#1f5c42]">
+              {percent}%
+            </span>
+          </div>
+
+          <PaperPlaneScene percent={percent} />
+
+          <div className="relative z-10 mt-5">
+            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#1c342b]">
+              {title}
+            </h2>
+            <p className="mt-1 text-xs sm:text-[13px] font-semibold text-[#52655a]">
+              {message || statusHint}
+            </p>
+          </div>
+
+          <div className="relative z-10 mt-4">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#e6f3ef]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#2f7d5b] to-[#38bdf8] transition-all duration-300 ease-out"
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          THEME 3: BOTANICAL MINIMAL RING (วงแหวนใบไม้เซจมินิมอล)
+          ======================================================== */}
+      {currentTheme === 'botanical' && (
+        <div className="relative w-full max-w-md overflow-hidden rounded-[2rem] border border-[#d6e4da] bg-white p-6 sm:p-8 text-center shadow-[0_20px_50px_rgba(28,52,43,0.09)]">
+          <div className="relative mx-auto grid h-28 w-28 place-items-center">
+            <svg viewBox="0 0 116 116" className="h-28 w-28 -rotate-90" aria-hidden="true">
+              <circle cx="58" cy="58" r={botanicalRadius} fill="none" stroke="#e6efe9" strokeWidth="7" />
+              <circle
+                cx="58"
+                cy="58"
+                r={botanicalRadius}
+                fill="none"
+                stroke="#2f7d5b"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeDasharray={botanicalCircumference}
+                strokeDashoffset={botanicalOffset}
+                style={{ transition: 'stroke-dashoffset 260ms ease-out' }}
+              />
+            </svg>
+            <div className="absolute inset-0 grid place-items-center">
+              <AppLogo className="h-12 w-12 rounded-xl object-contain" />
+            </div>
+          </div>
+
+          <div className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#d6e4da] bg-[#f4faf6] px-3 py-1 text-xs font-black font-mono text-[#1f5c42]">
+            {percent}%
+          </div>
+          <h2 className="mt-3 font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#1c342b]">
+            {title}
+          </h2>
+          <p className="mt-1 text-xs sm:text-[13px] font-medium text-[#52655a]">
+            {message || statusHint}
+          </p>
+        </div>
+      )}
+
+      {/* ========================================================
+          THEME 4: ULTRA-LITE INSTANT (แถบโหลดไวพิเศษ ประหยัดพลังงานสูงสุด)
+          ======================================================== */}
+      {currentTheme === 'ultra-lite' && (
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-lg">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <AppLogo className="h-7 w-7 shrink-0 rounded-lg object-contain" />
+              <div className="min-w-0">
+                <div className="truncate font-display text-sm font-extrabold text-slate-900">{title}</div>
+                <div className="truncate text-xs text-slate-500">{message || statusHint}</div>
+              </div>
+            </div>
+            <span className="shrink-0 font-mono text-xs font-bold text-emerald-700">{percent}%</span>
+          </div>
+          <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-200"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
@@ -938,41 +1425,84 @@ export function NexusAuroraLoader({
   title,
   variant = 'panel',
   theme,
+  isPreview = false,
+  onDismissPreview,
 }: NexusAuroraLoaderProps) {
-  const resolvedTheme = theme || SYSTEM_LOADER_THEME;
+  const activePreferredTheme = useActiveLoaderTheme();
+  const resolvedTheme: LoaderTheme = theme || activePreferredTheme || SYSTEM_LOADER_THEME;
+
+  useEffect(() => {
+    if (!isPreview || !onDismissPreview) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onDismissPreview();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPreview, onDismissPreview]);
 
   if (variant === 'page') {
-    if (resolvedTheme === 'school') {
+    const isLightSystemTheme =
+      resolvedTheme === 'santa' ||
+      resolvedTheme === 'school' ||
+      resolvedTheme === 'paper-plane' ||
+      resolvedTheme === 'botanical' ||
+      resolvedTheme === 'ultra-lite';
+
+    if (isLightSystemTheme) {
+      const pageBgClass =
+        resolvedTheme === 'santa'
+          ? 'bg-gradient-to-b from-[#e8f2fa] via-[#f5f8fc] to-[#f3f0e8]'
+          : resolvedTheme === 'paper-plane'
+            ? 'bg-gradient-to-b from-[#e8f5f1] via-[#f6faf8] to-[#f2f1eb]'
+            : 'bg-gradient-to-b from-[#edf6f0] via-[#f6f7f3] to-[#f1eee5]';
+
       return (
-        <main className="fixed inset-0 z-[100] flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-b from-[#edf6f0] via-[#f6f7f3] to-[#f1eee5] px-4 py-8 select-none">
-          {/* Warm Morning Sage & Sunbeam Ambient Atmosphere */}
+        <main
+          className={`fixed inset-0 z-[100] flex min-h-screen items-center justify-center overflow-hidden ${pageBgClass} px-4 py-8 select-none`}
+          onClick={isPreview && onDismissPreview ? onDismissPreview : undefined}
+        >
+          {/* Soft Pure-Gradient Ambient Atmosphere (Zero blur filters) */}
           <div
             className="pointer-events-none absolute inset-0"
             style={{
-              background: `
-                radial-gradient(circle at 18% 16%, rgba(246, 196, 86, 0.22), transparent 44%),
-                radial-gradient(circle at 84% 82%, rgba(47, 125, 91, 0.14), transparent 48%),
-                radial-gradient(circle at 50% 48%, rgba(230, 244, 236, 0.55), transparent 60%)
-              `,
+              background:
+                resolvedTheme === 'santa'
+                  ? `
+                    radial-gradient(circle at 18% 16%, rgba(125, 211, 252, 0.24), transparent 45%),
+                    radial-gradient(circle at 84% 82%, rgba(251, 191, 36, 0.16), transparent 48%)
+                  `
+                  : `
+                    radial-gradient(circle at 18% 16%, rgba(246, 196, 86, 0.20), transparent 44%),
+                    radial-gradient(circle at 84% 82%, rgba(47, 125, 91, 0.13), transparent 48%)
+                  `,
             }}
           />
 
-          {/* Subtle Botanical Dot Mesh */}
-          <div
-            className="pointer-events-none absolute inset-0 opacity-[0.22]"
-            style={{
-              backgroundImage: 'radial-gradient(circle, rgba(28, 52, 43, 0.22) 0.8px, transparent 0.9px)',
-              backgroundSize: '28px 28px',
-            }}
-          />
+          <div onClick={(event) => event.stopPropagation()} className="relative z-10 w-full">
+            <NexusAuroraVisual message={message} title={title} theme={resolvedTheme} isPreview={isPreview} />
+          </div>
 
-          <NexusAuroraVisual message={message} title={title} theme={resolvedTheme} />
+          {isPreview && onDismissPreview ? (
+            <button
+              type="button"
+              onClick={onDismissPreview}
+              className="fixed top-4 right-4 z-[110] inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white/95 px-4 py-2 text-xs font-bold text-slate-700 shadow-md hover:bg-slate-50"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              ปิดตัวอย่าง (Esc)
+            </button>
+          ) : null}
         </main>
       );
     }
 
     return (
-      <main className="fixed inset-0 z-[100] flex min-h-screen items-center justify-center bg-[#070b14] overflow-hidden px-4 py-8 select-none">
+      <main
+        className="fixed inset-0 z-[100] flex min-h-screen items-center justify-center bg-[#070b14] overflow-hidden px-4 py-8 select-none"
+        onClick={isPreview && onDismissPreview ? onDismissPreview : undefined}
+      >
         {/* Ambient Cosmic Atmosphere - Zero GPU Overhead */}
         <div
           className="absolute inset-0 pointer-events-none"
@@ -994,7 +1524,20 @@ export function NexusAuroraLoader({
           }}
         />
 
-        <NexusAuroraVisual message={message} title={title} theme={resolvedTheme} />
+        <div onClick={(event) => event.stopPropagation()} className="relative z-10 w-full">
+          <NexusAuroraVisual message={message} title={title} theme={resolvedTheme} isPreview={isPreview} />
+        </div>
+
+        {isPreview && onDismissPreview ? (
+          <button
+            type="button"
+            onClick={onDismissPreview}
+            className="fixed top-4 right-4 z-[110] inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-slate-900/90 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-slate-800"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            ปิดตัวอย่าง (Esc)
+          </button>
+        ) : null}
       </main>
     );
   }
