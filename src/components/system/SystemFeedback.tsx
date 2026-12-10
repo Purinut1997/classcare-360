@@ -69,6 +69,7 @@ interface NetworkFeedbackDetail {
   id: number;
   method: string;
   ok?: boolean;
+  silent?: boolean;
   status?: number;
   statusText?: string;
 }
@@ -193,11 +194,20 @@ export function installSystemNetworkFeedback() {
       const response = await originalFetch(input, init);
       if (isMutation) {
         let statusText = response.statusText;
+        let suppressSchemaFallbackError = false;
         if (!response.ok) {
           try {
             const clone = response.clone();
             const json = await clone.json();
             const raw = json?.message || json?.error || json?.error_description || json?.details || json?.hint || response.statusText || `HTTP ${response.status}`;
+            const rawCode = String(json?.code || '');
+            const rawStr = String(raw || '');
+            suppressSchemaFallbackError =
+              (url.includes('/rest/v1/rpc/generate_weighted_duty_range')
+                && (response.status === 404 || rawCode === 'PGRST202' || /generate_weighted_duty_range/i.test(rawStr)))
+              || (url.includes('/rest/v1/duty_tasks')
+                && response.status === 400
+                && (rawCode === 'PGRST204' || /workload_weight/i.test(rawStr)));
             statusText = translateDatabaseError(raw);
           } catch {
             statusText = translateDatabaseError(response.statusText);
@@ -211,6 +221,7 @@ export function installSystemNetworkFeedback() {
             id,
             method,
             ok: response.ok,
+            silent: suppressSchemaFallbackError,
             status: response.status,
             statusText,
           },
@@ -626,6 +637,7 @@ export function SystemFeedbackProvider({ children }: { children: ReactNode }) {
       }
       if (operationId) endOperation(operationId);
       networkOperationMap.delete(detail.id);
+      if (detail.silent) return;
 
       const details: FeedbackDetail[] = [
         { label: 'รายการ', value: detail.action },

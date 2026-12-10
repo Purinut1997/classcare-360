@@ -430,6 +430,8 @@ export function ClassroomOperationsPage({
   );
   const loadedAssignmentRangesRef = useRef<Set<string>>(new Set());
   const loadedTodayClassroomRef = useRef<string | null>(null);
+  const hasWorkloadWeightColumnRef = useRef<boolean | null>(null);
+  const hasWeightedDutyRpcRef = useRef<boolean | null>(null);
   const classroomIdRef = useRef(classroomId);
   useEffect(() => {
     classroomIdRef.current = classroomId;
@@ -575,17 +577,29 @@ export function ClassroomOperationsPage({
     const client = supabase;
 
     const loadTasksWithFallback = async () => {
-      const withWeight = await client
-        .from("duty_tasks")
-        .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order,workload_weight")
-        .eq("workspace_id", workspaceId)
-        .order("sort_order");
-      if (withWeight.error && /workload_weight|42703/i.test(`${withWeight.error.code || ""} ${withWeight.error.message || ""}`)) {
+      if (hasWorkloadWeightColumnRef.current === false) {
         return client
           .from("duty_tasks")
           .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
           .eq("workspace_id", workspaceId)
           .order("sort_order");
+      }
+      const withWeight = await client
+        .from("duty_tasks")
+        .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order,workload_weight")
+        .eq("workspace_id", workspaceId)
+        .order("sort_order");
+      if (withWeight.error && /workload_weight|42703|PGRST204/i.test(`${withWeight.error.code || ""} ${withWeight.error.message || ""}`)) {
+        hasWorkloadWeightColumnRef.current = false;
+        hasWeightedDutyRpcRef.current = false;
+        return client
+          .from("duty_tasks")
+          .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
+          .eq("workspace_id", workspaceId)
+          .order("sort_order");
+      }
+      if (!withWeight.error) {
+        hasWorkloadWeightColumnRef.current = true;
       }
       return withWeight;
     };
@@ -1153,26 +1167,39 @@ export function ClassroomOperationsPage({
       taskWeightsPayload[t.id] = getEffectiveTaskWeight(t, weightOverrides);
     });
 
-    // Try atomic v2 RPC first (balanced across entire date range in one pass)
-    const v2Res = await client.rpc("generate_weighted_duty_range", {
-      included_student_ids: eligibleStudents.map((s) => s.id),
-      target_classroom_id: classroomId,
-      target_end_date: range.end,
-      target_scope: dutyGenerationScope,
-      target_start_date: range.start,
-      target_workspace_id: workspaceId,
-      task_weight_overrides: taskWeightsPayload,
-    });
-
     let totalAssignments = 0;
     let totalSchoolDays = 0;
     let failedError: string | null = null;
+    let useClientFallback =
+      hasWeightedDutyRpcRef.current === false || hasWorkloadWeightColumnRef.current === false;
+    let v2Error: { code?: string; message?: string } | null = null;
 
-    if (!v2Res.error) {
-      const result = (v2Res.data || {}) as { assignments?: number; school_days?: number };
-      totalAssignments = result.assignments || 0;
-      totalSchoolDays = result.school_days || 0;
-    } else if (/generate_weighted_duty_range|PGRST202|42883/i.test(`${v2Res.error.code || ""} ${v2Res.error.message || ""}`)) {
+    if (!useClientFallback) {
+      // Try atomic v2 RPC first (balanced across entire date range in one pass)
+      const v2Res = await client.rpc("generate_weighted_duty_range", {
+        included_student_ids: eligibleStudents.map((s) => s.id),
+        target_classroom_id: classroomId,
+        target_end_date: range.end,
+        target_scope: dutyGenerationScope,
+        target_start_date: range.start,
+        target_workspace_id: workspaceId,
+        task_weight_overrides: taskWeightsPayload,
+      });
+
+      if (!v2Res.error) {
+        hasWeightedDutyRpcRef.current = true;
+        const result = (v2Res.data || {}) as { assignments?: number; school_days?: number };
+        totalAssignments = result.assignments || 0;
+        totalSchoolDays = result.school_days || 0;
+      } else if (/generate_weighted_duty_range|PGRST202|42883/i.test(`${v2Res.error.code || ""} ${v2Res.error.message || ""}`)) {
+        hasWeightedDutyRpcRef.current = false;
+        useClientFallback = true;
+      } else {
+        v2Error = v2Res.error;
+      }
+    }
+
+    if (useClientFallback) {
       // Expand-only zero-downtime fallback when 0109 migration has not been applied on remote DB yet
       const taskIds = Array.from(classroomTaskIds);
       const priorStart = addDays(range.start, -30);
@@ -1307,8 +1334,8 @@ export function ClassroomOperationsPage({
           }
         }
       }
-    } else {
-      failedError = `สุ่มจัดเวรไม่สำเร็จ: ${v2Res.error.message}`;
+    } else if (v2Error) {
+      failedError = `สุ่มจัดเวรไม่สำเร็จ: ${v2Error.message || "เกิดข้อผิดพลาด"}`;
     }
 
     if (failedError) {
@@ -1815,9 +1842,17 @@ export function ClassroomOperationsPage({
             .single();
     };
 
-    let result = await runSaveWithWeight(true);
-    if (result.error && /workload_weight|42703/i.test(`${result.error.code || ""} ${result.error.message || ""}`)) {
+    let result = await runSaveWithWeight(hasWorkloadWeightColumnRef.current !== false);
+    if (
+      hasWorkloadWeightColumnRef.current !== false &&
+      result.error &&
+      /workload_weight|42703|PGRST204/i.test(`${result.error.code || ""} ${result.error.message || ""}`)
+    ) {
+      hasWorkloadWeightColumnRef.current = false;
+      hasWeightedDutyRpcRef.current = false;
       result = await runSaveWithWeight(false);
+    } else if (!result.error && hasWorkloadWeightColumnRef.current === null) {
+      hasWorkloadWeightColumnRef.current = true;
     }
 
     if (result.error) {
@@ -3145,7 +3180,7 @@ function DutyGenerationDialog({
   }, [activeTasks, includedStudents, range.end, range.start]);
 
   return (
-    <div aria-labelledby="duty-generator-title" aria-modal="true" className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto bg-slate-950/65 p-4 backdrop-blur-md" role="dialog">
+    <div aria-labelledby="duty-generator-title" aria-modal="true" className="fixed inset-0 z-[80] flex justify-center overflow-y-auto bg-slate-950/65 p-3 backdrop-blur-md sm:p-5" role="dialog">
       <div className="my-auto w-full max-w-4xl overflow-visible rounded-[28px] border border-white/15 bg-white shadow-2xl dark:bg-[#171a16]">
         <div className="flex items-start justify-between gap-5 rounded-t-[28px] border-b border-slate-200 bg-gradient-to-br from-slate-950 to-slate-900 p-5 text-white sm:p-7">
           <div>
