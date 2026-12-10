@@ -1,4 +1,4 @@
-import { getBangkokDate } from './date';
+import { formatThaiShortDate, getBangkokDate } from './date';
 import { formatViolationEventLabel } from './onlineExamSecurity';
 import { parseThaiDateRangeIntent, type AiAssistantScope } from './aiAssistantScope';
 import type { AtRiskStudentSummary } from './schoolContextService';
@@ -680,7 +680,7 @@ export async function buildTargetedQueryContext(params: {
         });
 
         const block: string[] = [
-          `--- [สรุปการเช็กชื่อช่วง ${dateRange.label} (${dateRange.startDate} ถึง ${dateRange.endDate})] ---`,
+          `--- [สรุปการเช็กชื่อช่วง ${dateRange.label} (${formatThaiShortDate(dateRange.startDate)} ถึง ${formatThaiShortDate(dateRange.endDate)})] ---`,
           `• เช็กชื่อแล้ว ${checkedRoomIds.size}/${authorizedClassrooms.length} ห้อง (${scopedRecs.length} รายการ: มา ${present}, ขาด ${absent}, ลา ${leave}, สาย ${late})`,
         ];
         if (uncheckedRooms.length > 0 && dateRange.startDate === dateRange.endDate) {
@@ -694,7 +694,7 @@ export async function buildTargetedQueryContext(params: {
         sections.push(block.join('\n'));
       } else {
         sections.push(
-          `--- [สรุปการเช็กชื่อช่วง ${dateRange.label}] ---\n• ยังไม่มีบันทึกการเช็กชื่อในช่วง ${dateRange.startDate} ถึง ${dateRange.endDate} ในห้องเรียนที่รับผิดชอบ`,
+          `--- [สรุปการเช็กชื่อช่วง ${dateRange.label}] ---\n• ยังไม่มีบันทึกการเช็กชื่อในช่วง ${formatThaiShortDate(dateRange.startDate)} ถึง ${formatThaiShortDate(dateRange.endDate)} ในห้องเรียนที่รับผิดชอบ`,
         );
       }
     } catch {

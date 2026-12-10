@@ -2383,7 +2383,12 @@ export function SavingsPage({ session }: SavingsPageProps) {
                         <input required type="number" min="0" max="9999999999.99" step="0.01" value={correctionForm.amount} onChange={(event) => setCorrectionForm((current) => ({ ...current, amount: event.target.value }))} className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold" />
                       </label>
                       <label className="grid gap-1 text-xs font-bold text-slate-700">วันที่ทำรายการ
-                        <input required disabled={Number(correctionForm.amount) === 0} type="date" value={correctionForm.date} onChange={(event) => setCorrectionForm((current) => ({ ...current, date: event.target.value }))} className="h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold disabled:bg-slate-100 disabled:text-slate-500" />
+                        <ThaiDatePicker
+                          disabled={Number(correctionForm.amount) === 0}
+                          value={correctionForm.date}
+                          onValueChange={(value) => setCorrectionForm((current) => ({ ...current, date: value }))}
+                          className="h-10 px-3 text-sm font-semibold"
+                        />
                       </label>
                     </div>
                   </>

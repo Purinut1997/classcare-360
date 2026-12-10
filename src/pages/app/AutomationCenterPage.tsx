@@ -9,8 +9,10 @@ import {
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
 
 import { useSystemFeedback } from '../../components/system/SystemFeedback';
+import { ThaiDatePicker } from '../../components/shared/ThaiDatePicker';
 import { NexusAuroraInline } from '../../components/system/NexusAuroraLoader';
 import { isDemoSession } from '../../lib/auth';
+import { formatThaiShortDate } from '../../lib/date';
 import { hasWorkspaceCapability } from '../../lib/roles';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import type { AppSessionContext } from '../../types/core';
@@ -55,7 +57,7 @@ const triggerBadgeColor: Record<string, { bg: string; text: string; border: stri
 
 function getRuleThresholdDisplay(rule: RuleRow): string {
   if (rule.trigger_type === 'home_visit_incomplete') {
-    return rule.config?.deadline ? `ส่งภายใน ${String(rule.config.deadline)}` : 'ยังไม่ได้กำหนดวันสิ้นสุด';
+    return rule.config?.deadline ? `ส่งภายใน ${formatThaiShortDate(String(rule.config.deadline))}` : 'ยังไม่ได้กำหนดวันสิ้นสุด';
   }
   if (rule.trigger_type === 'attendance_today') {
     return 'บันทึกขาดเรียนในวันปัจจุบัน';
@@ -227,7 +229,7 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
       setIsSavingRule(false);
       if (error) feedback.error({ title: 'บันทึกกำหนดส่งไม่สำเร็จ', message: error.message });
       else {
-        feedback.success({ title: 'บันทึกสำเร็จ', message: `กำหนดส่งแบบเยี่ยมบ้าน: ${editDeadline || 'ไม่ระบุ'}` });
+        feedback.success({ title: 'บันทึกสำเร็จ', message: `กำหนดส่งแบบเยี่ยมบ้าน: ${editDeadline ? formatThaiShortDate(editDeadline) : 'ไม่ระบุ'}` });
         setEditingRule(null);
         await load();
       }
@@ -887,12 +889,11 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
 
               {editingRule.trigger_type === 'home_visit_incomplete' ? (
                 <div className="form-field-group">
-                  <label>กำหนดวันสิ้นสุดการส่งแบบเยี่ยมบ้าน (YYYY-MM-DD)</label>
-                  <input
-                    type="date"
-                    className="modal-input"
+                  <label>กำหนดวันสิ้นสุดการส่งแบบเยี่ยมบ้าน</label>
+                  <ThaiDatePicker
+                    className="h-10 px-3 text-sm"
+                    onValueChange={setEditDeadline}
                     value={editDeadline}
-                    onChange={(e) => setEditDeadline(e.target.value)}
                   />
                   <small className="field-hint">หากเลยวันที่นี้แล้วนักเรียนยังไม่มีบันทึกเยี่ยมบ้าน ระบบจะเตือนทันที</small>
                 </div>
@@ -940,7 +941,7 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
                 <span className="preview-tag">ตัวอย่างเงื่อนไข</span>
                 <p>
                   {editingRule.trigger_type === 'home_visit_incomplete'
-                    ? `ระบบจะแจ้งเตือนนักเรียนที่ยังไม่ได้ส่งแบบเยี่ยมบ้านเมื่อเลยกำหนด ${editDeadline || '(ยังไม่ได้ระบุวัน)'}`
+                    ? `ระบบจะแจ้งเตือนนักเรียนที่ยังไม่ได้ส่งแบบเยี่ยมบ้านเมื่อเลยกำหนด ${editDeadline ? formatThaiShortDate(editDeadline) : '(ยังไม่ได้ระบุวัน)'}`
                     : `ระบบจะตรวจจับนักเรียนที่มีค่าเข้าเกณฑ์ ${editThreshold} ภายในช่วงเวลาย้อนหลัง ${editWindowDays} วัน`}
                 </p>
               </div>

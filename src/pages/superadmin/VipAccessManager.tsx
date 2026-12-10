@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { ThaiDatePicker } from '../../components/shared/ThaiDatePicker';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 
 interface VipCodeRow {
@@ -478,10 +479,9 @@ export function VipAccessManager() {
             </div>
             <label className="mt-2 grid gap-1 text-xs font-black text-slate-700">
               วันหมดอายุโค้ด
-              <input
-                className="nexus-field h-10 px-3 text-xs"
-                onChange={(event) => setForm((current) => ({ ...current, expiresAt: event.target.value }))}
-                type="date"
+              <ThaiDatePicker
+                className="h-10 px-3 text-xs"
+                onValueChange={(value) => setForm((current) => ({ ...current, expiresAt: value }))}
                 value={form.expiresAt}
               />
             </label>

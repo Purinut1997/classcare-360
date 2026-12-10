@@ -1,4 +1,5 @@
 import { useLocalDraft } from '../../hooks/useLocalDraft';
+import { formatThaiShortDate } from '../../lib/date';
 import { DraftRecoveryNotice } from '../../components/shared/DraftRecoveryNotice';
 import { type FormEvent, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -4063,7 +4064,7 @@ export function ScoresPage({ session }: ScoresPageProps) {
                         {selectedAssessment.status === 'published' ? 'เผยแพร่แล้ว' : 'ฉบับร่าง (Draft)'}
                       </span>
                       <span className="text-xs font-bold text-slate-400">
-                        วันที่: {selectedAssessment.assessment_date}
+                        วันที่: {formatThaiShortDate(selectedAssessment.assessment_date)}
                       </span>
                     </div>
                     <h2 className="mt-2 text-xl font-black text-slate-950 sm:text-2xl">

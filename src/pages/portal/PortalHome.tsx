@@ -21,6 +21,7 @@ import {
 
 import { AppLogo } from '../../components/brand/AppLogo';
 import { BotanicalCardSprig, BotanicalCornerWatermark, BotanicalEmptyState } from '../../components/shared/BotanicalDecor';
+import { ThaiDatePicker } from '../../components/shared/ThaiDatePicker';
 import { isDemoSession } from '../../lib/auth';
 import { getBangkokDate } from '../../lib/date';
 import { computeAttendanceStreaksAndRates } from '../../lib/studentIntelligence';
@@ -316,9 +317,10 @@ function computeGradeLabel(percent: number): string {
 
 function formatDate(value: string) {
   try {
-    return new Intl.DateTimeFormat('th-TH', {
+    return new Intl.DateTimeFormat('th-TH-u-ca-buddhist', {
       dateStyle: 'medium',
-    }).format(new Date(value.length === 10 ? `${value}T12:00:00` : value));
+      timeZone: 'Asia/Bangkok',
+    }).format(new Date(value.length === 10 ? `${value}T12:00:00+07:00` : value));
   } catch {
     return value;
   }
@@ -1061,29 +1063,25 @@ export function PortalHome({ portalRole, session }: PortalHomeProps) {
                       </label>
                       <label className="block">
                         <span className="text-xs font-bold text-[#5B6A5F]">ตั้งแต่วันที่</span>
-                        <input
-                          type="date"
+                        <ThaiDatePicker
                           value={leaveForm.startDate}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             setLeaveForm((p) => ({
                               ...p,
-                              startDate: e.target.value,
-                              endDate: e.target.value > p.endDate ? e.target.value : p.endDate,
+                              startDate: val,
+                              endDate: val > p.endDate ? val : p.endDate,
                             }))
                           }
-                          className="nexus-field mt-1"
-                          required
+                          className="mt-1 h-11 px-3"
                         />
                       </label>
                       <label className="block">
                         <span className="text-xs font-bold text-[#5B6A5F]">ถึงวันที่</span>
-                        <input
-                          type="date"
+                        <ThaiDatePicker
                           value={leaveForm.endDate}
                           min={leaveForm.startDate}
-                          onChange={(e) => setLeaveForm((p) => ({ ...p, endDate: e.target.value }))}
-                          className="nexus-field mt-1"
-                          required
+                          onValueChange={(val) => setLeaveForm((p) => ({ ...p, endDate: val }))}
+                          className="mt-1 h-11 px-3"
                         />
                       </label>
                       <div className="flex items-end">

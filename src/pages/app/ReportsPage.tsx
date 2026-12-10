@@ -4111,7 +4111,7 @@ function TeacherReportsPage({ session }: ReportsPageProps) {
         documentCode: buildOfficialDocumentCode('CC-ATT', dateFrom, selectedClassroom?.name),
         rows: lines,
         sheetName: 'สรุปเวลาเรียน',
-        subtitle: `${periodLabel} (${dateFrom} ถึง ${dateTo})`,
+        subtitle: `${periodLabel} (${formatThaiOfficialShortDate(dateFrom)} ถึง ${formatThaiOfficialShortDate(dateTo)})`,
         title: `รายงานเวลาเรียน ชั้น ${selectedClassroom?.name || '-'}`,
       });
     } else if (reportView === 'savings') {
@@ -4184,7 +4184,7 @@ function TeacherReportsPage({ session }: ReportsPageProps) {
         documentCode: buildOfficialDocumentCode('CC-SAV', dateFrom, selectedClassroom?.name),
         rows: lines,
         sheetName: 'เงินออมนักเรียน',
-        subtitle: `${periodLabel} (${dateFrom} ถึง ${dateTo})`,
+        subtitle: `${periodLabel} (${formatThaiOfficialShortDate(dateFrom)} ถึง ${formatThaiOfficialShortDate(dateTo)})`,
         title: `รายงานการออมเงินนักเรียน ชั้น ${selectedClassroom?.name || '-'}`,
       });
     } else if (reportView === 'scores') {
@@ -4730,8 +4730,8 @@ function TeacherReportsPage({ session }: ReportsPageProps) {
                   onChange={(event) => setSelectedTerm(event.target.value as TermKey)}
                   value={selectedTerm}
                 >
-                  <option value="term1">ภาคเรียนที่ 1 ({termRanges.term1.start} ถึง {termRanges.term1.end})</option>
-                  <option value="term2">ภาคเรียนที่ 2 ({termRanges.term2.start} ถึง {termRanges.term2.end})</option>
+                  <option value="term1">ภาคเรียนที่ 1 ({formatThaiOfficialShortDate(termRanges.term1.start)} ถึง {formatThaiOfficialShortDate(termRanges.term1.end)})</option>
+                  <option value="term2">ภาคเรียนที่ 2 ({formatThaiOfficialShortDate(termRanges.term2.start)} ถึง {formatThaiOfficialShortDate(termRanges.term2.end)})</option>
                 </select>
               </label>
             ) : (

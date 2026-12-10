@@ -1,6 +1,7 @@
 import { forwardRef, useMemo } from 'react';
 import QRCode from 'qrcode';
 import type { AnswerSheetConfig, AnswerSheetThemeColor } from '../../types/omr';
+import { formatThaiShortDate } from '../../lib/date';
 import { CHOICE_KEYS_ABCD, getChoiceLabel } from '../../lib/omrEngine';
 import { getUnifiedSheetGeometry } from '../../lib/omrGeometry';
 import { buildOmrQrPayload } from '../../lib/omrSheetIdentity';
@@ -277,7 +278,7 @@ function SingleAnswerSheetSvg({
             fill="#334155"
           >
             ชั้น/ห้อง .................. เลขที่ ........... วันที่{' '}
-            {isBlank ? '....../....../......' : config.examDate || '..../..../....'}
+            {isBlank ? '....../....../......' : formatThaiShortDate(config.examDate, '..../..../....')}
           </text>
           {!isHalf && (
             <text

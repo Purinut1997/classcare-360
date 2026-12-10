@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   AlertCircle,
@@ -35,13 +35,18 @@ import QRCode from "qrcode";
 import { ThaiDatePicker } from "../../components/shared/ThaiDatePicker";
 import { StudentAssignModal } from "../../components/duty/StudentAssignModal";
 import { DailyInspectionModal } from "../../components/duty/DailyInspectionModal";
-import { DutyPosterModal } from "../../components/duty/DutyPosterModal";
-import { DutyScheduleView } from "../../components/duty/DutyScheduleView";
-import { buildClassroomPosterHtml } from "../../lib/dutyPosterReport";
+import { DutyPosterModal, type DutyPrintRequest } from "../../components/duty/DutyPosterModal";
+import { DutyScheduleView, type DutyScheduleViewMode } from "../../components/duty/DutyScheduleView";
+import {
+  buildClassroomPosterHtml,
+  buildMonthCalendarWeeks,
+  buildMonthlyDutyPosterHtml,
+  buildMonthlyOfficialDutyHtml,
+} from "../../lib/dutyPosterReport";
 import { DUTY_STATUS_CONFIG } from "../../types/duty";
 
 import { writeAuditLog } from "../../lib/auditLog";
-import { getBangkokDate } from "../../lib/date";
+import { formatThaiMonthYear, formatThaiShortDate, getBangkokDate } from "../../lib/date";
 import {
   buildOfficialDocumentCode,
   buildOfficialFooterHtml,
@@ -56,7 +61,7 @@ import { isSupabaseReady, supabase } from "../../lib/supabaseClient";
 import { getTeacherClassroomScope } from "../../lib/teacherClassrooms";
 import type { AppSessionContext } from "../../types/core";
 
-type TabKey = "duty" | "inspection" | "tasks" | "locks" | "rollover" | "archive" | "parent-qr";
+type TabKey = "duty" | "tasks" | "locks" | "rollover" | "archive" | "parent-qr";
 type DutyStatus =
   "assigned" | "completed" | "missed" | "excused" | "substituted";
 type DutyGenerationScope = "day" | "month" | "term";
@@ -314,9 +319,11 @@ export function ClassroomOperationsPage({
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [designerOpen, setDesignerOpen] = useState(false);
+  const [taskDeleteCandidate, setTaskDeleteCandidate] = useState<DutyTask | null>(null);
   const [selectedDutyDate, setSelectedDutyDate] = useState(getBangkokDate());
-  const [printDialogOpen, setPrintDialogOpen] = useState(false);
-  const [printWeekStart, setPrintWeekStart] = useState(weekStart);
+  const [scheduleViewMode, setScheduleViewMode] = useState<DutyScheduleViewMode>("matrix");
+  const [selectedMonth, setSelectedMonth] = useState(() => getBangkokDate().slice(0, 7));
+  const [posterDefaultScope, setPosterDefaultScope] = useState<"week" | "month">("week");
   const [dutyGeneratorOpen, setDutyGeneratorOpen] = useState(false);
   const [assignModalState, setAssignModalState] = useState<{
     currentAssignment?: DutyAssignment | null;
@@ -374,6 +381,10 @@ export function ClassroomOperationsPage({
     () => new Set(classroomTasks.map((task) => task.id)),
     [classroomTasks],
   );
+  const selectedMonthBounds = useMemo(
+    () => buildMonthCalendarWeeks(selectedMonth, false),
+    [selectedMonth],
+  );
   const roomAssignments = useMemo(
     () =>
       assignments.filter(
@@ -384,6 +395,26 @@ export function ClassroomOperationsPage({
       ),
     [assignments, classroomTaskIds, weekStart],
   );
+  const monthAssignments = useMemo(
+    () =>
+      assignments.filter(
+        (item) =>
+          classroomTaskIds.has(item.duty_task_id) &&
+          item.duty_date >= selectedMonthBounds.monthStart &&
+          item.duty_date <= selectedMonthBounds.monthEnd,
+      ),
+    [assignments, classroomTaskIds, selectedMonthBounds.monthEnd, selectedMonthBounds.monthStart],
+  );
+  const classroomTaskIdsKey = useMemo(
+    () => Array.from(classroomTaskIds).sort().join(","),
+    [classroomTaskIds],
+  );
+  const loadedAssignmentRangesRef = useRef<Set<string>>(new Set());
+  const loadedTodayClassroomRef = useRef<string | null>(null);
+  const classroomIdRef = useRef(classroomId);
+  useEffect(() => {
+    classroomIdRef.current = classroomId;
+  }, [classroomId]);
   const displayedDutyDays = useMemo(() => {
     const configured = new Set(classroomTasks.flatMap((task) => task.active_weekdays));
     const values = dutyWeekdays.filter((day) => configured.has(day.value));
@@ -441,11 +472,11 @@ export function ClassroomOperationsPage({
     return totals;
   }, [behaviorPoints]);
 
-  async function loadOperationsData() {
-    if (!supabase || !session.workspace || !isUuid(session.workspace.id)) return;
+  const loadWorkspaceCore = useCallback(async () => {
+    if (!supabase || !session.workspace || !isUuid(session.workspace.id) || isDemo) return;
     setBusy(true);
     const workspaceId = session.workspace.id;
-    const [roomRes, studentRes, taskRes, assignRes, behaviorRes] = await Promise.all([
+    const [roomRes, studentRes, taskRes, behaviorRes] = await Promise.all([
       supabase
         .from("classrooms")
         .select("id,name,academic_year,status,homeroom_teacher_profile_id")
@@ -463,28 +494,18 @@ export function ClassroomOperationsPage({
         .eq("workspace_id", workspaceId)
         .order("sort_order"),
       supabase
-        .from("duty_assignments")
-        .select(
-          "id,duty_task_id,duty_date,student_id,substitute_student_id,status",
-        )
-        .eq("workspace_id", workspaceId)
-        .gte("duty_date", addDays(weekStart, -35))
-        .lte("duty_date", addDays(weekStart, 41))
-        .order("duty_date"),
-      supabase
         .from("behavior_records")
         .select("student_id,points")
         .eq("workspace_id", workspaceId)
         .eq("category", "งานเวรประจำชั้น"),
     ]);
 
-    const coreError = [roomRes, studentRes, taskRes, assignRes, behaviorRes].find((r) => r.error)?.error;
+    const coreError = [roomRes, studentRes, taskRes, behaviorRes].find((r) => r.error)?.error;
     if (coreError) setNotice(coreError.message);
     const roomRows = (roomRes.data || []) as Classroom[];
     setClassrooms(roomRows);
     setStudents((studentRes.data || []) as Student[]);
     setTasks((taskRes.data || []) as DutyTask[]);
-    setAssignments((assignRes.data || []) as DutyAssignment[]);
     setBehaviorPoints((behaviorRes.data || []) as BehaviorPoint[]);
 
     if (mode !== "duty") {
@@ -529,15 +550,19 @@ export function ClassroomOperationsPage({
       setTransitions((transitionRes.data || []) as YearTransition[]);
       setInvitations((inviteRes.data || []) as PortalInvite[]);
     }
+
+    const currentRoomId = classroomIdRef.current;
     const nextScope = getTeacherClassroomScope(session, roomRows);
     const initialRoom =
-      classroomId && roomRows.some((room) => room.id === classroomId)
-        ? classroomId
+      currentRoomId && roomRows.some((room) => room.id === currentRoomId)
+        ? currentRoomId
         : nextScope.defaultClassroomId ||
           roomRows.find((room) => room.status === "active")?.id ||
           roomRows[0]?.id ||
           "";
-    setClassroomId(initialRoom);
+    if (initialRoom !== currentRoomId) {
+      setClassroomId(initialRoom);
+    }
     setRolloverForm((current) => ({
       ...current,
       targetClassroomId:
@@ -548,11 +573,98 @@ export function ClassroomOperationsPage({
         "",
     }));
     setBusy(false);
-  }
+  }, [isDemo, mode, session]);
 
+  const ensureAssignmentRangeLoaded = useCallback(
+    async (rangeStart: string, rangeEnd: string, force = false): Promise<DutyAssignment[] | null> => {
+      if (!supabase || !session.workspace || !isUuid(session.workspace.id) || isDemo) return null;
+      if (!classroomId || !classroomTaskIdsKey) return [];
+
+      const workspaceId = session.workspace.id;
+      const cacheKey = `${workspaceId}:${classroomId}:${rangeStart}:${rangeEnd}:${classroomTaskIdsKey}`;
+      if (!force && loadedAssignmentRangesRef.current.has(cacheKey)) {
+        return null;
+      }
+
+      const taskIds = classroomTaskIdsKey.split(",").filter(Boolean);
+      if (!taskIds.length) return [];
+
+      const shouldIncludeToday =
+        loadedTodayClassroomRef.current !== `${classroomId}:${classroomTaskIdsKey}` &&
+        (todayDutyDate < rangeStart || todayDutyDate > rangeEnd);
+
+      const rangeQuery = supabase
+        .from("duty_assignments")
+        .select("id,duty_task_id,duty_date,student_id,substitute_student_id,status")
+        .eq("workspace_id", workspaceId)
+        .in("duty_task_id", taskIds)
+        .gte("duty_date", rangeStart)
+        .lte("duty_date", rangeEnd)
+        .order("duty_date")
+        .limit(5000);
+
+      const [rangeRes, todayRes] = await Promise.all([
+        rangeQuery,
+        shouldIncludeToday
+          ? supabase
+              .from("duty_assignments")
+              .select("id,duty_task_id,duty_date,student_id,substitute_student_id,status")
+              .eq("workspace_id", workspaceId)
+              .in("duty_task_id", taskIds)
+              .eq("duty_date", todayDutyDate)
+          : Promise.resolve(null),
+      ]);
+
+      if (rangeRes.error) {
+        setNotice(rangeRes.error.message);
+        return null;
+      }
+
+      loadedAssignmentRangesRef.current.add(cacheKey);
+      if (todayDutyDate >= rangeStart && todayDutyDate <= rangeEnd || (todayRes && !todayRes.error)) {
+        loadedTodayClassroomRef.current = `${classroomId}:${classroomTaskIdsKey}`;
+      }
+
+      const rows = (rangeRes.data || []) as DutyAssignment[];
+      const todayRows = todayRes && !todayRes.error ? ((todayRes.data || []) as DutyAssignment[]) : [];
+      const taskIdSet = new Set(taskIds);
+
+      setAssignments((current) => {
+        const preserved = current.filter((item) => {
+          if (!taskIdSet.has(item.duty_task_id)) return true;
+          if (item.duty_date >= rangeStart && item.duty_date <= rangeEnd) return false;
+          if (shouldIncludeToday && item.duty_date === todayDutyDate) return false;
+          return true;
+        });
+        return [...preserved, ...rows, ...todayRows];
+      });
+      return rows;
+    },
+    [classroomId, classroomTaskIdsKey, isDemo, session.workspace, todayDutyDate],
+  );
+
+  // Load workspace classrooms, students, and tasks ONCE per workspace/mode
   useEffect(() => {
-    void loadOperationsData();
-  }, [classroomId, session.workspace, weekStart]);
+    void loadWorkspaceCore();
+  }, [loadWorkspaceCore]);
+
+  // Load ONLY the active classroom's duty assignments for the visible week or month
+  useEffect(() => {
+    if (!classroomId || !classroomTaskIdsKey) return;
+    const rangeStart =
+      scheduleViewMode === "month" ? selectedMonthBounds.monthStart : addDays(weekStart, -7);
+    const rangeEnd =
+      scheduleViewMode === "month" ? selectedMonthBounds.monthEnd : addDays(weekStart, 13);
+    void ensureAssignmentRangeLoaded(rangeStart, rangeEnd);
+  }, [
+    classroomId,
+    classroomTaskIdsKey,
+    ensureAssignmentRangeLoaded,
+    scheduleViewMode,
+    selectedMonthBounds.monthEnd,
+    selectedMonthBounds.monthStart,
+    weekStart,
+  ]);
 
   useEffect(() => {
     setTab(
@@ -569,20 +681,22 @@ export function ClassroomOperationsPage({
   useEffect(() => setSelectedDutyDate(weekStart), [weekStart]);
 
   async function refreshOperations() {
+    loadedAssignmentRangesRef.current.clear();
+    loadedTodayClassroomRef.current = null;
     setBusy(true);
-    await loadOperationsData();
+    await loadWorkspaceCore();
+    const rangeStart =
+      scheduleViewMode === "month" ? selectedMonthBounds.monthStart : addDays(weekStart, -7);
+    const rangeEnd =
+      scheduleViewMode === "month" ? selectedMonthBounds.monthEnd : addDays(weekStart, 13);
+    await ensureAssignmentRangeLoaded(rangeStart, rangeEnd, true);
     setNotice("รีเฟรชข้อมูลเวรและกิจกรรมประจำห้องเรียบร้อยแล้ว");
     setBusy(false);
   }
 
-  function openPrintDialog() {
-    setPrintWeekStart(mondayOf(new Date(`${weekStart}T12:00:00`)));
-    setPrintDialogOpen(true);
-  }
-
-  async function printDutyReport() {
+  async function printDutyReport(targetWeekStart = weekStart) {
     if (!session.workspace || !classroomId) return;
-    const normalizedPrintWeek = mondayOf(new Date(`${printWeekStart}T12:00:00`));
+    const normalizedPrintWeek = mondayOf(new Date(`${targetWeekStart}T12:00:00`));
     const reportWindow = window.open("", "classcare-duty-report", "width=1200,height=820");
     if (!reportWindow) {
       setNotice("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วลองอีกครั้ง");
@@ -605,7 +719,7 @@ export function ClassroomOperationsPage({
         item.duty_date >= normalizedPrintWeek &&
         item.duty_date <= addDays(normalizedPrintWeek, 6),
     );
-    if (supabase && classroomTaskIds.size && isUuid(session.workspace.id)) {
+    if (supabase && classroomTaskIds.size && isUuid(session.workspace.id) && !isDemo) {
       setBusy(true);
       const result = await supabase
         .from("duty_assignments")
@@ -728,8 +842,77 @@ export function ClassroomOperationsPage({
       </main></body></html>`);
     reportWindow.document.close();
     reportWindow.focus();
-    setPrintDialogOpen(false);
     window.setTimeout(() => reportWindow.print(), 350);
+  }
+
+  async function printMonthlyReport(targetMonth: string, style: "poster" | "official") {
+    if (!session.workspace || !classroomId) return;
+    const reportWindow = window.open("", "classcare-duty-monthly", "width=1280,height=900");
+    if (!reportWindow) {
+      setNotice("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วลองอีกครั้ง");
+      return;
+    }
+    reportWindow.opener = null;
+    reportWindow.document.write('<!doctype html><html lang="th"><head><meta charset="utf-8"><title>กำลังเตรียมตารางเวรรายเดือน</title></head><body style="font-family:Tahoma,sans-serif;padding:32px;color:#0f172a">กำลังเตรียมเอกสารรายเดือน...</body></html>');
+    reportWindow.document.close();
+
+    const monthBounds = buildMonthCalendarWeeks(targetMonth, false);
+    let targetAssignments = assignments.filter(
+      (item) =>
+        classroomTaskIds.has(item.duty_task_id) &&
+        item.duty_date >= monthBounds.monthStart &&
+        item.duty_date <= monthBounds.monthEnd,
+    );
+
+    if (supabase && classroomTaskIds.size && isUuid(session.workspace.id) && !isDemo) {
+      setBusy(true);
+      const loaded = await ensureAssignmentRangeLoaded(monthBounds.monthStart, monthBounds.monthEnd, true);
+      setBusy(false);
+      if (loaded) {
+        targetAssignments = loaded;
+      }
+    }
+
+    const identity = loadSchoolReportIdentity(session.workspace?.id);
+    const classroom = classrooms.find((item) => item.id === classroomId);
+    const roomName = classroom?.name || session.workspace?.classroomName || "ประจำห้อง";
+    const schoolName =
+      identity.schoolName && identity.schoolName !== "โรงเรียนตัวอย่าง ClassCare"
+        ? identity.schoolName
+        : session.workspace?.schoolName || "โรงเรียน";
+    const teacherName = identity.teacherName || session.profile.displayName || "";
+    const academicYear = classroom?.academic_year || session.workspace?.academicYear || "";
+
+    const html =
+      style === "official"
+        ? buildMonthlyOfficialDutyHtml({
+            academicYear,
+            assignments: targetAssignments,
+            identity,
+            month: targetMonth,
+            roomName,
+            schoolName,
+            studentMap,
+            students: roomStudents,
+            taskAliasIds,
+            tasks: uniqueTasks,
+            teacherName,
+          })
+        : buildMonthlyDutyPosterHtml({
+            assignments: targetAssignments,
+            month: targetMonth,
+            roomName,
+            schoolName,
+            studentMap,
+            taskAliasIds,
+            tasks: uniqueTasks,
+            teacherName,
+          });
+
+    reportWindow.document.open();
+    reportWindow.document.write(html);
+    reportWindow.document.close();
+    reportWindow.focus();
   }
 
   function getDutyGenerationRange() {
@@ -783,15 +966,55 @@ export function ClassroomOperationsPage({
 
   async function generateDuty() {
     if (!canManageDuty) return;
-    if (!supabase || !session.workspace || !classroomId) return;
-    if (classroomTasks.filter((t) => t.is_active && t.rotation_strategy !== "manual").length === 0) {
+    if (!session.workspace || !classroomId) return;
+    let activeTasksList = classroomTasks.filter((t) => t.is_active && t.rotation_strategy !== "manual");
+    if (activeTasksList.length === 0) {
       await seedDefaultTasks(classroomId);
+      activeTasksList = uniqueTasks.filter((t) => t.is_active && t.rotation_strategy !== "manual");
     }
     const range = getDutyGenerationRange();
     if (!range.start || !range.end || range.end < range.start) {
       setNotice("ช่วงวันที่จัดเวรไม่ถูกต้อง กรุณาตรวจสอบวันเริ่มต้นและวันสิ้นสุด");
       return;
     }
+
+    if (!isSupabaseReady || !supabase || isDemo) {
+      setBusy(true);
+      const created: DutyAssignment[] = [];
+      let cur = range.start;
+      let studentCursor = 0;
+      const activePool = activeTasksList.length ? activeTasksList : uniqueTasks.filter((t) => t.is_active);
+      while (cur <= range.end && roomStudents.length > 0 && activePool.length > 0) {
+        const weekday = new Date(`${cur}T12:00:00`).getDay() || 7;
+        for (const task of activePool) {
+          if (!task.active_weekdays.includes(weekday)) continue;
+          for (let slot = 0; slot < (task.slots_per_day || 1); slot++) {
+            const student = roomStudents[studentCursor % roomStudents.length];
+            studentCursor += 1;
+            created.push({
+              duty_date: cur,
+              duty_task_id: task.id,
+              id: `demo-gen-${cur}-${task.id}-${slot}`,
+              status: "assigned",
+              student_id: student.id,
+              substitute_student_id: null,
+            });
+          }
+        }
+        cur = addDays(cur, 1);
+      }
+      setAssignments((current) => [
+        ...current.filter((item) => item.duty_date < range.start || item.duty_date > range.end || item.status !== "assigned"),
+        ...created,
+      ]);
+      setDutyGeneratorOpen(false);
+      setNotice(`จัดเวรตัวอย่างสำเร็จ ${created.length} รายการ`);
+      setWeekStart(startOfWeek(range.start));
+      setSelectedMonth(range.start.slice(0, 7));
+      setBusy(false);
+      return;
+    }
+
     setBusy(true);
     setNotice(null);
 
@@ -804,7 +1027,7 @@ export function ClassroomOperationsPage({
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       if (chunks.length > 1) {
-        setNotice(`กำลังสุ่มจัดเวร... ช่วงที่ ${i + 1}/${chunks.length} (${chunk.start} ถึง ${chunk.end})`);
+        setNotice(`กำลังสุ่มจัดเวร... ช่วงที่ ${i + 1}/${chunks.length} (${formatThaiShortDate(chunk.start)} ถึง ${formatThaiShortDate(chunk.end)})`);
       }
       const { data, error } = await supabase.rpc("generate_balanced_duty_range", {
         target_classroom_id: classroomId,
@@ -827,27 +1050,17 @@ export function ClassroomOperationsPage({
     if (failedError) {
       setNotice(failedError);
     } else {
-      const refreshed = await supabase
-        .from("duty_assignments")
-        .select("id,duty_task_id,duty_date,student_id,substitute_student_id,status")
-        .eq("workspace_id", session.workspace.id)
-        .gte("duty_date", range.start)
-        .lte("duty_date", range.end)
-        .order("duty_date")
-        .limit(5000);
-
-      if (refreshed.error) {
-        setNotice(`จัดเวรแล้ว แต่โหลดผลล่าสุดไม่สำเร็จ: ${refreshed.error.message}`);
+      loadedAssignmentRangesRef.current.clear();
+      const loaded = await ensureAssignmentRangeLoaded(range.start, range.end, true);
+      if (!loaded) {
+        setNotice(`จัดเวรสำเร็จ ${totalAssignments} รายการ (${totalSchoolDays} วันเรียน)`);
       } else {
-        const refreshedRows = (refreshed.data || []) as DutyAssignment[];
-        setAssignments((current) => [
-          ...current.filter((item) => item.duty_date < range.start || item.duty_date > range.end),
-          ...refreshedRows,
-        ]);
         setNotice(`จัดเวรสำเร็จ ${totalAssignments} รายการ ครอบคลุม ${totalSchoolDays} วันเรียน ระบบข้ามวันหยุดตามปฏิทินโรงเรียนแล้ว`);
       }
       setDutyGeneratorOpen(false);
-      await writeAuditLog(session, {
+      setWeekStart(startOfWeek(range.start));
+      setSelectedMonth(range.start.slice(0, 7));
+      void writeAuditLog(session, {
         action: "duty.range_generated",
         entityId: classroomId,
         entityTable: "duty_weeks",
@@ -855,7 +1068,6 @@ export function ClassroomOperationsPage({
         riskLevel: "normal",
         source: "classroom_operations",
       });
-      setWeekStart(startOfWeek(range.start));
     }
     setBusy(false);
   }
@@ -1004,6 +1216,7 @@ export function ClassroomOperationsPage({
     });
 
     const newAssignments: DutyAssignment[] = [];
+    const rpcPayloads: Array<{ duty_date: string; duty_task_id: string; student_id: string }> = [];
     for (let dayIndex = 0; dayIndex < 5; dayIndex++) {
       const targetDate = dayDates[dayIndex];
       const dayGroup = groups[dayIndex];
@@ -1028,12 +1241,10 @@ export function ClassroomOperationsPage({
                 substitute_student_id: null,
               });
             } else {
-              await supabase.rpc("set_manual_duty_assignment", {
-                target_classroom_id: classroomId,
-                target_date: targetDate,
-                target_student_id: student.id,
-                target_task_id: task.id,
-                target_workspace_id: session.workspace.id,
+              rpcPayloads.push({
+                duty_date: targetDate,
+                duty_task_id: task.id,
+                student_id: student.id,
               });
             }
           }
@@ -1047,62 +1258,85 @@ export function ClassroomOperationsPage({
         ...newAssignments,
       ]);
     } else {
-      const refreshed = await supabase
-        .from("duty_assignments")
-        .select("id,duty_task_id,duty_date,student_id,substitute_student_id,status")
-        .eq("workspace_id", session.workspace.id)
-        .gte("duty_date", weekStart)
-        .lte("duty_date", addDays(weekStart, 6))
-        .order("duty_date");
-
-      if (refreshed.data) {
-        setAssignments((current) => [
-          ...current.filter((item) => item.duty_date < weekStart || item.duty_date > addDays(weekStart, 6)),
-          ...(refreshed.data as DutyAssignment[]),
-        ]);
+      const client = supabase;
+      const wsId = session.workspace.id;
+      for (let i = 0; i < rpcPayloads.length; i += 8) {
+        const batch = rpcPayloads.slice(i, i + 8);
+        await Promise.all(
+          batch.map((item) =>
+            client.rpc("set_manual_duty_assignment", {
+              target_classroom_id: classroomId,
+              target_date: item.duty_date,
+              target_student_id: item.student_id,
+              target_task_id: item.duty_task_id,
+              target_workspace_id: wsId,
+            }),
+          ),
+        );
       }
+
+      loadedAssignmentRangesRef.current.clear();
+      await ensureAssignmentRangeLoaded(weekStart, addDays(weekStart, 6), true);
     }
 
     setNotice("แบ่งกลุ่มเวรวันจันทร์-ศุกร์ (5 กลุ่ม) เข้าตารางเรียบร้อยแล้ว");
     setBusy(false);
   }
 
-  function handlePrintPoster(style: "poster" | "official", targetWeek: string) {
+  async function handlePrintPoster({ style, scope, weekStart: targetWeek, month: targetMonth }: DutyPrintRequest) {
     setPosterModalOpen(false);
-    if (style === "official") {
-      setPrintWeekStart(targetWeek);
-      void printDutyReport();
-    } else {
-      const reportWindow = window.open("", "classcare-duty-poster", "width=1280,height=900");
-      if (!reportWindow) {
-        setNotice("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองใหม่อีกครั้ง");
-        return;
-      }
-      const identity = loadSchoolReportIdentity(session.workspace?.id);
-      const classroom = classrooms.find((item) => item.id === classroomId);
-      const roomName = classroom?.name || session.workspace?.classroomName || "ประจำห้อง";
-      const schoolName = identity.schoolName && identity.schoolName !== "โรงเรียนตัวอย่าง ClassCare"
-        ? identity.schoolName
-        : session.workspace?.schoolName || "โรงเรียน";
-      const teacherName = identity.teacherName || session.profile.displayName || "";
-      const weekEnd = addDays(targetWeek, 4);
-
-      const html = buildClassroomPosterHtml({
-        assignments,
-        roomName,
-        schoolName,
-        studentMap,
-        tasks: uniqueTasks,
-        teacherName,
-        weekEnd,
-        weekStart: targetWeek,
-      });
-
-      reportWindow.opener = null;
-      reportWindow.document.open();
-      reportWindow.document.write(html);
-      reportWindow.document.close();
+    if (scope === "month") {
+      await printMonthlyReport(targetMonth, style);
+      return;
     }
+
+    if (style === "official") {
+      await printDutyReport(targetWeek);
+      return;
+    }
+
+    const reportWindow = window.open("", "classcare-duty-poster", "width=1280,height=900");
+    if (!reportWindow) {
+      setNotice("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองใหม่อีกครั้ง");
+      return;
+    }
+    reportWindow.opener = null;
+
+    const weekEnd = addDays(targetWeek, 4);
+    let weekAssignments = assignments;
+    if (supabase && classroomTaskIds.size && session.workspace && isUuid(session.workspace.id) && !isDemo) {
+      reportWindow.document.write('<!doctype html><html lang="th"><head><meta charset="utf-8"><title>กำลังเตรียมป้ายเวร</title></head><body style="font-family:Tahoma,sans-serif;padding:32px;color:#0f172a">กำลังเตรียมป้ายตารางเวร...</body></html>');
+      reportWindow.document.close();
+      const loaded = await ensureAssignmentRangeLoaded(targetWeek, addDays(targetWeek, 6), true);
+      if (loaded) {
+        weekAssignments = loaded;
+      }
+    }
+
+    const identity = loadSchoolReportIdentity(session.workspace?.id);
+    const classroom = classrooms.find((item) => item.id === classroomId);
+    const roomName = classroom?.name || session.workspace?.classroomName || "ประจำห้อง";
+    const schoolName = identity.schoolName && identity.schoolName !== "โรงเรียนตัวอย่าง ClassCare"
+      ? identity.schoolName
+      : session.workspace?.schoolName || "โรงเรียน";
+    const teacherName = identity.teacherName || session.profile.displayName || "";
+
+    const html = buildClassroomPosterHtml({
+      assignments: weekAssignments,
+      roomName,
+      schoolName,
+      studentMap,
+      taskAliasIds,
+      tasks: uniqueTasks,
+      teacherName,
+      weekEnd,
+      weekStart: targetWeek,
+    });
+
+    reportWindow.document.open();
+    reportWindow.document.write(html);
+    reportWindow.document.close();
+    reportWindow.focus();
   }
 
   async function markAllDoneForDate(date: string) {
@@ -1122,38 +1356,53 @@ export function ClassroomOperationsPage({
             : item
         )
       );
-      pending.forEach((item) => {
-        setBehaviorPoints((curr) => [...curr, { points: 1, student_id: item.student_id }]);
-      });
+      setBehaviorPoints((curr) => [
+        ...curr,
+        ...pending.map((item) => ({ points: 1, student_id: item.student_id })),
+      ]);
       setNotice(`บันทึกผลสำเร็จ: มาทำเวรครบทุกคน (${pending.length} คน) +1 คะแนนจิตพิสัย`);
       setBusy(false);
       return;
     }
 
-    let successCount = 0;
-    for (const item of pending) {
-      const { error } = await supabase.rpc("record_duty_result_v2", {
-        next_status: "completed",
-        result_note: "ตรวจเรียบร้อยครบทุกคน",
-        target_assignment_id: item.id,
-        target_checklist_result: [],
-        target_evidence_paths: [],
-        target_substitute_student_id: null,
+    const client = supabase;
+    const succeededIds = new Set<string>();
+    const earnedPoints: BehaviorPoint[] = [];
+
+    for (let i = 0; i < pending.length; i += 8) {
+      const batch = pending.slice(i, i + 8);
+      const results = await Promise.all(
+        batch.map(async (item) => {
+          const { error } = await client.rpc("record_duty_result_v2", {
+            next_status: "completed",
+            result_note: "ตรวจเรียบร้อยครบทุกคน",
+            target_assignment_id: item.id,
+            target_checklist_result: [],
+            target_evidence_paths: [],
+            target_substitute_student_id: null,
+          });
+          return { item, ok: !error };
+        }),
+      );
+      results.forEach(({ item, ok }) => {
+        if (ok) {
+          succeededIds.add(item.id);
+          earnedPoints.push({ points: 1, student_id: item.student_id });
+        }
       });
-      if (!error) {
-        successCount++;
-        setBehaviorPoints((curr) => [...curr, { points: 1, student_id: item.student_id }]);
-      }
     }
 
-    setAssignments((curr) =>
-      curr.map((item) =>
-        item.duty_date === date && item.status === "assigned"
-          ? { ...item, status: "completed" }
-          : item
-      )
-    );
-    setNotice(`บันทึกผลสำเร็จ: มาทำเวรครบทุกคน (${successCount} คน) +1 คะแนนจิตพิสัย`);
+    if (succeededIds.size > 0) {
+      setAssignments((curr) =>
+        curr.map((item) =>
+          succeededIds.has(item.id)
+            ? { ...item, status: "completed" }
+            : item
+        )
+      );
+      setBehaviorPoints((curr) => [...curr, ...earnedPoints]);
+    }
+    setNotice(`บันทึกผลสำเร็จ: มาทำเวรครบทุกคน (${succeededIds.size} คน) +1 คะแนนจิตพิสัย`);
     setBusy(false);
   }
 
@@ -1182,45 +1431,139 @@ export function ClassroomOperationsPage({
 
   async function saveDutyTask(event: FormEvent) {
     event.preventDefault();
-    if (!canManageDuty) return;
-    if (!supabase || !session.workspace || !classroomId || !taskForm.name.trim() || !taskForm.activeWeekdays.length) return;
+    if (!canManageDuty || !classroomId || !taskForm.name.trim() || !taskForm.activeWeekdays.length) return;
+
+    const checklistArr = taskForm.checklist.split("\n").map((item) => item.trim()).filter(Boolean);
+    const trimmedName = taskForm.name.trim();
+    const trimmedLocation = taskForm.location.trim() || null;
+    const trimmedInstructions = taskForm.instructions.trim() || null;
+    const clampedMissed = Math.min(0, taskForm.missedPoints);
+    const clampedPositive = Math.max(0, taskForm.positivePoints);
+    const clampedSlots = Math.max(1, Math.min(10, taskForm.slotsPerDay));
+
+    if (!isSupabaseReady || !supabase || !session.workspace || isDemo) {
+      if (editingTaskId) {
+        setTasks((curr) =>
+          curr.map((item) =>
+            item.id === editingTaskId
+              ? {
+                  ...item,
+                  active_weekdays: taskForm.activeWeekdays,
+                  allow_substitute: taskForm.allowSubstitute,
+                  checklist: checklistArr,
+                  evidence_required: taskForm.evidenceRequired,
+                  instructions: trimmedInstructions,
+                  is_active: taskForm.isActive,
+                  location: trimmedLocation,
+                  missed_points: clampedMissed,
+                  name: trimmedName,
+                  positive_points: clampedPositive,
+                  rotation_strategy: taskForm.rotationStrategy,
+                  slots_per_day: clampedSlots,
+                }
+              : item,
+          ),
+        );
+        setNotice("แก้ไขหน้าที่เวรเรียบร้อยแล้ว");
+      } else {
+        const demoTask: DutyTask = {
+          active_weekdays: taskForm.activeWeekdays,
+          allow_substitute: taskForm.allowSubstitute,
+          checklist: checklistArr,
+          classroom_id: classroomId,
+          evidence_required: taskForm.evidenceRequired,
+          id: `demo-task-${Date.now()}`,
+          instructions: trimmedInstructions,
+          is_active: taskForm.isActive,
+          location: trimmedLocation,
+          missed_points: clampedMissed,
+          name: trimmedName,
+          positive_points: clampedPositive,
+          rotation_strategy: taskForm.rotationStrategy,
+          slots_per_day: clampedSlots,
+          sort_order: classroomTasks.length * 10 + 10,
+        };
+        setTasks((curr) => [...curr, demoTask]);
+        setNotice("เพิ่มหน้าที่เวรเรียบร้อยแล้ว");
+      }
+      setEditingTaskId(null);
+      setDesignerOpen(false);
+      return;
+    }
+
     setBusy(true);
     const payload = {
       active_weekdays: taskForm.activeWeekdays,
       allow_substitute: taskForm.allowSubstitute,
-      checklist: taskForm.checklist.split("\n").map((item) => item.trim()).filter(Boolean),
+      checklist: checklistArr,
       classroom_id: classroomId,
       evidence_required: taskForm.evidenceRequired,
-      instructions: taskForm.instructions.trim() || null,
+      instructions: trimmedInstructions,
       is_active: taskForm.isActive,
-      location: taskForm.location.trim() || null,
-      missed_points: Math.min(0, taskForm.missedPoints),
-      name: taskForm.name.trim(),
-      positive_points: Math.max(0, taskForm.positivePoints),
+      location: trimmedLocation,
+      missed_points: clampedMissed,
+      name: trimmedName,
+      positive_points: clampedPositive,
       rotation_strategy: taskForm.rotationStrategy,
-      slots_per_day: Math.max(1, Math.min(10, taskForm.slotsPerDay)),
+      slots_per_day: clampedSlots,
       workspace_id: session.workspace.id,
     };
     const result = editingTaskId
-      ? await supabase.from("duty_tasks").update(payload).eq("id", editingTaskId).eq("workspace_id", session.workspace.id)
-      : await supabase.from("duty_tasks").insert({ ...payload, created_by: session.profile.id, sort_order: classroomTasks.length * 10 + 10 });
-    if (result.error) setNotice(result.error.message);
-    else { setNotice(editingTaskId ? "แก้ไขหน้าที่เวรแล้ว" : "เพิ่มหน้าที่เวรแล้ว"); setTimeout(() => window.location.reload(), 400); }
+      ? await supabase
+          .from("duty_tasks")
+          .update(payload)
+          .eq("id", editingTaskId)
+          .eq("workspace_id", session.workspace.id)
+          .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
+          .single()
+      : await supabase
+          .from("duty_tasks")
+          .insert({ ...payload, created_by: session.profile.id, sort_order: classroomTasks.length * 10 + 10 })
+          .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
+          .single();
+
+    if (result.error) {
+      setNotice(result.error.message);
+    } else if (result.data) {
+      const savedTask = result.data as DutyTask;
+      setTasks((curr) =>
+        editingTaskId
+          ? curr.map((item) => (item.id === editingTaskId ? savedTask : item))
+          : [...curr, savedTask],
+      );
+      setEditingTaskId(null);
+      setDesignerOpen(false);
+      setNotice(editingTaskId ? "แก้ไขหน้าที่เวรเรียบร้อยแล้ว" : "เพิ่มหน้าที่เวรเรียบร้อยแล้ว");
+    }
     setBusy(false);
   }
 
   async function toggleDutyTask(task: DutyTask) {
-    if (!canManageDuty || !supabase || !session.workspace) return;
+    if (!canManageDuty) return;
+    if (!isSupabaseReady || !supabase || !session.workspace || isDemo) {
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, is_active: !item.is_active } : item));
+      return;
+    }
     const { error } = await supabase.from("duty_tasks").update({ is_active: !task.is_active }).eq("id", task.id).eq("workspace_id", session.workspace.id);
     if (error) setNotice(error.message);
     else setTasks((current) => current.map((item) => item.id === task.id ? { ...item, is_active: !item.is_active } : item));
   }
 
   async function deleteDutyTask(task: DutyTask, taskIds: string[]) {
-    if (!canManageDuty || !supabase || !session.workspace) return false;
+    if (!canManageDuty) return false;
+    const relatedAssignmentCount = assignments.filter((item) => taskIds.includes(item.duty_task_id)).length;
+    if (!isSupabaseReady || !supabase || !session.workspace || isDemo) {
+      setTasks((current) => current.filter((item) => !taskIds.includes(item.id)));
+      setAssignments((current) => current.filter((item) => !taskIds.includes(item.duty_task_id)));
+      if (editingTaskId && taskIds.includes(editingTaskId)) {
+        setEditingTaskId(null);
+      }
+      setNotice(`ลบหน้าที่ “${task.name}” และรายการมอบหมายที่เกี่ยวข้อง ${relatedAssignmentCount} รายการแล้ว`);
+      return true;
+    }
+
     setBusy(true);
     setNotice(null);
-    const relatedAssignmentCount = assignments.filter((item) => taskIds.includes(item.duty_task_id)).length;
     const { error } = await supabase
       .from("duty_tasks")
       .delete()
@@ -1235,9 +1578,12 @@ export function ClassroomOperationsPage({
 
     setTasks((current) => current.filter((item) => !taskIds.includes(item.id)));
     setAssignments((current) => current.filter((item) => !taskIds.includes(item.duty_task_id)));
-    if (editingTaskId && taskIds.includes(editingTaskId)) editTask();
+    if (editingTaskId && taskIds.includes(editingTaskId)) {
+      setEditingTaskId(null);
+    }
     setNotice(`ลบหน้าที่ “${task.name}” และรายการมอบหมายที่เกี่ยวข้อง ${relatedAssignmentCount} รายการแล้ว`);
-    await writeAuditLog(session, {
+    setBusy(false);
+    void writeAuditLog(session, {
       action: "duty.task_deleted",
       entityId: task.id,
       entityTable: "duty_tasks",
@@ -1245,7 +1591,6 @@ export function ClassroomOperationsPage({
       riskLevel: "high",
       source: "classroom_operations",
     });
-    setBusy(false);
     return true;
   }
 
@@ -1349,7 +1694,7 @@ export function ClassroomOperationsPage({
     setNotice(
       error
         ? error.message
-        : `ล็อก${moduleLabels[lockForm.module]} เดือน ${lockForm.month} แล้ว`,
+        : `ล็อก${moduleLabels[lockForm.module]} เดือน ${formatThaiMonthYear(lockForm.month)} แล้ว`,
     );
     if (!error) setTimeout(() => window.location.reload(), 400);
     setBusy(false);
@@ -1984,25 +2329,33 @@ export function ClassroomOperationsPage({
             assignments={roomAssignments}
             busy={busy}
             canManage={canManageDuty}
+            monthAssignments={monthAssignments}
             onDeleteAssignment={handleUnassignStudent}
+            onMonthChange={setSelectedMonth}
             onOpenAssignModal={openAssignModal}
             onOpenGenerator={() => setDutyGeneratorOpen(true)}
             onOpenInspection={(date) => {
               setSelectedDutyDate(date);
               setInspectionModalOpen(true);
             }}
-            onOpenPosterModal={() => setPosterModalOpen(true)}
+            onOpenPosterModal={(defaultScope) => {
+              setPosterDefaultScope(defaultScope || "week");
+              setPosterModalOpen(true);
+            }}
             onOpenTaskDesigner={() => setDesignerOpen(true)}
             onQuickAssignPresets={() => void quickAssignDailyGroups()}
             onSeedDefaultTasks={() => seedDefaultTasks()}
             onSelectDutyDate={setSelectedDutyDate}
+            onViewModeChange={setScheduleViewMode}
             onWeekChange={setWeekStart}
             selectedDutyDate={selectedDutyDate}
+            selectedMonth={selectedMonth}
             studentMap={studentMap}
             students={roomStudents}
             taskAliasIds={taskAliasIds}
             tasks={classroomTasks}
             uniqueTasks={uniqueTasks}
+            viewMode={scheduleViewMode}
             weekStart={weekStart}
           />
           {dutyGeneratorOpen ? (
@@ -2019,80 +2372,6 @@ export function ClassroomOperationsPage({
               studentCount={roomStudents.length}
               taskCount={uniqueTasks.filter((task) => task.is_active && task.rotation_strategy !== "manual").length}
             />
-          ) : null}
-          {printDialogOpen ? (
-            <div
-              aria-labelledby="duty-print-title"
-              aria-modal="true"
-              className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
-              role="dialog"
-            >
-              <div className="w-full max-w-xl overflow-hidden rounded-[28px] border border-white/20 bg-white shadow-2xl shadow-slate-950/30">
-                <header className="relative overflow-hidden bg-slate-950 px-6 py-6 text-white sm:px-7">
-                  <div className="absolute -right-12 -top-16 h-40 w-40 rounded-full bg-cyan-400/20 blur-3xl" />
-                  <div className="relative flex items-start justify-between gap-4">
-                    <div className="flex items-start gap-4">
-                      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20">
-                        <Printer size={22} />
-                      </span>
-                      <div>
-                        <h2 className="text-xl font-black" id="duty-print-title">เตรียมพิมพ์ตารางเวร</h2>
-                        <p className="mt-1 text-sm font-bold text-slate-300">เลือกสัปดาห์ที่ต้องการ ระบบจะจัดหน้า A4 แนวนอนให้อัตโนมัติ</p>
-                      </div>
-                    </div>
-                    <button
-                      aria-label="ปิดหน้าต่างเตรียมพิมพ์"
-                      className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/15 text-slate-300 transition hover:bg-white/10 hover:text-white"
-                      onClick={() => setPrintDialogOpen(false)}
-                      type="button"
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-                </header>
-
-                <div className="p-6 sm:p-7">
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <label className="grid gap-2 text-sm font-black text-slate-700">
-                      วันเริ่มต้นของสัปดาห์
-                      <ThaiDatePicker
-                        className="h-12 bg-white px-3"
-                        onValueChange={(value) => setPrintWeekStart(mondayOf(new Date(`${value}T12:00:00`)))}
-                        value={printWeekStart}
-                      />
-                    </label>
-                    <div className="mt-3 grid grid-cols-3 gap-2">
-                      <button className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-600 hover:border-cyan-300 hover:text-cyan-800" onClick={() => setPrintWeekStart((current) => addDays(current, -7))} type="button">สัปดาห์ก่อน</button>
-                      <button className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-black text-cyan-800 hover:bg-cyan-100" onClick={() => setPrintWeekStart(mondayOf())} type="button">สัปดาห์นี้</button>
-                      <button className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-600 hover:border-cyan-300 hover:text-cyan-800" onClick={() => setPrintWeekStart((current) => addDays(current, 7))} type="button">สัปดาห์ถัดไป</button>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-4 rounded-2xl border border-cyan-200 bg-cyan-50/70 p-4">
-                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-cyan-700 shadow-sm">
-                      <CalendarRange size={21} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-black uppercase tracking-[0.12em] text-cyan-700">ช่วงที่จะพิมพ์</p>
-                      <p className="mt-1 text-base font-black text-slate-950">
-                        {new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "long", year: "numeric" }).format(new Date(`${printWeekStart}T12:00:00`))}
-                        {" – "}
-                        {new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "long", year: "numeric" }).format(new Date(`${addDays(printWeekStart, 6)}T12:00:00`))}
-                      </p>
-                      <p className="mt-1 text-xs font-bold text-slate-500">ห้อง {classrooms.find((room) => room.id === classroomId)?.name || session.workspace?.classroomName || "-"} · A4 แนวนอน · 1 หน้า</p>
-                    </div>
-                  </div>
-
-                  <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                    <button className="h-11 rounded-2xl border border-slate-200 px-5 text-sm font-black text-slate-600 hover:bg-slate-50" onClick={() => setPrintDialogOpen(false)} type="button">ยกเลิก</button>
-                    <button className="dark-action inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-6 text-sm font-black disabled:opacity-60" disabled={busy} onClick={() => void printDutyReport()} type="button">
-                      <Printer size={17} />
-                      เปิดตัวอย่างก่อนพิมพ์
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
           ) : null}
           <aside className="grid content-start gap-4">
             <details className="nexus-card group p-5">
@@ -2122,132 +2401,8 @@ export function ClassroomOperationsPage({
               </div>
             </details>
           </aside>
-          {designerOpen ? <DutyTaskSettings
-            busy={busy}
-            editingTaskId={editingTaskId}
-            form={taskForm}
-            onCancel={() => setEditingTaskId(null)}
-            onClose={() => setDesignerOpen(false)}
-            onEdit={editTask}
-            onForm={setTaskForm}
-            onDelete={(task) => deleteDutyTask(task, taskAliasIds.get(task.id) || [task.id])}
-            getDeleteImpact={(task) => assignments.filter((item) => (taskAliasIds.get(task.id) || [task.id]).includes(item.duty_task_id)).length}
-            onSave={saveDutyTask}
-            onToggle={toggleDutyTask}
-            tasks={uniqueTasks}
-          /> : null}
           </section>
         </>
-      ) : null}
-
-      {tab === "inspection" ? (
-        <section className="mt-5">
-          <div className="nexus-card p-6">
-            <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-800 ring-1 ring-emerald-200">
-                  <CheckCircle2 size={13} />
-                  โหมดตรวจผลเวรประจำวัน
-                </span>
-                <h2 className="mt-2 text-2xl font-black text-slate-950">
-                  {new Intl.DateTimeFormat("th-TH", { dateStyle: "full" }).format(new Date(`${selectedDutyDate}T12:00:00`))}
-                </h2>
-              </div>
-              <div className="flex items-center gap-2">
-                <ThaiDatePicker
-                  className="h-10 px-3"
-                  onValueChange={setSelectedDutyDate}
-                  value={selectedDutyDate}
-                />
-                {selectedDayAssignments.some((a) => a.status === "assigned") ? (
-                  <button
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-black text-white hover:bg-emerald-700 disabled:opacity-50"
-                    disabled={busy || !canManageDuty}
-                    onClick={() => void markAllDoneForDate(selectedDutyDate)}
-                    type="button"
-                  >
-                    <CheckCircle2 size={15} />
-                    ทำครบทุกคน ({selectedDayAssignments.filter((a) => a.status === "assigned").length} คน)
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {selectedDayAssignments.length ? selectedDayAssignments.map((assignment) => {
-                const task = tasks.find((t) => t.id === assignment.duty_task_id);
-                const student = studentMap.get(assignment.student_id);
-                const substitute = assignment.substitute_student_id ? studentMap.get(assignment.substitute_student_id) : null;
-                const statusConf = DUTY_STATUS_CONFIG[assignment.status];
-
-                return (
-                  <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs" key={assignment.id}>
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <h4 className="font-black text-slate-900">{task?.name || "หน้าที่เวร"}</h4>
-                        <p className="mt-0.5 text-xs text-slate-400">{task?.location || "ประจำห้อง"}</p>
-                      </div>
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black ${statusConf?.badgeClass || ""}`}>
-                        {statusConf?.label || assignment.status}
-                      </span>
-                    </div>
-
-                    <p className="mt-3 text-sm font-black text-slate-800">
-                      {student?.student_code ? `[${student.student_code}] ` : ""}
-                      {fullName(student)}
-                      {substitute ? (
-                        <span className="mt-0.5 block text-xs font-bold text-amber-700">
-                          (แทนโดย: {fullName(substitute)})
-                        </span>
-                      ) : null}
-                    </p>
-
-                    <div className="mt-4 flex flex-wrap gap-1.5">
-                      <button
-                        className={`inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-xs font-black transition ${
-                          assignment.status === "completed"
-                            ? "bg-emerald-600 text-white"
-                            : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-emerald-50 hover:text-emerald-800"
-                        }`}
-                        disabled={busy || !canManageDuty}
-                        onClick={() => void recordDuty(assignment, "completed")}
-                        type="button"
-                      >
-                        <CheckCircle2 size={13} aria-hidden="true" />
-                        ทำแล้ว (+1)
-                      </button>
-                      <button
-                        className={`inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-xs font-black transition ${
-                          assignment.status === "missed"
-                            ? "bg-rose-600 text-white"
-                            : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-rose-50 hover:text-rose-800"
-                        }`}
-                        disabled={busy || !canManageDuty}
-                        onClick={() => void recordDuty(assignment, "missed")}
-                        type="button"
-                      >
-                        <XCircle size={13} aria-hidden="true" />
-                        ไม่ทำ (-1)
-                      </button>
-                      <button
-                        className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100"
-                        disabled={busy || !canManageDuty}
-                        onClick={() => setInspectionModalOpen(true)}
-                        type="button"
-                      >
-                        เพิ่มเติม...
-                      </button>
-                    </div>
-                  </article>
-                );
-              }) : (
-                <div className="col-span-full rounded-2xl border border-dashed border-slate-300 p-12 text-center text-sm font-bold text-slate-400">
-                  ไม่มีเวรในวันที่ {selectedDutyDate}
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
       ) : null}
 
       {tab === "tasks" ? (
@@ -2370,6 +2525,16 @@ export function ClassroomOperationsPage({
                       >
                         {task.is_active ? "พักงาน" : "เปิดใช้"}
                       </button>
+                      <button
+                        aria-label={`ลบหน้าที่ ${task.name}`}
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={busy || !canManageDuty}
+                        onClick={() => setTaskDeleteCandidate(task)}
+                        title="ลบหน้าที่เวร"
+                        type="button"
+                      >
+                        <Trash2 size={15} />
+                      </button>
                     </div>
                   </article>
                 ))}
@@ -2481,8 +2646,14 @@ export function ClassroomOperationsPage({
         <DutyPosterModal
           assignments={assignments}
           busy={busy}
+          initialScope={posterDefaultScope}
           isOpen={posterModalOpen}
           onClose={() => setPosterModalOpen(false)}
+          onMonthChange={(nextMonth) => {
+            setSelectedMonth(nextMonth);
+            const bounds = buildMonthCalendarWeeks(nextMonth, false);
+            void ensureAssignmentRangeLoaded(bounds.monthStart, bounds.monthEnd);
+          }}
           onPrint={handlePrintPoster}
           roomName={
             classrooms.find((r) => r.id === classroomId)?.name ||
@@ -2490,12 +2661,78 @@ export function ClassroomOperationsPage({
             "ประจำห้อง"
           }
           schoolName={session.workspace?.schoolName || "โรงเรียน"}
+          selectedMonth={selectedMonth}
           studentMap={studentMap}
           students={roomStudents}
+          taskAliasIds={taskAliasIds}
           tasks={uniqueTasks}
           teacherName={session.profile.displayName || ""}
           weekStart={weekStart}
         />
+      ) : null}
+
+      {designerOpen ? (
+        <DutyTaskSettings
+          busy={busy}
+          editingTaskId={editingTaskId}
+          form={taskForm}
+          getDeleteImpact={(task) => assignments.filter((item) => (taskAliasIds.get(task.id) || [task.id]).includes(item.duty_task_id)).length}
+          onCancel={() => setEditingTaskId(null)}
+          onClose={() => setDesignerOpen(false)}
+          onDelete={(task) => deleteDutyTask(task, taskAliasIds.get(task.id) || [task.id])}
+          onEdit={editTask}
+          onForm={setTaskForm}
+          onSave={saveDutyTask}
+          onToggle={toggleDutyTask}
+          tasks={uniqueTasks}
+        />
+      ) : null}
+
+      {taskDeleteCandidate ? (
+        <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/55 p-4 backdrop-blur-md" role="presentation">
+          <section
+            aria-describedby="card-delete-duty-description"
+            aria-labelledby="card-delete-duty-title"
+            aria-modal="true"
+            className="w-full max-w-md overflow-hidden rounded-3xl border border-rose-200/80 bg-white shadow-[0_28px_90px_rgba(15,23,42,0.35)]"
+            role="alertdialog"
+          >
+            <div className="border-b border-rose-100 bg-gradient-to-br from-rose-50 to-white p-5">
+              <span className="grid h-11 w-11 place-items-center rounded-2xl bg-rose-100 text-rose-700"><Trash2 size={20} /></span>
+              <h3 className="mt-4 text-xl font-black text-slate-950" id="card-delete-duty-title">ลบหน้าที่ “{taskDeleteCandidate.name}”?</h3>
+              <p className="mt-2 text-sm font-bold leading-6 text-slate-600" id="card-delete-duty-description">
+                หน้าที่นี้จะหายจากระบบและลบรายการมอบหมายที่เกี่ยวข้อง{" "}
+                {assignments.filter((item) => (taskAliasIds.get(taskDeleteCandidate.id) || [taskDeleteCandidate.id]).includes(item.duty_task_id)).length}{" "}
+                รายการ การดำเนินการนี้ย้อนกลับไม่ได้
+              </p>
+            </div>
+            <div className="grid gap-2 p-5 sm:grid-cols-2">
+              <button
+                className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50"
+                disabled={busy}
+                onClick={() => setTaskDeleteCandidate(null)}
+                type="button"
+              >
+                เก็บไว้ก่อน
+              </button>
+              <button
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-rose-600 px-4 text-sm font-black text-white shadow-lg shadow-rose-600/20 transition hover:bg-rose-700 disabled:cursor-wait disabled:opacity-60"
+                disabled={busy}
+                onClick={() =>
+                  void deleteDutyTask(
+                    taskDeleteCandidate,
+                    taskAliasIds.get(taskDeleteCandidate.id) || [taskDeleteCandidate.id],
+                  ).then((deleted) => {
+                    if (deleted) setTaskDeleteCandidate(null);
+                  })
+                }
+                type="button"
+              >
+                <Trash2 size={16} /> {busy ? "กำลังลบ..." : "ยืนยันลบหน้าที่"}
+              </button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </main>
   );
@@ -2988,7 +3225,7 @@ function LocksPanel({
               <div>
                 <p className="font-black text-slate-950">
                   {moduleLabels[lock.module_key]} ·{" "}
-                  {lock.period_month.slice(0, 7)}
+                  {formatThaiMonthYear(lock.period_month.slice(0, 7))}
                 </p>
                 <p className="mt-1 text-xs font-bold text-slate-500">
                   {lock.reason}

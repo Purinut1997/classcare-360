@@ -25,7 +25,7 @@ export function formatThaiOfficialDate(value: string | Date | null | undefined, 
   if (!value) return fallback;
   const date = parseLocalDate(value);
   if (Number.isNaN(date.getTime())) return fallback;
-  return new Intl.DateTimeFormat('th-TH', {
+  return new Intl.DateTimeFormat('th-TH-u-ca-buddhist', {
     day: 'numeric',
     month: 'long',
     timeZone: 'Asia/Bangkok',
@@ -37,7 +37,7 @@ export function formatThaiOfficialShortDate(value: string | Date | null | undefi
   if (!value) return fallback;
   const date = parseLocalDate(value);
   if (Number.isNaN(date.getTime())) return fallback;
-  return new Intl.DateTimeFormat('th-TH', {
+  return new Intl.DateTimeFormat('th-TH-u-ca-buddhist', {
     day: 'numeric',
     month: 'short',
     timeZone: 'Asia/Bangkok',
@@ -47,7 +47,7 @@ export function formatThaiOfficialShortDate(value: string | Date | null | undefi
 
 export function formatThaiOfficialDateTime(value: string | Date = new Date()) {
   const date = parseLocalDate(value);
-  return new Intl.DateTimeFormat('th-TH', {
+  return new Intl.DateTimeFormat('th-TH-u-ca-buddhist', {
     dateStyle: 'long',
     timeStyle: 'short',
     timeZone: 'Asia/Bangkok',

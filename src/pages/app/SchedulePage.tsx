@@ -32,6 +32,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
 import { SubjectLucideIcon } from '../../components/shared/BotanicalDecor';
 import { ScheduleOcrModal } from '../../components/schedule/ScheduleOcrModal';
+import { ThaiDatePicker } from '../../components/shared/ThaiDatePicker';
 import type { ParsedScheduleResult } from '../../lib/aiVisionService';
 
 import { getBangkokDate } from '../../lib/date';
@@ -2551,10 +2552,9 @@ export function SchedulePage({ session }: SchedulePageProps) {
                             placeholder="ชื่อครูสอนแทน"
                             value={cellDraft.substituteTeacherName || ''}
                           />
-                          <input
-                            type="date"
-                            className="nexus-field h-10 bg-white px-2.5 text-xs"
-                            onChange={(event) => setCellDraft((current) => ({ ...current, substituteDate: event.target.value }))}
+                          <ThaiDatePicker
+                            className="h-10 bg-white px-2.5 text-xs"
+                            onValueChange={(value) => setCellDraft((current) => ({ ...current, substituteDate: value }))}
                             value={cellDraft.substituteDate || ''}
                           />
                         </div>

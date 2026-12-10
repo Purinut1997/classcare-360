@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
+import { formatThaiShortDate } from '../../lib/date';
 
 import { writeAuditLog } from '../../lib/auditLog';
 import { isDemoSession } from '../../lib/auth';
@@ -1414,7 +1415,7 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
                             <span className={`text-base font-bold ${record.points >= 0 ? 'text-[#2F7D5B]' : 'text-[#C25970]'}`}>
                               {record.points >= 0 ? `+${record.points}` : record.points} คะแนน
                             </span>
-                            <p className="text-[11px] text-[#8a8178]">{record.behavior_date}</p>
+                            <p className="text-[11px] text-[#8a8178]">{formatThaiShortDate(record.behavior_date)}</p>
                           </div>
                         </div>
                       </article>

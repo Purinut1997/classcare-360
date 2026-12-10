@@ -10,6 +10,7 @@ import {
 } from '../../lib/obecAcademicEngine';
 import { copyTableToExcelClipboard, exportTableToXlsxFile } from '../../lib/excelClipboard';
 import { printElementAsDocument } from '../../lib/academicPrintService';
+import { formatThaiDate } from '../../lib/date';
 
 interface UniversalPhorPhor6ViewerProps {
   schoolHeader: OBECSchoolHeader;
@@ -431,7 +432,7 @@ export const UniversalPhorPhor6Viewer: React.FC<UniversalPhorPhor6ViewerProps> =
                     <span className="font-bold">เลขที่:</span> <span className="underline font-semibold">{fullReport.rollNumber}</span>
                   </div>
                   <div>
-                    <span className="font-bold">วัน/เดือน/ปีเกิด:</span> <span className="underline font-semibold">{fullReport.birthDate}</span>
+                    <span className="font-bold">วัน/เดือน/ปีเกิด:</span> <span className="underline font-semibold">{formatThaiDate(fullReport.birthDate)}</span>
                   </div>
                   <div>
                     <span className="font-bold">ปีการศึกษา:</span> <span className="underline font-semibold">{academicYear}</span>
@@ -738,7 +739,7 @@ export const UniversalPhorPhor6Viewer: React.FC<UniversalPhorPhor6ViewerProps> =
                   ✓ {fullReport.promotionDecision.promotionText} (มีผลการเรียนเฉลี่ย {fullReport.gpa})
                 </p>
                 <p className="text-xs text-slate-600 mt-1">
-                  ตัดสิน ณ วันที่ {fullReport.promotionDecision.decisionDate} ตามระเบียบกระทรวงศึกษาธิการว่าด้วยการประเมินผลการเรียน
+                  ตัดสิน ณ วันที่ {formatThaiDate(fullReport.promotionDecision.decisionDate)} ตามระเบียบกระทรวงศึกษาธิการว่าด้วยการประเมินผลการเรียน
                 </p>
               </div>
 

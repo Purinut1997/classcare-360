@@ -22,6 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import { ThaiDatePicker } from "../../components/shared/ThaiDatePicker";
+import { formatThaiDate } from "../../lib/date";
 import { IMAGE_WEBP_PRESETS } from "../../lib/imageOptimizer";
 import { resolveAppFileUrl, uploadWorkspaceFile } from "../../lib/storageGateway";
 import { supabase } from "../../lib/supabaseClient";
@@ -456,7 +457,7 @@ export function DailySchoolBriefPage({
         actor_profile_id: session.profile.id,
       });
       void sendTeacherReport({
-        body: `วันที่ ${saved.brief_date}\nสถานะ: ${statusLabels[status]}`,
+        body: `วันที่ ${formatThaiDate(saved.brief_date)}\nสถานะ: ${statusLabels[status]}`,
         eventId: `${saved.id}:${saved.updated_at}`,
         kind: "daily_brief_saved",
         session,

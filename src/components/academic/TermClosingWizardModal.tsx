@@ -18,6 +18,7 @@ import {
   FileCheck,
 } from 'lucide-react';
 import { isDemoSession } from '../../lib/auth';
+import { formatThaiShortDate } from '../../lib/date';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { writeAuditLog } from '../../lib/auditLog';
 import { getPrimaryMasterData } from '../../data/p5MasterTemplate';
@@ -761,7 +762,7 @@ export const TermClosingWizardModal: React.FC<TermClosingWizardModalProps> = ({
                 <div className="flex justify-between py-1">
                   <span className="text-slate-500">สถานะล็อคปัจจุบัน:</span>
                   <span className="font-bold text-amber-600">
-                    {isLocked ? `ล็อคแล้วเมื่อ ${lockTimestamp?.slice(0, 10)}` : 'ยังไม่ล็อค (แก้ไขได้)'}
+                    {isLocked ? `ล็อคแล้วเมื่อ ${formatThaiShortDate(lockTimestamp)}` : 'ยังไม่ล็อค (แก้ไขได้)'}
                   </span>
                 </div>
               </div>

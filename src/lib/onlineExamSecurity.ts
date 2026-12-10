@@ -1,3 +1,5 @@
+import { formatThaiDateTime } from './date';
+
 export type ExamScheduleStatus = 'open' | 'not_started' | 'expired' | 'closed';
 export type ExamProctorStatus = 'active' | 'warned' | 'suspended';
 export type ExamViolationEventType =
@@ -508,22 +510,8 @@ export function buildExamWatermarkText(params: {
   return `${name}${codePart} · PIN ${pin} · ${timeStr}`;
 }
 
-/** Formats an ISO timestamp concisely in Asia/Bangkok timezone. */
 export function formatThaiDateTimeShort(iso?: string | null): string {
-  if (!iso) return '-';
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return '-';
-  try {
-    return new Intl.DateTimeFormat('th-TH', {
-      timeZone: 'Asia/Bangkok',
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(parsed));
-  } catch {
-    return new Date(parsed).toLocaleString();
-  }
+  return formatThaiDateTime(iso, '-');
 }
 
 /** Formats remaining milliseconds or seconds into MM:SS or H ชม. M นาที. */

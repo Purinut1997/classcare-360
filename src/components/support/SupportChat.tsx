@@ -67,7 +67,7 @@ import {
   type GeminiModelId,
 } from "../../lib/geminiClient";
 import { roleLabels } from "../../lib/roles";
-import { getBangkokDate } from "../../lib/date";
+import { formatThaiDate, getBangkokDate } from "../../lib/date";
 import {
   isActionAllowedByScope,
   resolveAiAssistantScope,
@@ -893,7 +893,7 @@ export function SupportChat({
       const suffix = politeEnding === "male" ? "ครับ" : politeEnding === "female" ? "ค่ะ" : "";
       const typeThai = type === "holiday" ? "วันหยุด" : type === "exam" ? "วันสอบ" : "วันกิจกรรม";
       appendSystemAssistantBubble(
-        `บันทึก${typeThai}เรียบร้อยแล้ว${suffix ? ` ${suffix}` : ""}\n\n• รายการ: ${title}\n• วันที่: ${date}\n• นโยบายเวลาเรียน: ${isHoliday ? "ไม่นับเป็นวันเรียน (ข้ามการเช็กชื่ออัตโนมัติ)" : "เช็กชื่อตามปกติ"}`,
+        `บันทึก${typeThai}เรียบร้อยแล้ว${suffix ? ` ${suffix}` : ""}\n\n• รายการ: ${title}\n• วันที่: ${formatThaiDate(date)}\n• นโยบายเวลาเรียน: ${isHoliday ? "ไม่นับเป็นวันเรียน (ข้ามการเช็กชื่ออัตโนมัติ)" : "เช็กชื่อตามปกติ"}`,
         [{ type: "navigate", target: "/app/dashboard?view=school-calendar", label: "ไปที่หน้าปฏิทินโรงเรียน" }],
       );
     } catch (e: unknown) {
@@ -1021,7 +1021,7 @@ export function SupportChat({
 
       if (existing && (existing.status === "approved" || existing.status === "shared")) {
         appendSystemAssistantBubble(
-          `สรุปประจำวันที่ ${briefDate} อยู่ในสถานะอนุมัติ/แชร์แล้ว ระบบจึงไม่เขียนทับอัตโนมัติ สามารถเปิดดูหรือแก้ไขเพิ่มเติมได้ที่หน้าสรุปประจำวัน`,
+          `สรุปประจำวันที่ ${formatThaiDate(briefDate)} อยู่ในสถานะอนุมัติ/แชร์แล้ว ระบบจึงไม่เขียนทับอัตโนมัติ สามารถเปิดดูหรือแก้ไขเพิ่มเติมได้ที่หน้าสรุปประจำวัน`,
           [{ type: "navigate", target: "/app/dashboard?view=daily-brief", label: "เปิดหน้าสรุปประจำวัน" }],
         );
         return;

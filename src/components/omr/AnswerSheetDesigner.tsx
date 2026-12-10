@@ -58,6 +58,7 @@ import {
   deleteCloudExamTemplate,
 } from '../../lib/omrExamBankStorage';
 import { PrintableAnswerSheet } from './PrintableAnswerSheet';
+import { ThaiDatePicker } from '../shared/ThaiDatePicker';
 
 interface AnswerSheetDesignerProps {
   config: AnswerSheetConfig;
@@ -1167,11 +1168,10 @@ export function AnswerSheetDesigner({
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">วันที่สอบ</label>
-                  <input
-                    type="date"
+                  <ThaiDatePicker
                     value={config.examDate}
-                    onChange={(e) => updateConfig({ examDate: e.target.value })}
-                    className="w-full rounded-xl border-2 border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-bold text-slate-800 transition focus:border-cyan-500 focus:bg-white focus:ring-2 focus:ring-cyan-100 outline-none shadow-2xs"
+                    onValueChange={(value) => updateConfig({ examDate: value })}
+                    className="h-10 px-3 text-xs font-bold"
                   />
                 </div>
 

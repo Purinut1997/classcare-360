@@ -41,7 +41,7 @@ import { AttendanceOcrModal } from '../../components/attendance/AttendanceOcrMod
 import { useSystemFeedback } from '../../components/system/SystemFeedback';
 import { EvidenceVaultSection } from '../../components/shared/EvidenceVaultSection';
 import { ThaiDatePicker } from '../../components/shared/ThaiDatePicker';
-import { getBangkokDate } from '../../lib/date';
+import { formatThaiShortDate, getBangkokDate } from '../../lib/date';
 import { IMAGE_WEBP_PRESETS } from '../../lib/imageOptimizer';
 import { isDemoSession } from '../../lib/auth';
 import { sendTeacherReport } from '../../lib/teacherNotificationReports';
@@ -1073,7 +1073,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
       }));
       enqueueOfflineMutation({
         kind: 'attendance_batch',
-        label: `เช็กชื่อ ${selectedClassroom?.name || '-'} (${attendanceDate} · ${normalizedPeriod})`,
+        label: `เช็กชื่อ ${selectedClassroom?.name || '-'} (${formatThaiShortDate(attendanceDate)} · ${normalizedPeriod})`,
         payload: {
           attendanceDate,
           classroomId,
@@ -1355,7 +1355,7 @@ export function AttendancePage({ session }: AttendancePageProps) {
       const studentName = student ? `${student.first_name} ${student.last_name}` : 'นักเรียน';
       const note = student ? notes[student.id]?.trim() : '';
       return {
-        body: `${studentName} มีสถานะ ${statusLabels[status]} วันที่ ${attendanceDate} ${sessionLabel}${note ? ` หมายเหตุ: ${note}` : ''}`,
+        body: `${studentName} มีสถานะ ${statusLabels[status]} วันที่ ${formatThaiShortDate(attendanceDate)} ${sessionLabel}${note ? ` หมายเหตุ: ${note}` : ''}`,
         channels: ['in_app'],
         consent_snapshot: { consent_status: 'granted', relation: guardian.relation },
         created_by: session.profile.id,

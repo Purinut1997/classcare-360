@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, Filter, History, Search, ShieldCheck } from 'lucide-react';
 
 import { NexusAuroraLoader } from '../../components/system/NexusAuroraLoader';
+import { formatThaiShortDate } from '../../lib/date';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import type { AppSessionContext } from '../../types/core';
 
@@ -127,7 +128,7 @@ function getAuditSummary(log: AuditLogRow) {
     sick: 'ป่วย',
   };
   const parts = [
-    typeof log.metadata.attendance_date === 'string' ? `วันที่ ${log.metadata.attendance_date}` : null,
+    typeof log.metadata.attendance_date === 'string' ? `วันที่ ${formatThaiShortDate(log.metadata.attendance_date)}` : null,
     typeof log.metadata.classroom_name === 'string' ? `ห้อง ${log.metadata.classroom_name}` : null,
     typeof log.metadata.period_label === 'string' ? `ช่วง ${log.metadata.period_label}` : null,
     typeof log.metadata.subject_name === 'string' && log.metadata.subject_name ? `วิชา ${log.metadata.subject_name}` : null,
