@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { getBangkokDate } from "../../lib/date";
+import { getDutyWeightMeta, getEffectiveTaskWeight } from "../../lib/dutyFairScheduler";
 import {
   buildMonthCalendarWeeks,
   getTaskDotColor,
@@ -43,6 +44,7 @@ interface DutyScheduleViewProps {
   studentMap: Map<string, Student>;
   canManage: boolean;
   busy: boolean;
+  excludedStudentIds?: Set<string>;
   selectedDutyDate: string;
   onSelectDutyDate: (date: string) => void;
   onOpenAssignModal: (task: DutyTask, date: string, assignment?: DutyAssignment) => void;
@@ -91,6 +93,7 @@ export function DutyScheduleView({
   studentMap,
   canManage,
   busy,
+  excludedStudentIds,
   selectedDutyDate,
   onSelectDutyDate,
   onOpenAssignModal,
@@ -135,26 +138,56 @@ export function DutyScheduleView({
   const participationRate =
     students.length > 0 ? Math.round((assignedStudentIds.size / students.length) * 100) : 0;
 
+  const taskById = useMemo(() => new Map(_tasks.map((task) => [task.id, task])), [_tasks]);
+  const participatingStudents = useMemo(
+    () => (excludedStudentIds?.size ? students.filter((s) => !excludedStudentIds.has(s.id)) : students),
+    [excludedStudentIds, students],
+  );
+  const participatingStudentIds = useMemo(
+    () => new Set(participatingStudents.map((s) => s.id)),
+    [participatingStudents],
+  );
+  const excludedCount = Math.max(0, students.length - participatingStudents.length);
+
   const monthlyCountsByStudent = useMemo(() => {
-    const counts = new Map<string, { assigned: number; completed: number; missed: number }>();
+    const counts = new Map<string, { assigned: number; completed: number; missed: number; totalWeight: number }>();
     monthAssignments.forEach((a) => {
-      const curr = counts.get(a.student_id) || { assigned: 0, completed: 0, missed: 0 };
+      const curr = counts.get(a.student_id) || { assigned: 0, completed: 0, missed: 0, totalWeight: 0 };
+      const weight = getEffectiveTaskWeight(taskById.get(a.duty_task_id));
       curr.assigned += 1;
+      curr.totalWeight += weight;
       if (a.status === "completed" || a.status === "substituted") curr.completed += 1;
       if (a.status === "missed") curr.missed += 1;
       counts.set(a.student_id, curr);
     });
     return counts;
-  }, [monthAssignments]);
+  }, [monthAssignments, taskById]);
 
-  const balanceGap = useMemo(() => {
-    if (!students.length || !scopedAssignments.length) return 0;
-    const map = new Map<string, number>();
-    students.forEach((s) => map.set(s.id, 0));
-    scopedAssignments.forEach((a) => map.set(a.student_id, (map.get(a.student_id) || 0) + 1));
-    const values = [...map.values()];
-    return values.length ? Math.max(...values) - Math.min(...values) : 0;
-  }, [scopedAssignments, students]);
+  const { balanceGap, weightGap, avgWeight } = useMemo(() => {
+    if (!participatingStudents.length || !scopedAssignments.length) {
+      return { balanceGap: 0, weightGap: 0, avgWeight: 0 };
+    }
+    const countMap = new Map<string, number>();
+    const weightMap = new Map<string, number>();
+    participatingStudents.forEach((s) => {
+      countMap.set(s.id, 0);
+      weightMap.set(s.id, 0);
+    });
+    scopedAssignments.forEach((a) => {
+      if (!participatingStudentIds.has(a.student_id)) return;
+      const w = getEffectiveTaskWeight(taskById.get(a.duty_task_id));
+      countMap.set(a.student_id, (countMap.get(a.student_id) || 0) + 1);
+      weightMap.set(a.student_id, (weightMap.get(a.student_id) || 0) + w);
+    });
+    const counts = [...countMap.values()];
+    const weights = [...weightMap.values()];
+    const sumWeight = weights.reduce((acc, val) => acc + val, 0);
+    return {
+      balanceGap: counts.length ? Math.max(...counts) - Math.min(...counts) : 0,
+      weightGap: weights.length ? Math.max(...weights) - Math.min(...weights) : 0,
+      avgWeight: weights.length ? sumWeight / weights.length : 0,
+    };
+  }, [participatingStudentIds, participatingStudents, scopedAssignments, taskById]);
 
   const todayAssignments = useMemo(
     () =>
@@ -220,7 +253,7 @@ export function DutyScheduleView({
           <p className="mt-0.5 text-[11px] font-bold text-slate-400">
             {totalAssignedInScope === 0
               ? "อัลกอริทึมเฉลี่ยภาระงานอัตโนมัติ"
-              : `ช่วงห่างระหว่างคนมากสุด–น้อยสุด ${balanceGap} ครั้ง`}
+              : `ห่าง ${balanceGap} ครั้ง · น้ำหนักห่าง ${weightGap} แต้ม (เฉลี่ย ${avgWeight.toFixed(1)})${excludedCount > 0 ? ` · งดเวร ${excludedCount} คน` : ""}`}
           </p>
         </div>
 
@@ -531,8 +564,11 @@ export function DutyScheduleView({
                           <span className="block break-words text-sm font-black leading-snug text-slate-900" title={task.name}>
                             {task.name}
                           </span>
-                          <span className="mt-1 block whitespace-nowrap text-[11px] font-bold text-slate-500">
-                            {task.location || "ประจำห้อง"} · {task.slots_per_day} คน
+                          <span className="mt-1 flex flex-wrap items-center gap-1.5 whitespace-nowrap text-[11px] font-bold text-slate-500">
+                            <span>{task.location || "ประจำห้อง"} · {task.slots_per_day} คน</span>
+                            <span className={`rounded-full border px-1.5 py-0.5 text-[10px] font-black ${getDutyWeightMeta(getEffectiveTaskWeight(task)).badgeClass}`}>
+                              น้ำหนัก {getEffectiveTaskWeight(task)}
+                            </span>
                           </span>
                         </th>
                         {days.map((day) => {
@@ -1010,20 +1046,42 @@ export function DutyScheduleView({
               <summary className="cursor-pointer text-xs font-black text-slate-800 select-none">
                 สรุปจำนวนครั้งเวรรายคนประจำเดือน {monthCalendar.monthLabelTh} ({students.length} คน)
               </summary>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
                 {students.map((student) => {
-                  const stat = monthlyCountsByStudent.get(student.id) || { assigned: 0, completed: 0, missed: 0 };
+                  const stat = monthlyCountsByStudent.get(student.id) || {
+                    assigned: 0,
+                    completed: 0,
+                    missed: 0,
+                    totalWeight: 0,
+                  };
+                  const isExcluded = Boolean(excludedStudentIds?.has(student.id));
                   return (
                     <div
                       key={student.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-xs ${
+                        isExcluded
+                          ? "border-slate-200 bg-slate-100/80 text-slate-400"
+                          : "border-slate-200 bg-white"
+                      }`}
                     >
-                      <span className="truncate font-bold text-slate-700">
-                        {student.student_code ? `${student.student_code}. ` : ""}
-                        {student.first_name} {student.last_name}
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className={`truncate font-bold ${isExcluded ? "line-through" : "text-slate-700"}`}>
+                          {student.student_code ? `${student.student_code}. ` : ""}
+                          {student.first_name} {student.last_name}
+                        </span>
+                        {isExcluded ? (
+                          <span className="shrink-0 rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-black text-slate-600">
+                            งดเวร
+                          </span>
+                        ) : null}
                       </span>
-                      <span className="shrink-0 font-black text-cyan-800">
+                      <span className="shrink-0 text-right font-black text-cyan-800">
                         {stat.assigned} ครั้ง
+                        {stat.totalWeight > 0 ? (
+                          <span className="ml-1 text-[10px] font-bold text-slate-500">
+                            · {stat.totalWeight} แต้ม
+                          </span>
+                        ) : null}
                         {stat.completed > 0 ? (
                           <span className="ml-1 text-[10px] font-bold text-emerald-600">
                             (ผ่าน {stat.completed})

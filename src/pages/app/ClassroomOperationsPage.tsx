@@ -48,6 +48,17 @@ import { DUTY_STATUS_CONFIG } from "../../types/duty";
 import { writeAuditLog } from "../../lib/auditLog";
 import { formatThaiMonthYear, formatThaiShortDate, getBangkokDate } from "../../lib/date";
 import {
+  computeWeightedFairDutyPlan,
+  DUTY_WEIGHT_OPTIONS,
+  getDutyWeightMeta,
+  getEffectiveTaskWeight,
+  loadExcludedStudentIds,
+  loadTaskWeightOverrides,
+  saveExcludedStudentIds,
+  saveTaskWeightOverride,
+  suggestDefaultTaskWeight,
+} from "../../lib/dutyFairScheduler";
+import {
   buildOfficialDocumentCode,
   buildOfficialFooterHtml,
   buildOfficialHeaderHtml,
@@ -96,6 +107,7 @@ interface DutyTask {
   rotation_strategy: "balanced" | "random" | "fixed" | "manual";
   slots_per_day: number;
   sort_order: number;
+  workload_weight?: number;
 }
 interface DutyAssignment {
   duty_date: string;
@@ -339,6 +351,12 @@ export function ClassroomOperationsPage({
   const [inspectionModalOpen, setInspectionModalOpen] = useState(false);
   const [posterModalOpen, setPosterModalOpen] = useState(false);
   const [dutyGenerationScope, setDutyGenerationScope] = useState<DutyGenerationScope>("day");
+  const [excludedStudentIds, setExcludedStudentIds] = useState<Set<string>>(() =>
+    loadExcludedStudentIds(session.workspace?.id || "demo", isDemo ? "demo-room" : ""),
+  );
+  const [recentAbsenceDaysByStudent, setRecentAbsenceDaysByStudent] = useState<Map<string, number>>(
+    () => new Map(),
+  );
   const [dutyGenerationDates, setDutyGenerationDates] = useState(() => {
     const today = getBangkokDate();
     const year = Number(today.slice(0, 4));
@@ -363,6 +381,7 @@ export function ClassroomOperationsPage({
     positivePoints: 1,
     rotationStrategy: "balanced" as DutyTask["rotation_strategy"],
     slotsPerDay: 1,
+    workloadWeight: 1,
   });
 
   const roomStudents = useMemo(
@@ -472,28 +491,119 @@ export function ClassroomOperationsPage({
     return totals;
   }, [behaviorPoints]);
 
+  useEffect(() => {
+    setExcludedStudentIds(loadExcludedStudentIds(session.workspace?.id || "demo", classroomId));
+  }, [classroomId, session.workspace?.id]);
+
+  const handleToggleExcludedStudent = useCallback(
+    (studentId: string) => {
+      setExcludedStudentIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(studentId)) next.delete(studentId);
+        else next.add(studentId);
+        saveExcludedStudentIds(session.workspace?.id || "demo", classroomId, next);
+        return next;
+      });
+    },
+    [classroomId, session.workspace?.id],
+  );
+
+  const handleSetExcludedStudents = useCallback(
+    (nextIds: Iterable<string>) => {
+      const next = new Set(nextIds);
+      setExcludedStudentIds(next);
+      saveExcludedStudentIds(session.workspace?.id || "demo", classroomId, next);
+    },
+    [classroomId, session.workspace?.id],
+  );
+
+  useEffect(() => {
+    if (!dutyGeneratorOpen || !supabase || !session.workspace || !isUuid(session.workspace.id) || !classroomId || isDemo) {
+      return;
+    }
+    const client = supabase;
+    const wsId = session.workspace.id;
+    let active = true;
+    const sinceDate = addDays(todayDutyDate, -30);
+
+    void (async () => {
+      try {
+        const { data: sessRows } = await client
+          .from("attendance_sessions")
+          .select("id,attendance_date")
+          .eq("workspace_id", wsId)
+          .eq("classroom_id", classroomId)
+          .gte("attendance_date", sinceDate)
+          .lte("attendance_date", todayDutyDate)
+          .limit(200);
+        if (!active || !sessRows || sessRows.length === 0) return;
+        const dateBySess = new Map<string, string>(
+          (sessRows as Array<{ id: string; attendance_date: string }>).map((s) => [s.id, s.attendance_date]),
+        );
+        const { data: recRows } = await client
+          .from("attendance_records")
+          .select("session_id,student_id,status")
+          .eq("workspace_id", wsId)
+          .in("session_id", Array.from(dateBySess.keys()))
+          .eq("status", "absent")
+          .limit(2000);
+        if (!active || !recRows) return;
+        const datesByStudent = new Map<string, Set<string>>();
+        (recRows as Array<{ session_id: string; student_id: string }>).forEach((rec) => {
+          const d = dateBySess.get(rec.session_id);
+          if (!d) return;
+          if (!datesByStudent.has(rec.student_id)) datesByStudent.set(rec.student_id, new Set());
+          datesByStudent.get(rec.student_id)!.add(d);
+        });
+        const counts = new Map<string, number>();
+        datesByStudent.forEach((dates, sid) => counts.set(sid, dates.size));
+        setRecentAbsenceDaysByStudent(counts);
+      } catch {
+        /* Non-blocking absence insight hint */
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [classroomId, dutyGeneratorOpen, isDemo, session.workspace, todayDutyDate]);
+
   const loadWorkspaceCore = useCallback(async () => {
     if (!supabase || !session.workspace || !isUuid(session.workspace.id) || isDemo) return;
     setBusy(true);
     const workspaceId = session.workspace.id;
+    const client = supabase;
+
+    const loadTasksWithFallback = async () => {
+      const withWeight = await client
+        .from("duty_tasks")
+        .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order,workload_weight")
+        .eq("workspace_id", workspaceId)
+        .order("sort_order");
+      if (withWeight.error && /workload_weight|42703/i.test(`${withWeight.error.code || ""} ${withWeight.error.message || ""}`)) {
+        return client
+          .from("duty_tasks")
+          .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
+          .eq("workspace_id", workspaceId)
+          .order("sort_order");
+      }
+      return withWeight;
+    };
+
     const [roomRes, studentRes, taskRes, behaviorRes] = await Promise.all([
-      supabase
+      client
         .from("classrooms")
         .select("id,name,academic_year,status,homeroom_teacher_profile_id")
         .eq("workspace_id", workspaceId)
         .order("name"),
-      supabase
+      client
         .from("students")
         .select("id,classroom_id,student_code,first_name,last_name")
         .eq("workspace_id", workspaceId)
         .eq("status", "active")
         .order("student_code"),
-      supabase
-        .from("duty_tasks")
-        .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
-        .eq("workspace_id", workspaceId)
-        .order("sort_order"),
-      supabase
+      loadTasksWithFallback(),
+      client
         .from("behavior_records")
         .select("student_id,points")
         .eq("workspace_id", workspaceId)
@@ -503,9 +613,14 @@ export function ClassroomOperationsPage({
     const coreError = [roomRes, studentRes, taskRes, behaviorRes].find((r) => r.error)?.error;
     if (coreError) setNotice(coreError.message);
     const roomRows = (roomRes.data || []) as Classroom[];
+    const weightOverrides = loadTaskWeightOverrides(workspaceId);
+    const hydratedTasks = ((taskRes.data || []) as DutyTask[]).map((item) => ({
+      ...item,
+      workload_weight: getEffectiveTaskWeight(item, weightOverrides),
+    }));
     setClassrooms(roomRows);
     setStudents((studentRes.data || []) as Student[]);
-    setTasks((taskRes.data || []) as DutyTask[]);
+    setTasks(hydratedTasks);
     setBehaviorPoints((behaviorRes.data || []) as BehaviorPoint[]);
 
     if (mode !== "duty") {
@@ -931,11 +1046,11 @@ export function ClassroomOperationsPage({
     setNotice(null);
     if (!isSupabaseReady || !supabase || isDemo) {
       const demoDutyTasks: DutyTask[] = [
-        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["กวาดเศษขยะใต้โต๊ะ", "ถูพื้นให้สะอาด"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-1`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "กวาดพื้น", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 2, sort_order: 10 },
-        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["มัดปากถุงขยะ", "นำไปทิ้งที่จุดรวมขยะ"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-2`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "ทิ้งขยะ", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 1, sort_order: 20 },
-        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["ลบกระดานสะอาด", "เคาะแปรงลบกระดาน"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-3`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "ลบกระดาน", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 1, sort_order: 30 },
-        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["จัดโต๊ะตรงแนว", "ยกเก้าอี้ขึ้นโต๊ะ"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-4`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "จัดโต๊ะเก้าอี้", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 2, sort_order: 40 },
-        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["รดน้ำต้นไม้หน้าห้อง", "เก็บอุปกรณ์เข้าที่"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-5`, instructions: "", is_active: true, location: "หน้าห้อง", missed_points: -1, name: "รดน้ำต้นไม้", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 1, sort_order: 50 },
+        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["กวาดเศษขยะใต้โต๊ะ", "ถูพื้นให้สะอาด"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-1`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "กวาดพื้น", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 2, sort_order: 10, workload_weight: 2 },
+        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["มัดปากถุงขยะ", "นำไปทิ้งที่จุดรวมขยะ"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-2`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "ทิ้งขยะ", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 1, sort_order: 20, workload_weight: 2 },
+        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["ลบกระดานสะอาด", "เคาะแปรงลบกระดาน"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-3`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "ลบกระดาน", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 1, sort_order: 30, workload_weight: 1 },
+        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["จัดโต๊ะตรงแนว", "ยกเก้าอี้ขึ้นโต๊ะ"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-4`, instructions: "", is_active: true, location: "ประจำห้อง", missed_points: -1, name: "จัดโต๊ะเก้าอี้", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 2, sort_order: 40, workload_weight: 2 },
+        { active_weekdays: [1, 2, 3, 4, 5], allow_substitute: true, checklist: ["รดน้ำต้นไม้หน้าห้อง", "เก็บอุปกรณ์เข้าที่"], classroom_id: targetRoomId, evidence_required: false, id: `demo-task-5`, instructions: "", is_active: true, location: "หน้าห้อง", missed_points: -1, name: "รดน้ำต้นไม้", positive_points: 1, rotation_strategy: "balanced", slots_per_day: 1, sort_order: 50, workload_weight: 1 },
       ];
       setTasks((prev) => [...prev.filter((t) => t.classroom_id !== targetRoomId), ...demoDutyTasks]);
       setNotice("สร้างหน้าที่เวรพื้นฐาน 5 รายการเรียบร้อยแล้ว (กวาดพื้น, ทิ้งขยะ, ลบกระดาน, จัดโต๊ะ, รดน้ำต้นไม้)");
@@ -972,43 +1087,57 @@ export function ClassroomOperationsPage({
       await seedDefaultTasks(classroomId);
       activeTasksList = uniqueTasks.filter((t) => t.is_active && t.rotation_strategy !== "manual");
     }
+    const eligibleStudents = roomStudents.filter((s) => !excludedStudentIds.has(s.id));
+    if (eligibleStudents.length === 0) {
+      setNotice("กรุณาเลือกนักเรียนร่วมจัดเวรอย่างน้อย 1 คน");
+      return;
+    }
     const range = getDutyGenerationRange();
     if (!range.start || !range.end || range.end < range.start) {
       setNotice("ช่วงวันที่จัดเวรไม่ถูกต้อง กรุณาตรวจสอบวันเริ่มต้นและวันสิ้นสุด");
       return;
     }
 
+    const weightOverrides = loadTaskWeightOverrides(session.workspace.id);
+    const activePool = activeTasksList.length ? activeTasksList : uniqueTasks.filter((t) => t.is_active);
+    const excludedCount = roomStudents.length - eligibleStudents.length;
+
     if (!isSupabaseReady || !supabase || isDemo) {
       setBusy(true);
-      const created: DutyAssignment[] = [];
-      let cur = range.start;
-      let studentCursor = 0;
-      const activePool = activeTasksList.length ? activeTasksList : uniqueTasks.filter((t) => t.is_active);
-      while (cur <= range.end && roomStudents.length > 0 && activePool.length > 0) {
-        const weekday = new Date(`${cur}T12:00:00`).getDay() || 7;
-        for (const task of activePool) {
-          if (!task.active_weekdays.includes(weekday)) continue;
-          for (let slot = 0; slot < (task.slots_per_day || 1); slot++) {
-            const student = roomStudents[studentCursor % roomStudents.length];
-            studentCursor += 1;
-            created.push({
-              duty_date: cur,
-              duty_task_id: task.id,
-              id: `demo-gen-${cur}-${task.id}-${slot}`,
-              status: "assigned",
-              student_id: student.id,
-              substitute_student_id: null,
-            });
-          }
-        }
-        cur = addDays(cur, 1);
-      }
+      const preservedChecked = assignments.filter(
+        (item) => item.duty_date >= range.start && item.duty_date <= range.end && item.status !== "assigned",
+      );
+      const priorStart = addDays(range.start, -30);
+      const priorRows = assignments.filter(
+        (item) => item.duty_date >= priorStart && item.duty_date < range.start,
+      );
+      const planResult = computeWeightedFairDutyPlan({
+        deterministicSeed: Date.now() % 997,
+        endDate: range.end,
+        preservedAssignments: preservedChecked,
+        priorAssignments: priorRows,
+        startDate: range.start,
+        students: eligibleStudents,
+        tasks: activePool,
+        weightOverrides,
+      });
+      const created: DutyAssignment[] = planResult.planned.map((slot) => ({
+        duty_date: slot.duty_date,
+        duty_task_id: slot.duty_task_id,
+        id: `demo-gen-${slot.duty_date}-${slot.duty_task_id}-${slot.slot_number}`,
+        status: "assigned",
+        student_id: slot.student_id,
+        substitute_student_id: null,
+      }));
       setAssignments((current) => [
         ...current.filter((item) => item.duty_date < range.start || item.duty_date > range.end || item.status !== "assigned"),
         ...created,
       ]);
       setDutyGeneratorOpen(false);
-      setNotice(`จัดเวรตัวอย่างสำเร็จ ${created.length} รายการ`);
+      const countSpread = planResult.stats.maxCount - planResult.stats.minCount;
+      setNotice(
+        `จัดเวรสมดุลสำเร็จ ${created.length} รายการ (${planResult.schoolDays} วัน) · คนละ ${planResult.stats.minCount}–${planResult.stats.maxCount} ครั้ง (ต่างกัน ${countSpread}) · น้ำหนัก ${planResult.stats.minWeight}–${planResult.stats.maxWeight} แต้ม${excludedCount > 0 ? ` · ยกเว้น ${excludedCount} คน` : ""}`,
+      );
       setWeekStart(startOfWeek(range.start));
       setSelectedMonth(range.start.slice(0, 7));
       setBusy(false);
@@ -1016,47 +1145,180 @@ export function ClassroomOperationsPage({
     }
 
     setBusy(true);
-    setNotice(null);
+    setNotice("กำลังคำนวณและจัดตารางเวรสมดุลตามน้ำหนักภาระงาน...");
+    const client = supabase;
+    const workspaceId = session.workspace.id;
+    const taskWeightsPayload: Record<string, number> = {};
+    activePool.forEach((t) => {
+      taskWeightsPayload[t.id] = getEffectiveTaskWeight(t, weightOverrides);
+    });
 
-    // Split date range into ~21-day chunks to prevent PostgreSQL statement timeout on large ranges (e.g. 150+ day term)
-    const chunks = splitDateRangeIntoChunks(range.start, range.end, 21);
+    // Try atomic v2 RPC first (balanced across entire date range in one pass)
+    const v2Res = await client.rpc("generate_weighted_duty_range", {
+      included_student_ids: eligibleStudents.map((s) => s.id),
+      target_classroom_id: classroomId,
+      target_end_date: range.end,
+      target_scope: dutyGenerationScope,
+      target_start_date: range.start,
+      target_workspace_id: workspaceId,
+      task_weight_overrides: taskWeightsPayload,
+    });
+
     let totalAssignments = 0;
     let totalSchoolDays = 0;
     let failedError: string | null = null;
 
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      if (chunks.length > 1) {
-        setNotice(`กำลังสุ่มจัดเวร... ช่วงที่ ${i + 1}/${chunks.length} (${formatThaiShortDate(chunk.start)} ถึง ${formatThaiShortDate(chunk.end)})`);
-      }
-      const { data, error } = await supabase.rpc("generate_balanced_duty_range", {
-        target_classroom_id: classroomId,
-        target_end_date: chunk.end,
-        target_scope: dutyGenerationScope,
-        target_start_date: chunk.start,
-        target_workspace_id: session.workspace.id,
-      });
+    if (!v2Res.error) {
+      const result = (v2Res.data || {}) as { assignments?: number; school_days?: number };
+      totalAssignments = result.assignments || 0;
+      totalSchoolDays = result.school_days || 0;
+    } else if (/generate_weighted_duty_range|PGRST202|42883/i.test(`${v2Res.error.code || ""} ${v2Res.error.message || ""}`)) {
+      // Expand-only zero-downtime fallback when 0109 migration has not been applied on remote DB yet
+      const taskIds = Array.from(classroomTaskIds);
+      const priorStart = addDays(range.start, -30);
+      const [holidayRes, existingAssignRes] = await Promise.all([
+        client
+          .from("school_calendar_days")
+          .select("calendar_date")
+          .eq("workspace_id", workspaceId)
+          .in("day_type", ["holiday", "closed"])
+          .gte("calendar_date", range.start)
+          .lte("calendar_date", range.end),
+        taskIds.length > 0
+          ? client
+              .from("duty_assignments")
+              .select("id,duty_task_id,duty_date,student_id,status,slot_number")
+              .eq("workspace_id", workspaceId)
+              .in("duty_task_id", taskIds)
+              .gte("duty_date", priorStart)
+              .lte("duty_date", range.end)
+              .limit(5000)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
 
-      if (error) {
-        failedError = `สุ่มจัดเวรช่วงที่ ${i + 1}/${chunks.length} ไม่สำเร็จ: ${error.message}`;
-        break;
-      }
+      if (existingAssignRes.error) {
+        failedError = `โหลดข้อมูลเดิมไม่สำเร็จ: ${existingAssignRes.error.message}`;
+      } else {
+        const holidaySet = new Set(
+          ((holidayRes.data || []) as Array<{ calendar_date: string }>).map((row) =>
+            String(row.calendar_date).slice(0, 10),
+          ),
+        );
+        const existingRows = (existingAssignRes.data || []) as Array<{
+          duty_date: string;
+          duty_task_id: string;
+          id: string;
+          slot_number?: number;
+          status: DutyStatus;
+          student_id: string;
+        }>;
+        const preservedChecked = existingRows.filter(
+          (row) => row.duty_date >= range.start && row.duty_date <= range.end && row.status !== "assigned",
+        );
+        const priorRows = existingRows.filter((row) => row.duty_date < range.start);
 
-      const result = (data || {}) as { assignments?: number; school_days?: number };
-      totalAssignments += result.assignments || 0;
-      totalSchoolDays += result.school_days || 0;
+        const planResult = computeWeightedFairDutyPlan({
+          deterministicSeed: Date.now() % 997,
+          endDate: range.end,
+          holidayDates: holidaySet,
+          preservedAssignments: preservedChecked,
+          priorAssignments: priorRows,
+          startDate: range.start,
+          students: eligibleStudents,
+          tasks: activePool,
+          weightOverrides,
+        });
+
+        totalSchoolDays = planResult.schoolDays;
+        totalAssignments = planResult.planned.length;
+
+        const neededWeekStarts = Array.from(
+          new Set(planResult.planned.map((slot) => startOfWeek(slot.duty_date))),
+        );
+
+        if (taskIds.length > 0) {
+          const delRes = await client
+            .from("duty_assignments")
+            .delete()
+            .eq("workspace_id", workspaceId)
+            .in("duty_task_id", taskIds)
+            .eq("status", "assigned")
+            .gte("duty_date", range.start)
+            .lte("duty_date", range.end);
+          if (delRes.error) {
+            failedError = `ล้างตารางเดิมไม่สำเร็จ: ${delRes.error.message}`;
+          }
+        }
+
+        if (!failedError && neededWeekStarts.length > 0) {
+          const weekRowsPayload = neededWeekStarts.map((wStart) => ({
+            classroom_id: classroomId,
+            generated_by: session.profile.id,
+            metadata: {
+              generation_scope: dutyGenerationScope,
+              range_end: range.end,
+              range_start: range.start,
+              scheduler_version: "weighted_fair_client_v2",
+            },
+            published_at: new Date().toISOString(),
+            status: "published",
+            strategy: "balanced",
+            week_start: wStart,
+            workspace_id: workspaceId,
+          }));
+
+          const weekUpsert = await client
+            .from("duty_weeks")
+            .upsert(weekRowsPayload, { onConflict: "workspace_id,classroom_id,week_start" })
+            .select("id,week_start");
+
+          if (weekUpsert.error) {
+            failedError = `สร้างสัปดาห์เวรไม่สำเร็จ: ${weekUpsert.error.message}`;
+          } else {
+            const weekIdByStart = new Map<string, string>(
+              ((weekUpsert.data || []) as Array<{ id: string; week_start: string }>).map((w) => [
+                w.week_start,
+                w.id,
+              ]),
+            );
+            const insertPayload = planResult.planned
+              .map((slot) => {
+                const wId = weekIdByStart.get(startOfWeek(slot.duty_date));
+                if (!wId) return null;
+                return {
+                  duty_date: slot.duty_date,
+                  duty_task_id: slot.duty_task_id,
+                  duty_week_id: wId,
+                  slot_number: slot.slot_number,
+                  student_id: slot.student_id,
+                  workspace_id: workspaceId,
+                };
+              })
+              .filter((row): row is NonNullable<typeof row> => row !== null);
+
+            for (let i = 0; i < insertPayload.length; i += 250) {
+              const batch = insertPayload.slice(i, i + 250);
+              const insRes = await client.from("duty_assignments").insert(batch);
+              if (insRes.error) {
+                failedError = `บันทึกรายการเวรไม่สำเร็จ: ${insRes.error.message}`;
+                break;
+              }
+            }
+          }
+        }
+      }
+    } else {
+      failedError = `สุ่มจัดเวรไม่สำเร็จ: ${v2Res.error.message}`;
     }
 
     if (failedError) {
       setNotice(failedError);
     } else {
       loadedAssignmentRangesRef.current.clear();
-      const loaded = await ensureAssignmentRangeLoaded(range.start, range.end, true);
-      if (!loaded) {
-        setNotice(`จัดเวรสำเร็จ ${totalAssignments} รายการ (${totalSchoolDays} วันเรียน)`);
-      } else {
-        setNotice(`จัดเวรสำเร็จ ${totalAssignments} รายการ ครอบคลุม ${totalSchoolDays} วันเรียน ระบบข้ามวันหยุดตามปฏิทินโรงเรียนแล้ว`);
-      }
+      await ensureAssignmentRangeLoaded(range.start, range.end, true);
+      setNotice(
+        `จัดเวรสมดุลสำเร็จ ${totalAssignments} รายการ ครอบคลุม ${totalSchoolDays} วันเรียน (ข้ามวันหยุดแล้ว)${excludedCount > 0 ? ` · ยกเว้น ${excludedCount} คน` : ""}`,
+      );
       setDutyGeneratorOpen(false);
       setWeekStart(startOfWeek(range.start));
       setSelectedMonth(range.start.slice(0, 7));
@@ -1064,7 +1326,14 @@ export function ClassroomOperationsPage({
         action: "duty.range_generated",
         entityId: classroomId,
         entityTable: "duty_weeks",
-        metadata: { classroomId, scope: dutyGenerationScope, ...range, assignments: totalAssignments, schoolDays: totalSchoolDays },
+        metadata: {
+          assignments: totalAssignments,
+          classroomId,
+          excludedCount,
+          schoolDays: totalSchoolDays,
+          scope: dutyGenerationScope,
+          ...range,
+        },
         riskLevel: "normal",
         source: "classroom_operations",
       });
@@ -1210,8 +1479,15 @@ export function ClassroomOperationsPage({
       addDays(weekStart, 4),
     ];
 
+    const eligibleGroupStudents = roomStudents.filter((s) => !excludedStudentIds.has(s.id));
+    if (eligibleGroupStudents.length === 0) {
+      setNotice("ไม่มีนักเรียนที่เปิดสิทธิ์จัดเวรในห้องนี้");
+      setBusy(false);
+      return;
+    }
+
     const groups: Student[][] = [[], [], [], [], []];
-    roomStudents.forEach((student, index) => {
+    eligibleGroupStudents.forEach((student, index) => {
       groups[index % 5].push(student);
     });
 
@@ -1422,10 +1698,11 @@ export function ClassroomOperationsPage({
       positivePoints: task.positive_points,
       rotationStrategy: task.rotation_strategy,
       slotsPerDay: task.slots_per_day,
+      workloadWeight: getEffectiveTaskWeight(task),
     } : {
       activeWeekdays: [1, 2, 3, 4, 5], allowSubstitute: true, checklist: "", evidenceRequired: false,
       instructions: "", isActive: true, location: "", missedPoints: -1, name: "", positivePoints: 1,
-      rotationStrategy: "balanced", slotsPerDay: 1,
+      rotationStrategy: "balanced", slotsPerDay: 1, workloadWeight: 1,
     });
   }
 
@@ -1440,9 +1717,12 @@ export function ClassroomOperationsPage({
     const clampedMissed = Math.min(0, taskForm.missedPoints);
     const clampedPositive = Math.max(0, taskForm.positivePoints);
     const clampedSlots = Math.max(1, Math.min(10, taskForm.slotsPerDay));
+    const clampedWeight = Math.max(1, Math.min(5, Math.round(taskForm.workloadWeight || 1)));
+    const workspaceKey = session.workspace?.id || "demo";
 
     if (!isSupabaseReady || !supabase || !session.workspace || isDemo) {
       if (editingTaskId) {
+        saveTaskWeightOverride(workspaceKey, editingTaskId, clampedWeight);
         setTasks((curr) =>
           curr.map((item) =>
             item.id === editingTaskId
@@ -1460,19 +1740,22 @@ export function ClassroomOperationsPage({
                   positive_points: clampedPositive,
                   rotation_strategy: taskForm.rotationStrategy,
                   slots_per_day: clampedSlots,
+                  workload_weight: clampedWeight,
                 }
               : item,
           ),
         );
         setNotice("แก้ไขหน้าที่เวรเรียบร้อยแล้ว");
       } else {
+        const demoId = `demo-task-${Date.now()}`;
+        saveTaskWeightOverride(workspaceKey, demoId, clampedWeight);
         const demoTask: DutyTask = {
           active_weekdays: taskForm.activeWeekdays,
           allow_substitute: taskForm.allowSubstitute,
           checklist: checklistArr,
           classroom_id: classroomId,
           evidence_required: taskForm.evidenceRequired,
-          id: `demo-task-${Date.now()}`,
+          id: demoId,
           instructions: trimmedInstructions,
           is_active: taskForm.isActive,
           location: trimmedLocation,
@@ -1482,6 +1765,7 @@ export function ClassroomOperationsPage({
           rotation_strategy: taskForm.rotationStrategy,
           slots_per_day: clampedSlots,
           sort_order: classroomTasks.length * 10 + 10,
+          workload_weight: clampedWeight,
         };
         setTasks((curr) => [...curr, demoTask]);
         setNotice("เพิ่มหน้าที่เวรเรียบร้อยแล้ว");
@@ -1492,7 +1776,8 @@ export function ClassroomOperationsPage({
     }
 
     setBusy(true);
-    const payload = {
+    const client = supabase;
+    const basePayload = {
       active_weekdays: taskForm.activeWeekdays,
       allow_substitute: taskForm.allowSubstitute,
       checklist: checklistArr,
@@ -1508,24 +1793,39 @@ export function ClassroomOperationsPage({
       slots_per_day: clampedSlots,
       workspace_id: session.workspace.id,
     };
-    const result = editingTaskId
-      ? await supabase
-          .from("duty_tasks")
-          .update(payload)
-          .eq("id", editingTaskId)
-          .eq("workspace_id", session.workspace.id)
-          .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
-          .single()
-      : await supabase
-          .from("duty_tasks")
-          .insert({ ...payload, created_by: session.profile.id, sort_order: classroomTasks.length * 10 + 10 })
-          .select("id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order")
-          .single();
+
+    const runSaveWithWeight = (includeWeight: boolean) => {
+      const payload = includeWeight ? { ...basePayload, workload_weight: clampedWeight } : basePayload;
+      const selectCols = includeWeight
+        ? "id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order,workload_weight"
+        : "id,classroom_id,name,location,instructions,checklist,active_weekdays,slots_per_day,positive_points,missed_points,rotation_strategy,allow_substitute,evidence_required,is_active,sort_order";
+
+      return editingTaskId
+        ? client
+            .from("duty_tasks")
+            .update(payload)
+            .eq("id", editingTaskId)
+            .eq("workspace_id", session.workspace!.id)
+            .select(selectCols)
+            .single()
+        : client
+            .from("duty_tasks")
+            .insert({ ...payload, created_by: session.profile.id, sort_order: classroomTasks.length * 10 + 10 })
+            .select(selectCols)
+            .single();
+    };
+
+    let result = await runSaveWithWeight(true);
+    if (result.error && /workload_weight|42703/i.test(`${result.error.code || ""} ${result.error.message || ""}`)) {
+      result = await runSaveWithWeight(false);
+    }
 
     if (result.error) {
       setNotice(result.error.message);
     } else if (result.data) {
-      const savedTask = result.data as DutyTask;
+      const savedRow = result.data as unknown as DutyTask;
+      saveTaskWeightOverride(workspaceKey, savedRow.id, clampedWeight);
+      const savedTask: DutyTask = { ...savedRow, workload_weight: clampedWeight };
       setTasks((curr) =>
         editingTaskId
           ? curr.map((item) => (item.id === editingTaskId ? savedTask : item))
@@ -2329,6 +2629,7 @@ export function ClassroomOperationsPage({
             assignments={roomAssignments}
             busy={busy}
             canManage={canManageDuty}
+            excludedStudentIds={excludedStudentIds}
             monthAssignments={monthAssignments}
             onDeleteAssignment={handleUnassignStudent}
             onMonthChange={setSelectedMonth}
@@ -2360,17 +2661,21 @@ export function ClassroomOperationsPage({
           />
           {dutyGeneratorOpen ? (
             <DutyGenerationDialog
+              absenceDaysByStudent={recentAbsenceDaysByStudent}
               busy={busy}
               dates={dutyGenerationDates}
+              excludedStudentIds={excludedStudentIds}
               onClose={() => setDutyGeneratorOpen(false)}
               onConfirm={() => void generateDuty()}
               onDates={setDutyGenerationDates}
               onScope={setDutyGenerationScope}
+              onSetExcludedStudents={handleSetExcludedStudents}
+              onToggleExcludedStudent={handleToggleExcludedStudent}
               range={getDutyGenerationRange()}
               roomName={classrooms.find((room) => room.id === classroomId)?.name || "-"}
               scope={dutyGenerationScope}
-              studentCount={roomStudents.length}
-              taskCount={uniqueTasks.filter((task) => task.is_active && task.rotation_strategy !== "manual").length}
+              students={roomStudents}
+              tasks={uniqueTasks}
             />
           ) : null}
           <aside className="grid content-start gap-4">
@@ -2466,27 +2771,35 @@ export function ClassroomOperationsPage({
               </div>
             ) : (
               <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {uniqueTasks.map((task) => (
+                {uniqueTasks.map((task) => {
+                  const weight = getEffectiveTaskWeight(task);
+                  const weightMeta = getDutyWeightMeta(weight);
+                  return (
                   <article
                     className={`rounded-2xl border p-4 shadow-xs transition ${
                       task.is_active ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-60"
                     }`}
                     key={task.id}
                   >
-                    <div className="flex items-start justify-between">
+                    <div className="flex items-start justify-between gap-2">
                       <div>
                         <h4 className="font-black text-slate-900">{task.name}</h4>
                         <p className="mt-0.5 text-xs text-slate-500">
                           {task.location || "ประจำห้อง"} · {task.slots_per_day} คน/วัน
                         </p>
                       </div>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
-                          task.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {task.is_active ? "เปิดใช้" : "ปิด"}
-                      </span>
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-black ${weightMeta.badgeClass}`}>
+                          น้ำหนัก {weight} ({weightMeta.label})
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                            task.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {task.is_active ? "เปิดใช้" : "ปิด"}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="mt-3 flex flex-wrap gap-1">
@@ -2537,7 +2850,8 @@ export function ClassroomOperationsPage({
                       </button>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2743,19 +3057,6 @@ function addDays(value: string, count: number) {
   date.setDate(date.getDate() + count);
   return date.toISOString().slice(0, 10);
 }
-
-function splitDateRangeIntoChunks(startDate: string, endDate: string, maxDays = 21): Array<{ start: string; end: string }> {
-  const chunks: Array<{ start: string; end: string }> = [];
-  let currentStart = startDate;
-
-  while (currentStart <= endDate) {
-    const chunkEndCandidate = addDays(currentStart, maxDays - 1);
-    const chunkEnd = chunkEndCandidate < endDate ? chunkEndCandidate : endDate;
-    chunks.push({ start: currentStart, end: chunkEnd });
-    currentStart = addDays(chunkEnd, 1);
-  }
-  return chunks;
-}
 function escapeDutyHtml(value: string) {
   return value.replace(/[&<>'"]/g, (character) => ({
     "&": "&amp;",
@@ -2773,29 +3074,37 @@ function startOfWeek(value: string) {
 }
 
 function DutyGenerationDialog({
+  absenceDaysByStudent,
   busy,
   dates,
+  excludedStudentIds,
   onClose,
   onConfirm,
   onDates,
   onScope,
+  onSetExcludedStudents,
+  onToggleExcludedStudent,
   range,
   roomName,
   scope,
-  studentCount,
-  taskCount,
+  students,
+  tasks,
 }: {
+  absenceDaysByStudent: Map<string, number>;
   busy: boolean;
   dates: { day: string; month: string; termEnd: string; termStart: string };
+  excludedStudentIds: Set<string>;
   onClose: () => void;
   onConfirm: () => void;
   onDates: (value: { day: string; month: string; termEnd: string; termStart: string }) => void;
   onScope: (value: DutyGenerationScope) => void;
+  onSetExcludedStudents: (nextIds: Iterable<string>) => void;
+  onToggleExcludedStudent: (studentId: string) => void;
   range: { end: string; start: string };
   roomName: string;
   scope: DutyGenerationScope;
-  studentCount: number;
-  taskCount: number;
+  students: Student[];
+  tasks: DutyTask[];
 }) {
   const scopeOptions: Array<{
     description: string;
@@ -2810,18 +3119,39 @@ function DutyGenerationDialog({
   const days = range.start && range.end
     ? Math.max(0, Math.round((new Date(`${range.end}T12:00:00`).getTime() - new Date(`${range.start}T12:00:00`).getTime()) / 86400000) + 1)
     : 0;
-  const displayDate = (value: string) => value
-    ? new Intl.DateTimeFormat("th-TH", { dateStyle: "medium" }).format(new Date(`${value}T12:00:00`))
-    : "-";
+  const displayDate = (value: string) => formatThaiShortDate(value);
+  const activeTasks = useMemo(
+    () => tasks.filter((task) => task.is_active && task.rotation_strategy !== "manual"),
+    [tasks],
+  );
+  const includedStudents = useMemo(
+    () => students.filter((student) => !excludedStudentIds.has(student.id)),
+    [excludedStudentIds, students],
+  );
+  const frequentAbsentees = useMemo(
+    () => students.filter((student) => (absenceDaysByStudent.get(student.id) || 0) >= 3),
+    [absenceDaysByStudent, students],
+  );
+  const previewPlan = useMemo(() => {
+    if (!range.start || !range.end || range.end < range.start || !includedStudents.length || !activeTasks.length) {
+      return null;
+    }
+    return computeWeightedFairDutyPlan({
+      startDate: range.start,
+      endDate: range.end,
+      students: includedStudents,
+      tasks: activeTasks,
+    });
+  }, [activeTasks, includedStudents, range.end, range.start]);
 
   return (
     <div aria-labelledby="duty-generator-title" aria-modal="true" className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto bg-slate-950/65 p-4 backdrop-blur-md" role="dialog">
-      <div className="my-auto w-full max-w-3xl overflow-visible rounded-[28px] border border-white/15 bg-white shadow-2xl dark:bg-[#171a16]">
-        <div className="flex items-start justify-between gap-5 border-b border-slate-200 bg-gradient-to-br from-slate-950 to-slate-900 p-5 text-white sm:p-7">
+      <div className="my-auto w-full max-w-4xl overflow-visible rounded-[28px] border border-white/15 bg-white shadow-2xl dark:bg-[#171a16]">
+        <div className="flex items-start justify-between gap-5 rounded-t-[28px] border-b border-slate-200 bg-gradient-to-br from-slate-950 to-slate-900 p-5 text-white sm:p-7">
           <div>
-            <p className="text-xs font-black uppercase tracking-[0.18em] text-lime-300">Smart duty rotation</p>
-            <h2 className="mt-2 text-2xl font-black" id="duty-generator-title">สุ่มจัดเวรตามช่วงเวลา</h2>
-            <p className="mt-2 max-w-xl text-sm font-bold leading-6 text-slate-300">กำลังจัดเวรเฉพาะห้อง <span className="text-lime-300">{roomName}</span> · ระบบจะไม่ดึงนักเรียนจากห้องอื่นมาปะปน</p>
+            <p className="text-xs font-black uppercase tracking-[0.18em] text-lime-300">Weighted Fair Duty Scheduler</p>
+            <h2 className="mt-2 text-2xl font-black" id="duty-generator-title">สุ่มจัดเวรแบบสมดุลและถ่วงน้ำหนัก</h2>
+            <p className="mt-2 max-w-2xl text-sm font-bold leading-6 text-slate-300">กำลังจัดเวรเฉพาะห้อง <span className="text-lime-300">{roomName}</span> · กระจายจำนวนครั้งเท่าเทียม เฉลี่ยน้ำหนักงานหนัก–เบา และคัดคนงดเวรได้</p>
           </div>
           <button aria-label="ปิด" className="grid size-10 shrink-0 place-items-center rounded-full border border-white/15 text-slate-300 transition hover:bg-white/10 hover:text-white" disabled={busy} onClick={onClose} type="button"><X size={19} /></button>
         </div>
@@ -2849,15 +3179,126 @@ function DutyGenerationDialog({
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Metric label="นักเรียน" value={`${studentCount} คน`} />
-            <Metric label="หน้าที่อัตโนมัติ" value={`${taskCount} งาน`} />
+            <Metric label="นักเรียนร่วมเวร" value={`${includedStudents.length}/${students.length} คน`} />
+            <Metric label="หน้าที่อัตโนมัติ" value={`${activeTasks.length} งาน`} />
             <Metric label="ช่วงเวลา" value={`${days} วัน`} />
             <Metric label="ตั้งแต่" value={displayDate(range.start)} />
           </div>
+
+          <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:bg-white/[0.03]">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="inline-flex items-center gap-1.5 text-sm font-black text-slate-900 dark:text-white">
+                  <Users className="text-cyan-600" size={16} />
+                  เลือกนักเรียนที่ร่วมจัดเวร ({includedStudents.length}/{students.length} คน)
+                </h3>
+                <p className="mt-0.5 text-xs font-bold text-slate-500">
+                  ติ๊กออกสำหรับนักเรียนที่ขาดเรียนนาน ลาป่วย หรือพักการทำเวร เพื่อไม่ให้ช่องเวรว่าง
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-black text-slate-700 hover:bg-slate-100"
+                  onClick={() => onSetExcludedStudents([])}
+                  type="button"
+                >
+                  เลือกทั้งหมด
+                </button>
+                <button
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-black text-slate-600 hover:bg-slate-100"
+                  onClick={() => onSetExcludedStudents(students.map((student) => student.id))}
+                  type="button"
+                >
+                  ไม่เลือกเลย
+                </button>
+                {frequentAbsentees.length > 0 ? (
+                  <button
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-black text-amber-800 hover:bg-amber-100"
+                    onClick={() => onSetExcludedStudents(frequentAbsentees.map((student) => student.id))}
+                    type="button"
+                  >
+                    ยกเว้นผู้ขาดบ่อย ≥ 3 วัน ({frequentAbsentees.length})
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="mt-3 grid max-h-52 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+              {students.map((student) => {
+                const included = !excludedStudentIds.has(student.id);
+                const absentDays = absenceDaysByStudent.get(student.id) || 0;
+                return (
+                  <label
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                      included
+                        ? "border-cyan-200 bg-white text-slate-800 hover:border-cyan-300"
+                        : "border-slate-200 bg-slate-100/80 text-slate-400"
+                    }`}
+                    key={student.id}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <input
+                        checked={included}
+                        className="size-4 shrink-0 rounded accent-cyan-600"
+                        onChange={() => onToggleExcludedStudent(student.id)}
+                        type="checkbox"
+                      />
+                      <span className={`truncate font-bold ${included ? "text-slate-800" : "line-through"}`}>
+                        {student.student_code ? `${student.student_code}. ` : ""}
+                        {student.first_name} {student.last_name}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      {absentDays > 0 ? (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                            absentDays >= 3
+                              ? "bg-rose-100 text-rose-700"
+                              : "bg-amber-100 text-amber-700"
+                          }`}
+                        >
+                          ขาด {absentDays} วัน
+                        </span>
+                      ) : null}
+                      {!included ? (
+                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-black text-slate-600">
+                          งดเวร
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {includedStudents.length === 0 ? (
+            <p className="mt-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-black text-rose-700">
+              <AlertCircle size={16} />
+              กรุณาเลือกนักเรียนอย่างน้อย 1 คนเพื่อใช้ในการจัดเวร
+            </p>
+          ) : previewPlan && previewPlan.stats.totalSlots > 0 ? (
+            <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-900">
+                  <Sparkles className="text-emerald-600" size={15} />
+                  คาดการณ์ความสมดุล ({previewPlan.schoolDays} วันเรียน · {previewPlan.stats.totalSlots} ตำแหน่งเวร)
+                </p>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-black text-emerald-800">
+                  ต่างกันไม่เกิน {previewPlan.stats.maxCount - previewPlan.stats.minCount} ครั้ง
+                </span>
+              </div>
+              <div className="mt-2 grid gap-2 text-xs font-bold text-emerald-800 sm:grid-cols-2">
+                <p>จำนวนครั้ง/คน: {previewPlan.stats.minCount}–{previewPlan.stats.maxCount} ครั้ง (เฉลี่ย {previewPlan.stats.avgCount.toFixed(1)})</p>
+                <p>น้ำหนักภาระงาน/คน: {previewPlan.stats.minWeight}–{previewPlan.stats.maxWeight} แต้ม (เฉลี่ย {previewPlan.stats.avgWeight.toFixed(1)} แต้ม)</p>
+              </div>
+            </div>
+          ) : null}
+
           <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold leading-5 text-amber-800 dark:border-amber-300/20 dark:bg-amber-300/10 dark:text-amber-200">หากช่วงนี้มีตารางที่ยัง “รอตรวจ” ระบบจะจัดใหม่ ส่วนผลเวรที่ตรวจแล้วจะถูกเก็บไว้เพื่อป้องกันข้อมูลสูญหาย</p>
           <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button className="h-11 rounded-2xl border border-slate-200 px-5 text-sm font-black text-slate-600 hover:bg-slate-50 dark:text-slate-300" disabled={busy} onClick={onClose} type="button">ยกเลิก</button>
-            <button className="blue-action inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-6 text-sm font-black disabled:opacity-50" disabled={busy || !range.start || !range.end || range.end < range.start} onClick={onConfirm} type="button"><Scale size={17} />{busy ? "กำลังจัดตาราง..." : `ยืนยันสุ่มแบบ${scope === "day" ? "รายวัน" : scope === "month" ? "รายเดือน" : "รายเทอม"}`}</button>
+            <button className="blue-action inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-6 text-sm font-black disabled:opacity-50" disabled={busy || !range.start || !range.end || range.end < range.start || includedStudents.length === 0 || activeTasks.length === 0} onClick={onConfirm} type="button"><Scale size={17} />{busy ? "กำลังจัดตาราง..." : `ยืนยันสุ่มแบบ${scope === "day" ? "รายวัน" : scope === "month" ? "รายเดือน" : "รายเทอม"}`}</button>
           </div>
         </div>
       </div>
@@ -2946,6 +3387,7 @@ type DutyTaskForm = {
   positivePoints: number;
   rotationStrategy: DutyTask["rotation_strategy"];
   slotsPerDay: number;
+  workloadWeight: number;
 };
 
 function DutyTaskSettings({
@@ -2998,7 +3440,10 @@ function DutyTaskSettings({
 
       <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(380px,0.9fr)]">
         <div className="grid max-h-[calc(100vh-220px)] content-start gap-2 overflow-y-auto pr-1">
-          {tasks.length ? tasks.map((task) => (
+          {tasks.length ? tasks.map((task) => {
+            const weight = getEffectiveTaskWeight(task);
+            const weightMeta = getDutyWeightMeta(weight);
+            return (
             <article className={`rounded-2xl border p-4 ${task.is_active ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-70"}`} key={task.id}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -3006,6 +3451,9 @@ function DutyTaskSettings({
                     <h3 className="font-black text-slate-950">{task.name}</h3>
                     <span className={`rounded-full px-2 py-1 text-[11px] font-black ${task.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>
                       {task.is_active ? "ใช้งาน" : "พักใช้งาน"}
+                    </span>
+                    <span className={`rounded-full border px-2 py-0.5 text-[11px] font-black ${weightMeta.badgeClass}`}>
+                      น้ำหนัก {weight} ({weightMeta.label})
                     </span>
                   </div>
                   <p className="mt-1 text-xs font-bold text-slate-500">
@@ -3037,7 +3485,8 @@ function DutyTaskSettings({
                 </div>
               </div>
             </article>
-          )) : (
+            );
+          }) : (
             <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm font-bold text-slate-500">ยังไม่มีหน้าที่เวร กดเพิ่มหน้าที่เพื่อเริ่มออกแบบ</div>
           )}
         </div>
@@ -3046,7 +3495,19 @@ function DutyTaskSettings({
           <h3 className="text-lg font-black text-slate-950">{selectedTask ? `แก้ไข ${selectedTask.name}` : "เพิ่มหน้าที่เวร"}</h3>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-xs font-black text-slate-600">ชื่อหน้าที่
-              <input className="nexus-field h-11 px-3" onChange={(event) => onForm({ ...form, name: event.target.value })} required value={form.name} />
+              <input
+                className="nexus-field h-11 px-3"
+                onChange={(event) => {
+                  const nextName = event.target.value;
+                  onForm({
+                    ...form,
+                    name: nextName,
+                    workloadWeight: !editingTaskId ? suggestDefaultTaskWeight(nextName) : form.workloadWeight,
+                  });
+                }}
+                required
+                value={form.name}
+              />
             </label>
             <label className="grid gap-1 text-xs font-black text-slate-600">จุดปฏิบัติงาน
               <input className="nexus-field h-11 px-3" onChange={(event) => onForm({ ...form, location: event.target.value })} placeholder="เช่น หน้าอาคาร 1" value={form.location} />
@@ -3063,6 +3524,37 @@ function DutyTaskSettings({
               </select>
             </label>
           </div>
+          <fieldset className="mt-4">
+            <legend className="text-xs font-black text-slate-600">
+              น้ำหนักภาระงาน (ยิ่งมาก ระบบยิ่งกระจายห่างและไม่ให้คนเดิมโดนซ้ำติดกัน)
+            </legend>
+            <div className="mt-2 grid grid-cols-5 gap-1.5">
+              {DUTY_WEIGHT_OPTIONS.map((option) => {
+                const selected = (form.workloadWeight || 1) === option.value;
+                return (
+                  <button
+                    className={`rounded-xl border px-2 py-2 text-center transition ${
+                      selected
+                        ? "border-cyan-500 bg-cyan-600 text-white shadow-sm"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-cyan-300"
+                    }`}
+                    key={option.value}
+                    onClick={() => onForm({ ...form, workloadWeight: option.value })}
+                    title={option.hint}
+                    type="button"
+                  >
+                    <span className="block text-sm font-black">{option.value}</span>
+                    <span className={`block text-[10px] font-bold ${selected ? "text-cyan-100" : "text-slate-500"}`}>
+                      {option.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[11px] font-bold text-slate-500">
+              ตัวอย่าง: {getDutyWeightMeta(form.workloadWeight || 1).hint}
+            </p>
+          </fieldset>
           <fieldset className="mt-4">
             <legend className="text-xs font-black text-slate-600">วันที่มีหน้าที่นี้</legend>
             <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-7">

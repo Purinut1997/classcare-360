@@ -34,6 +34,7 @@ export interface DutyTask {
   rotation_strategy: DutyRotationStrategy;
   slots_per_day: number;
   sort_order: number;
+  workload_weight?: number;
 }
 
 export interface DutyAssignment {
@@ -70,6 +71,7 @@ export interface DutyTaskForm {
   positivePoints: number;
   rotationStrategy: DutyRotationStrategy;
   slotsPerDay: number;
+  workloadWeight: number;
 }
 
 export const DUTY_STATUS_CONFIG: Record<DutyStatus, { label: string; tone: string; badgeClass: string }> = {

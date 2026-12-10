@@ -6,6 +6,7 @@ import {
   buildOfficialReportCss,
   buildOfficialSignaturesHtml,
 } from "./officialReport";
+import { getEffectiveTaskWeight } from "./dutyFairScheduler";
 import type { DutyAssignment, DutyTask, Student } from "../types/duty";
 
 export interface MonthCalendarCell {
@@ -753,10 +754,12 @@ export function buildMonthlyOfficialDutyHtml({
   ).length;
   const missedCount = monthAssignments.filter((item) => item.status === "missed").length;
 
-  const countsByStudent = new Map<string, { assigned: number; completed: number; missed: number }>();
+  const taskById = new Map(tasks.map((task) => [task.id, task]));
+  const countsByStudent = new Map<string, { assigned: number; completed: number; missed: number; weight: number }>();
   monthAssignments.forEach((item) => {
-    const curr = countsByStudent.get(item.student_id) || { assigned: 0, completed: 0, missed: 0 };
+    const curr = countsByStudent.get(item.student_id) || { assigned: 0, completed: 0, missed: 0, weight: 0 };
     curr.assigned += 1;
+    curr.weight += getEffectiveTaskWeight(taskById.get(item.duty_task_id));
     if (item.status === "completed" || item.status === "substituted") curr.completed += 1;
     if (item.status === "missed") curr.missed += 1;
     countsByStudent.set(item.student_id, curr);
@@ -897,8 +900,8 @@ export function buildMonthlyOfficialDutyHtml({
             <div class="summary-title">สรุปจำนวนเวรรายบุคคลประจำเดือน (${students.length} คน) — เรียงตามเลขที่/รหัสนักเรียน</div>
             ${students
               .map((s) => {
-                const stat = countsByStudent.get(s.id) || { assigned: 0, completed: 0, missed: 0 };
-                return `<div class="summary-row"><span>${escapeHtml(s.student_code ? `${s.student_code}. ` : "")}${escapeHtml(s.first_name)}</span><strong>${stat.assigned} ครั้ง${stat.completed ? ` (ผ่าน ${stat.completed})` : ""}</strong></div>`;
+                const stat = countsByStudent.get(s.id) || { assigned: 0, completed: 0, missed: 0, weight: 0 };
+                return `<div class="summary-row"><span>${escapeHtml(s.student_code ? `${s.student_code}. ` : "")}${escapeHtml(s.first_name)}</span><strong>${stat.assigned} ครั้ง${stat.weight > 0 ? ` · ${stat.weight} แต้ม` : ""}${stat.completed ? ` (ผ่าน ${stat.completed})` : ""}</strong></div>`;
               })
               .join("")}
           </section>`
