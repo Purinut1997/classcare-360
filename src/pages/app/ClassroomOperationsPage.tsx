@@ -10,11 +10,13 @@ import {
   CalendarRange,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Download,
   GraduationCap,
   LockKeyhole,
+  Minus,
   Pencil,
   Plus,
   Printer,
@@ -24,6 +26,7 @@ import {
   Scale,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
@@ -1796,9 +1799,8 @@ export function ClassroomOperationsPage({
         };
         setTasks((curr) => [...curr, demoTask]);
         setNotice("เพิ่มหน้าที่เวรเรียบร้อยแล้ว");
+        editTask();
       }
-      setEditingTaskId(null);
-      setDesignerOpen(false);
       return;
     }
 
@@ -1866,9 +1868,13 @@ export function ClassroomOperationsPage({
           ? curr.map((item) => (item.id === editingTaskId ? savedTask : item))
           : [...curr, savedTask],
       );
-      setEditingTaskId(null);
-      setDesignerOpen(false);
-      setNotice(editingTaskId ? "แก้ไขหน้าที่เวรเรียบร้อยแล้ว" : "เพิ่มหน้าที่เวรเรียบร้อยแล้ว");
+      if (editingTaskId) {
+        setEditingTaskId(savedTask.id);
+        setNotice("แก้ไขหน้าที่เวรเรียบร้อยแล้ว");
+      } else {
+        editTask();
+        setNotice("เพิ่มหน้าที่เวรเรียบร้อยแล้ว");
+      }
     }
     setBusy(false);
   }
@@ -3026,7 +3032,7 @@ export function ClassroomOperationsPage({
           editingTaskId={editingTaskId}
           form={taskForm}
           getDeleteImpact={(task) => assignments.filter((item) => (taskAliasIds.get(task.id) || [task.id]).includes(item.duty_task_id)).length}
-          onCancel={() => setEditingTaskId(null)}
+          onCancel={() => editTask()}
           onClose={() => setDesignerOpen(false)}
           onDelete={(task) => deleteDutyTask(task, taskAliasIds.get(task.id) || [task.id])}
           onEdit={editTask}
@@ -3425,6 +3431,23 @@ type DutyTaskForm = {
   workloadWeight: number;
 };
 
+const QUICK_DUTY_TEMPLATES: ReadonlyArray<{
+  activeWeekdays: number[];
+  checklist: string;
+  location: string;
+  name: string;
+  slotsPerDay: number;
+  workloadWeight: number;
+}> = [
+  { name: "กวาดพื้น", location: "ในห้องเรียน", slotsPerDay: 2, workloadWeight: 2, activeWeekdays: [1, 2, 3, 4, 5], checklist: "กวาดเศษขยะใต้โต๊ะ\nเก็บอุปกรณ์เข้าที่" },
+  { name: "ถูพื้น", location: "ในห้องเรียน", slotsPerDay: 2, workloadWeight: 3, activeWeekdays: [1, 2, 3, 4, 5], checklist: "ถูพื้นทั่วห้องให้สะอาด\nซักและผึ่งไม้ถูพื้น" },
+  { name: "ทิ้งขยะ", location: "จุดรวมขยะ", slotsPerDay: 1, workloadWeight: 2, activeWeekdays: [1, 2, 3, 4, 5], checklist: "มัดปากถุงขยะ\nเปลี่ยนถุงใหม่" },
+  { name: "ลบกระดาน", location: "หน้าชั้นเรียน", slotsPerDay: 1, workloadWeight: 1, activeWeekdays: [1, 2, 3, 4, 5], checklist: "ลบกระดานสะอาด\nเคาะแปรงลบกระดาน" },
+  { name: "ล้างห้องน้ำ", location: "ห้องน้ำประจำชั้น", slotsPerDay: 2, workloadWeight: 4, activeWeekdays: [1, 2, 3, 4, 5], checklist: "ล้างพื้นและโถสุขภัณฑ์\nเช็คความสะอาดก่อนปิด" },
+  { name: "จัดโต๊ะเก้าอี้", location: "ในห้องเรียน", slotsPerDay: 2, workloadWeight: 2, activeWeekdays: [1, 2, 3, 4, 5], checklist: "จัดโต๊ะตรงแนว\nยกเก้าอี้ขึ้นโต๊ะ" },
+  { name: "รดน้ำต้นไม้", location: "หน้าห้องเรียน", slotsPerDay: 1, workloadWeight: 1, activeWeekdays: [1, 2, 3, 4, 5], checklist: "รดน้ำต้นไม้หน้าห้อง\nเก็บอุปกรณ์เข้าที่" },
+];
+
 function DutyTaskSettings({
   busy,
   editingTaskId,
@@ -3453,85 +3476,221 @@ function DutyTaskSettings({
   tasks: DutyTask[];
 }) {
   const [deleteCandidate, setDeleteCandidate] = useState<DutyTask | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const selectedTask = editingTaskId
     ? tasks.find((task) => task.id === editingTaskId)
     : null;
+  const activeTasksCount = tasks.filter((task) => task.is_active).length;
+  const totalDailySlots = tasks
+    .filter((task) => task.is_active)
+    .reduce((sum, task) => sum + Math.max(1, task.slots_per_day || 1), 0);
+  const strategyLabel =
+    form.rotationStrategy === "balanced"
+      ? "จัดสมดุล"
+      : form.rotationStrategy === "random"
+        ? "สุ่มรายสัปดาห์"
+        : form.rotationStrategy === "fixed"
+          ? "ชุดเดิม"
+          : "ครูจัดเอง";
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/35 p-3 backdrop-blur-sm sm:p-5" role="presentation">
-    <section aria-label="ออกแบบหน้าที่เวร" className="h-full w-full max-w-5xl overflow-y-auto rounded-[28px] border border-white/70 bg-white p-5 shadow-2xl sm:p-6" role="dialog">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-xs font-black uppercase tracking-[0.18em] text-cyan-700">Duty Designer</p>
-          <h2 className="mt-1 text-2xl font-black text-slate-950">ออกแบบหน้าที่เวรของโรงเรียน</h2>
-          <p className="mt-2 max-w-3xl text-sm font-bold leading-6 text-slate-500">
-            แต่ละหน้าที่กำหนดวัน จำนวนคน จุดปฏิบัติงาน วิธีหมุนเวียน เช็กลิสต์ และคะแนนได้อิสระ จึงรองรับทั้งโรงเรียนที่มีเวรเฉพาะวันเรียนและโรงเรียนที่มีเวรวันหยุด
+    <div
+      className="fixed inset-0 z-[75] flex justify-end bg-slate-950/45 p-2 backdrop-blur-sm sm:p-5"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+      role="presentation"
+    >
+    <section
+      aria-label="ตั้งค่าหน้าที่เวรของห้อง"
+      className="flex h-full max-h-[calc(100vh-1rem)] w-full max-w-5xl flex-col overflow-hidden rounded-[28px] border border-white/70 bg-white shadow-2xl sm:max-h-[calc(100vh-2.5rem)]"
+      role="dialog"
+    >
+      {/* Sticky Top Header */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-white px-5 py-4 sm:px-6">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-black text-slate-950 sm:text-2xl">ตั้งค่าหน้าที่เวรของห้อง</h2>
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-black text-emerald-700">
+              ใช้งาน {activeTasksCount}/{tasks.length} หน้าที่
+            </span>
+            <span className="rounded-full bg-cyan-50 px-2.5 py-0.5 text-[11px] font-black text-cyan-800">
+              รวม {totalDailySlots} คน/วัน
+            </span>
+          </div>
+          <p className="mt-1 text-xs font-bold text-slate-500">
+            คลิกที่รายการด้านซ้ายเพื่อแก้ไข หรือกรอกข้อมูล 4 ช่องหลักด้านขวาแล้วกดบันทึกต่อเนื่องได้ทันที
           </p>
         </div>
-        <div className="flex gap-2">
-          <button className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-950 px-4 text-sm font-black text-white" onClick={() => onEdit()} type="button"><Plus size={17} /> เพิ่มหน้าที่</button>
-          <button aria-label="ปิด" className="grid h-11 w-11 place-items-center rounded-2xl border border-slate-200 text-slate-500 hover:bg-slate-50" onClick={onClose} type="button"><X size={18} /></button>
+        <div className="flex items-center gap-2">
+          <button
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-950 px-3.5 text-xs font-black text-white transition hover:bg-slate-800"
+            onClick={() => onEdit()}
+            type="button"
+          >
+            <Plus size={15} />
+            เพิ่มหน้าที่ใหม่
+          </button>
+          <button
+            aria-label="ปิดหน้าต่างตั้งค่าเวร"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-black text-slate-700 transition hover:bg-slate-100"
+            onClick={onClose}
+            type="button"
+          >
+            เสร็จสิ้น
+            <X size={16} />
+          </button>
         </div>
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(380px,0.9fr)]">
-        <div className="grid max-h-[calc(100vh-220px)] content-start gap-2 overflow-y-auto pr-1">
+      {/* Split Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(420px,0.95fr)] xl:gap-5 xl:overflow-hidden">
+        {/* Left Pane: Clickable Duty Cards */}
+        <div className="grid content-start gap-2.5 xl:h-full xl:overflow-y-auto xl:pr-1">
           {tasks.length ? tasks.map((task) => {
             const weight = getEffectiveTaskWeight(task);
             const weightMeta = getDutyWeightMeta(weight);
+            const isSelected = editingTaskId === task.id;
             return (
-            <article className={`rounded-2xl border p-4 ${task.is_active ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-70"}`} key={task.id}>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-black text-slate-950">{task.name}</h3>
-                    <span className={`rounded-full px-2 py-1 text-[11px] font-black ${task.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>
-                      {task.is_active ? "ใช้งาน" : "พักใช้งาน"}
-                    </span>
-                    <span className={`rounded-full border px-2 py-0.5 text-[11px] font-black ${weightMeta.badgeClass}`}>
-                      น้ำหนัก {weight} ({weightMeta.label})
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs font-bold text-slate-500">
-                    {task.location || "ไม่ระบุจุด"} · {task.slots_per_day} คน/วัน · {task.rotation_strategy === "balanced" ? "จัดสมดุล" : task.rotation_strategy === "random" ? "สุ่ม" : task.rotation_strategy === "fixed" ? "ชุดเดิม" : "จัดเอง"}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {dutyWeekdays.map((day) => (
-                      <span className={`rounded-lg px-2 py-1 text-[11px] font-black ${task.active_weekdays.includes(day.value) ? "bg-cyan-50 text-cyan-800" : "bg-slate-50 text-slate-300"}`} key={day.value}>
-                        {day.short}
+              <article
+                className={`cursor-pointer rounded-2xl border p-4 transition ${
+                  isSelected
+                    ? "border-cyan-500 bg-cyan-50/50 ring-2 ring-cyan-200/70"
+                    : task.is_active
+                      ? "border-slate-200 bg-white hover:border-cyan-300"
+                      : "border-slate-200 bg-slate-50 opacity-75 hover:border-slate-300"
+                }`}
+                key={task.id}
+                onClick={() => onEdit(task)}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="font-black text-slate-950">{task.name}</h3>
+                      {isSelected ? (
+                        <span className="rounded-full bg-cyan-600 px-2 py-0.5 text-[10px] font-black text-white">
+                          กำลังแก้ไข
+                        </span>
+                      ) : null}
+                      <span className={`rounded-full border px-2 py-0.5 text-[11px] font-black ${weightMeta.badgeClass}`}>
+                        น้ำหนัก {weight} ({weightMeta.label})
                       </span>
-                    ))}
+                    </div>
+                    <p className="mt-1 text-xs font-bold text-slate-500">
+                      {task.slots_per_day} คน/วัน · {task.location || "ประจำห้อง"}
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-1">
+                      {dutyWeekdays.map((day) => (
+                        <span
+                          className={`rounded-lg px-2 py-0.5 text-[11px] font-black ${
+                            task.active_weekdays.includes(day.value)
+                              ? "bg-cyan-50 text-cyan-800"
+                              : "bg-slate-50 text-slate-300"
+                          }`}
+                          key={day.value}
+                        >
+                          {day.short}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-black transition ${
+                        task.is_active
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          : "border-slate-200 bg-white text-slate-500 hover:bg-slate-100"
+                      }`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void onToggle(task);
+                      }}
+                      title={task.is_active ? "คลิกเพื่อพักใช้หน้าที่นี้" : "คลิกเพื่อเปิดใช้หน้าที่นี้"}
+                      type="button"
+                    >
+                      {task.is_active ? "เปิดอยู่" : "พักอยู่"}
+                    </button>
+                    <button
+                      aria-label={`ลบหน้าที่ ${task.name}`}
+                      className="rounded-xl border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDeleteCandidate(task);
+                      }}
+                      title="ลบหน้าที่เวร"
+                      type="button"
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <button className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" onClick={() => onEdit(task)} title="แก้ไข" type="button"><Pencil size={16} /></button>
-                  <button className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-black text-slate-600 hover:bg-slate-50" onClick={() => void onToggle(task)} type="button">
-                    {task.is_active ? "พัก" : "เปิด"}
-                  </button>
-                  <button
-                    aria-label={`ลบหน้าที่ ${task.name}`}
-                    className="rounded-xl border border-rose-200 p-2 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={busy}
-                    onClick={() => setDeleteCandidate(task)}
-                    title="ลบหน้าที่เวร"
-                    type="button"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              </div>
-            </article>
+              </article>
             );
           }) : (
-            <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm font-bold text-slate-500">ยังไม่มีหน้าที่เวร กดเพิ่มหน้าที่เพื่อเริ่มออกแบบ</div>
+            <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm font-bold text-slate-500">
+              ยังไม่มีหน้าที่เวร เลือกแม่แบบด่วนทางขวาหรือกรอกชื่อหน้าที่ใหม่ได้เลย
+            </div>
           )}
         </div>
 
-        <form className="rounded-3xl border border-cyan-100 bg-cyan-50/40 p-4" onSubmit={onSave}>
-          <h3 className="text-lg font-black text-slate-950">{selectedTask ? `แก้ไข ${selectedTask.name}` : "เพิ่มหน้าที่เวร"}</h3>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-xs font-black text-slate-600">ชื่อหน้าที่
+        {/* Right Pane: Focused Form + Sticky Save Footer */}
+        <form
+          className="mt-4 flex flex-col overflow-hidden rounded-3xl border border-cyan-100 bg-slate-50/70 xl:mt-0 xl:h-full"
+          onSubmit={onSave}
+        >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-black text-slate-950">
+                  {selectedTask ? `แก้ไข “${selectedTask.name}”` : "เพิ่มหน้าที่เวรใหม่"}
+                </h3>
+                <p className="mt-0.5 text-xs font-bold text-slate-500">
+                  กรอกแค่ชื่อ จำนวนคน น้ำหนัก และวันที่ทำเวร แล้วกดบันทึกได้เลย
+                </p>
+              </div>
+            </div>
+
+            {!selectedTask ? (
+              <div>
+                <p className="text-[11px] font-black text-slate-500">เลือกแม่แบบยอดนิยม 1 คลิก</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {QUICK_DUTY_TEMPLATES.map((tpl) => {
+                    const active = form.name.trim() === tpl.name;
+                    return (
+                      <button
+                        className={`rounded-full border px-2.5 py-1 text-xs font-black transition ${
+                          active
+                            ? "border-cyan-500 bg-cyan-600 text-white"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50"
+                        }`}
+                        key={tpl.name}
+                        onClick={() =>
+                          onForm({
+                            ...form,
+                            activeWeekdays: tpl.activeWeekdays,
+                            checklist: tpl.checklist,
+                            location: tpl.location,
+                            name: tpl.name,
+                            slotsPerDay: tpl.slotsPerDay,
+                            workloadWeight: tpl.workloadWeight,
+                          })
+                        }
+                        type="button"
+                      >
+                        + {tpl.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {/* 1. Duty Name */}
+            <label className="grid gap-1 text-xs font-black text-slate-700">
+              1. ชื่อหน้าที่
               <input
-                className="nexus-field h-11 px-3"
+                className="nexus-field h-11 bg-white px-3 text-sm font-bold"
                 onChange={(event) => {
                   const nextName = event.target.value;
                   onForm({
@@ -3540,95 +3699,284 @@ function DutyTaskSettings({
                     workloadWeight: !editingTaskId ? suggestDefaultTaskWeight(nextName) : form.workloadWeight,
                   });
                 }}
+                placeholder="เช่น กวาดพื้น, ล้างห้องน้ำ, ลบกระดาน"
                 required
                 value={form.name}
               />
             </label>
-            <label className="grid gap-1 text-xs font-black text-slate-600">จุดปฏิบัติงาน
-              <input className="nexus-field h-11 px-3" onChange={(event) => onForm({ ...form, location: event.target.value })} placeholder="เช่น หน้าอาคาร 1" value={form.location} />
-            </label>
-            <label className="grid gap-1 text-xs font-black text-slate-600">จำนวนคนต่อวัน
-              <input className="nexus-field h-11 px-3" max={10} min={1} onChange={(event) => onForm({ ...form, slotsPerDay: Number(event.target.value) })} type="number" value={form.slotsPerDay} />
-            </label>
-            <label className="grid gap-1 text-xs font-black text-slate-600">วิธีจัดเวร
-              <select className="nexus-field h-11 px-3" onChange={(event) => onForm({ ...form, rotationStrategy: event.target.value as DutyTask["rotation_strategy"] })} value={form.rotationStrategy}>
-                <option value="balanced">สมดุลจำนวนครั้ง</option>
-                <option value="random">สุ่มรายสัปดาห์</option>
-                <option value="fixed">ชุดเดิมต่อเนื่อง</option>
-                <option value="manual">ครูจัดเอง</option>
-              </select>
-            </label>
-          </div>
-          <fieldset className="mt-4">
-            <legend className="text-xs font-black text-slate-600">
-              น้ำหนักภาระงาน (ยิ่งมาก ระบบยิ่งกระจายห่างและไม่ให้คนเดิมโดนซ้ำติดกัน)
-            </legend>
-            <div className="mt-2 grid grid-cols-5 gap-1.5">
-              {DUTY_WEIGHT_OPTIONS.map((option) => {
-                const selected = (form.workloadWeight || 1) === option.value;
-                return (
-                  <button
-                    className={`rounded-xl border px-2 py-2 text-center transition ${
-                      selected
-                        ? "border-cyan-500 bg-cyan-600 text-white shadow-sm"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-cyan-300"
-                    }`}
-                    key={option.value}
-                    onClick={() => onForm({ ...form, workloadWeight: option.value })}
-                    title={option.hint}
-                    type="button"
-                  >
-                    <span className="block text-sm font-black">{option.value}</span>
-                    <span className={`block text-[10px] font-bold ${selected ? "text-cyan-100" : "text-slate-500"}`}>
-                      {option.label}
-                    </span>
-                  </button>
-                );
-              })}
+
+            {/* 2. Slots Per Day Stepper */}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-slate-700">2. จำนวนคนต่อวัน</span>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 4].map((preset) => (
+                    <button
+                      className={`rounded-lg px-2 py-0.5 text-[11px] font-black transition ${
+                        form.slotsPerDay === preset
+                          ? "bg-cyan-600 text-white"
+                          : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                      key={preset}
+                      onClick={() => onForm({ ...form, slotsPerDay: preset })}
+                      type="button"
+                    >
+                      {preset} คน
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-1.5">
+                <button
+                  aria-label="ลดจำนวนคนต่อวัน"
+                  className="grid h-9 w-11 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  disabled={form.slotsPerDay <= 1}
+                  onClick={() => onForm({ ...form, slotsPerDay: Math.max(1, (form.slotsPerDay || 1) - 1) })}
+                  type="button"
+                >
+                  <Minus size={15} />
+                </button>
+                <div className="flex-1 text-center text-sm font-black text-slate-950">
+                  {form.slotsPerDay || 1} คน/วัน
+                </div>
+                <button
+                  aria-label="เพิ่มจำนวนคนต่อวัน"
+                  className="grid h-9 w-11 place-items-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  disabled={form.slotsPerDay >= 10}
+                  onClick={() => onForm({ ...form, slotsPerDay: Math.min(10, (form.slotsPerDay || 1) + 1) })}
+                  type="button"
+                >
+                  <Plus size={15} />
+                </button>
+              </div>
             </div>
-            <p className="mt-1.5 text-[11px] font-bold text-slate-500">
-              ตัวอย่าง: {getDutyWeightMeta(form.workloadWeight || 1).hint}
-            </p>
-          </fieldset>
-          <fieldset className="mt-4">
-            <legend className="text-xs font-black text-slate-600">วันที่มีหน้าที่นี้</legend>
-            <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-7">
-              {dutyWeekdays.map((day) => {
-                const checked = form.activeWeekdays.includes(day.value);
-                return <label className={`cursor-pointer rounded-xl border px-2 py-2 text-center text-xs font-black ${checked ? "border-cyan-400 bg-cyan-100 text-cyan-900" : "border-slate-200 bg-white text-slate-500"}`} key={day.value}>
-                  <input className="sr-only" checked={checked} onChange={() => onForm({ ...form, activeWeekdays: checked ? form.activeWeekdays.filter((value) => value !== day.value) : [...form.activeWeekdays, day.value].sort() })} type="checkbox" />
-                  {day.short}
-                </label>;
-              })}
+
+            {/* 3. Task Workload Weight */}
+            <fieldset>
+              <legend className="text-xs font-black text-slate-700">
+                3. น้ำหนักภาระงาน (ยิ่งมาก ยิ่งเฉลี่ยห่างไม่ให้โดนติดกัน)
+              </legend>
+              <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+                {DUTY_WEIGHT_OPTIONS.map((option) => {
+                  const selected = (form.workloadWeight || 1) === option.value;
+                  return (
+                    <button
+                      className={`rounded-xl border px-1.5 py-2 text-center transition ${
+                        selected
+                          ? "border-cyan-500 bg-cyan-600 text-white shadow-sm"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-cyan-300"
+                      }`}
+                      key={option.value}
+                      onClick={() => onForm({ ...form, workloadWeight: option.value })}
+                      title={option.hint}
+                      type="button"
+                    >
+                      <span className="block text-sm font-black">{option.value}</span>
+                      <span className={`block text-[10px] font-bold ${selected ? "text-cyan-100" : "text-slate-500"}`}>
+                        {option.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[11px] font-bold text-slate-500">
+                ตัวอย่าง: {getDutyWeightMeta(form.workloadWeight || 1).hint}
+              </p>
+            </fieldset>
+
+            {/* 4. Active Weekdays with Presets */}
+            <fieldset>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <legend className="text-xs font-black text-slate-700">4. วันที่มีหน้าที่นี้</legend>
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    { days: [1, 2, 3, 4, 5], label: "จ.–ศ." },
+                    { days: [1, 3, 5], label: "จ. พ. ศ." },
+                    { days: [1, 2, 3, 4, 5, 6, 7], label: "ทุกวัน" },
+                  ].map((preset) => (
+                    <button
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-black text-slate-600 hover:border-cyan-300 hover:text-cyan-800"
+                      key={preset.label}
+                      onClick={() => onForm({ ...form, activeWeekdays: preset.days })}
+                      type="button"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-1.5 grid grid-cols-7 gap-1.5">
+                {dutyWeekdays.map((day) => {
+                  const checked = form.activeWeekdays.includes(day.value);
+                  return (
+                    <label
+                      className={`cursor-pointer rounded-xl border px-1 py-2 text-center text-xs font-black transition ${
+                        checked
+                          ? "border-cyan-400 bg-cyan-100 text-cyan-900"
+                          : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
+                      }`}
+                      key={day.value}
+                    >
+                      <input
+                        checked={checked}
+                        className="sr-only"
+                        onChange={() =>
+                          onForm({
+                            ...form,
+                            activeWeekdays: checked
+                              ? form.activeWeekdays.filter((value) => value !== day.value)
+                              : [...form.activeWeekdays, day.value].sort(),
+                          })
+                        }
+                        type="checkbox"
+                      />
+                      {day.short}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            {/* Collapsible Advanced Settings */}
+            <div className="rounded-2xl border border-slate-200 bg-white">
+              <button
+                aria-expanded={advancedOpen}
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                onClick={() => setAdvancedOpen((prev) => !prev)}
+                type="button"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <SlidersHorizontal className="shrink-0 text-slate-500" size={14} />
+                  <span className="truncate text-xs font-black text-slate-800">ตั้งค่าเพิ่มเติม</span>
+                  <span className="truncate text-[11px] font-bold text-slate-400">
+                    ({form.location || "ประจำห้อง"} · {strategyLabel} · +{form.positivePoints}/{form.missedPoints} คะแนน)
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`shrink-0 text-slate-500 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
+                  size={15}
+                />
+              </button>
+
+              {advancedOpen ? (
+                <div className="space-y-3 border-t border-slate-100 p-3.5">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1 text-xs font-black text-slate-600">
+                      จุดปฏิบัติงาน
+                      <input
+                        className="nexus-field h-10 bg-slate-50 px-3"
+                        onChange={(event) => onForm({ ...form, location: event.target.value })}
+                        placeholder="เช่น หน้าอาคาร 1"
+                        value={form.location}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs font-black text-slate-600">
+                      วิธีจัดเวร
+                      <select
+                        className="nexus-field h-10 bg-slate-50 px-3"
+                        onChange={(event) =>
+                          onForm({ ...form, rotationStrategy: event.target.value as DutyTask["rotation_strategy"] })
+                        }
+                        value={form.rotationStrategy}
+                      >
+                        <option value="balanced">สมดุลจำนวนครั้ง</option>
+                        <option value="random">สุ่มรายสัปดาห์</option>
+                        <option value="fixed">ชุดเดิมต่อเนื่อง</option>
+                        <option value="manual">ครูจัดเอง</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="grid gap-1 text-xs font-black text-slate-600">
+                    คำแนะนำการทำเวร
+                    <textarea
+                      className="nexus-field min-h-16 bg-slate-50 p-2.5 text-xs"
+                      onChange={(event) => onForm({ ...form, instructions: event.target.value })}
+                      placeholder="ขอบเขตงานและข้อควรระวัง"
+                      value={form.instructions}
+                    />
+                  </label>
+                  <label className="grid gap-1 text-xs font-black text-slate-600">
+                    เช็กลิสต์ตรวจงาน (1 บรรทัดต่อ 1 ข้อ)
+                    <textarea
+                      className="nexus-field min-h-20 bg-slate-50 p-2.5 text-xs"
+                      onChange={(event) => onForm({ ...form, checklist: event.target.value })}
+                      placeholder={"กวาดพื้นสะอาด\nเก็บอุปกรณ์เข้าที่"}
+                      value={form.checklist}
+                    />
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1 text-xs font-black text-slate-600">
+                      คะแนนเมื่อผ่าน
+                      <input
+                        className="nexus-field h-10 bg-slate-50 px-3"
+                        min={0}
+                        onChange={(event) => onForm({ ...form, positivePoints: Number(event.target.value) })}
+                        type="number"
+                        value={form.positivePoints}
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs font-black text-slate-600">
+                      คะแนนเมื่อไม่ทำ
+                      <input
+                        className="nexus-field h-10 bg-slate-50 px-3"
+                        max={0}
+                        onChange={(event) => onForm({ ...form, missedPoints: Number(event.target.value) })}
+                        type="number"
+                        value={form.missedPoints}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid gap-2 text-xs font-bold text-slate-700 sm:grid-cols-2">
+                    <label className="flex items-center gap-2">
+                      <input
+                        checked={form.allowSubstitute}
+                        onChange={(event) => onForm({ ...form, allowSubstitute: event.target.checked })}
+                        type="checkbox"
+                      />
+                      อนุญาตคนแทน
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        checked={form.evidenceRequired}
+                        onChange={(event) => onForm({ ...form, evidenceRequired: event.target.checked })}
+                        type="checkbox"
+                      />
+                      ต้องแนบหลักฐาน
+                    </label>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          </fieldset>
-          <label className="mt-4 grid gap-1 text-xs font-black text-slate-600">คำแนะนำการทำเวร
-            <textarea className="nexus-field min-h-20 p-3" onChange={(event) => onForm({ ...form, instructions: event.target.value })} placeholder="ขอบเขตงานและข้อควรระวัง" value={form.instructions} />
-          </label>
-          <label className="mt-3 grid gap-1 text-xs font-black text-slate-600">เช็กลิสต์ตรวจงาน (1 บรรทัดต่อ 1 ข้อ)
-            <textarea className="nexus-field min-h-24 p-3" onChange={(event) => onForm({ ...form, checklist: event.target.value })} placeholder={"กวาดพื้นสะอาด\nเก็บอุปกรณ์เข้าที่"} value={form.checklist} />
-          </label>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-xs font-black text-slate-600">คะแนนเมื่อผ่าน
-              <input className="nexus-field h-11 px-3" min={0} onChange={(event) => onForm({ ...form, positivePoints: Number(event.target.value) })} type="number" value={form.positivePoints} />
-            </label>
-            <label className="grid gap-1 text-xs font-black text-slate-600">คะแนนเมื่อไม่ทำ
-              <input className="nexus-field h-11 px-3" max={0} onChange={(event) => onForm({ ...form, missedPoints: Number(event.target.value) })} type="number" value={form.missedPoints} />
-            </label>
           </div>
-          <div className="mt-4 grid gap-2 text-sm font-bold text-slate-700 sm:grid-cols-2">
-            <label className="flex items-center gap-2"><input checked={form.allowSubstitute} onChange={(event) => onForm({ ...form, allowSubstitute: event.target.checked })} type="checkbox" /> อนุญาตคนแทน</label>
-            <label className="flex items-center gap-2"><input checked={form.evidenceRequired} onChange={(event) => onForm({ ...form, evidenceRequired: event.target.checked })} type="checkbox" /> ต้องแนบหลักฐาน</label>
-          </div>
-          {!form.activeWeekdays.length ? <p className="mt-3 text-xs font-black text-rose-600">เลือกอย่างน้อย 1 วัน</p> : null}
-          <div className="mt-5 flex gap-2">
-            <button className="blue-action h-11 flex-1 rounded-2xl px-4 text-sm font-black disabled:opacity-50" disabled={busy || !form.activeWeekdays.length || !form.name.trim()} type="submit">บันทึกหน้าที่เวร</button>
-            {selectedTask ? <button className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-600" onClick={onCancel} type="button">ยกเลิก</button> : null}
+
+          {/* Sticky Form Save Footer */}
+          <div className="shrink-0 border-t border-slate-200/80 bg-white/95 px-4 py-3 sm:px-5">
+            {!form.activeWeekdays.length ? (
+              <p className="mb-2 text-xs font-black text-rose-600">กรุณาเลือกอย่างน้อย 1 วัน</p>
+            ) : null}
+            <div className="flex gap-2">
+              <button
+                className="blue-action h-11 flex-1 rounded-2xl px-4 text-sm font-black disabled:opacity-50"
+                disabled={busy || !form.activeWeekdays.length || !form.name.trim()}
+                type="submit"
+              >
+                {busy ? "กำลังบันทึก..." : selectedTask ? "บันทึกการแก้ไข" : "+ เพิ่มหน้าที่เวร"}
+              </button>
+              {selectedTask ? (
+                <button
+                  className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-xs font-black text-slate-700 hover:bg-slate-50"
+                  onClick={onCancel}
+                  type="button"
+                >
+                  เพิ่มหน้าที่ใหม่
+                </button>
+              ) : null}
+            </div>
           </div>
         </form>
       </div>
       {deleteCandidate ? (
-        <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/55 p-4 backdrop-blur-md" role="presentation">
+        <div className="fixed inset-0 z-[85] grid place-items-center bg-slate-950/55 p-4 backdrop-blur-md" role="presentation">
           <section
             aria-describedby="delete-duty-description"
             aria-labelledby="delete-duty-title"
