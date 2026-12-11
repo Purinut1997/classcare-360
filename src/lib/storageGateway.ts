@@ -84,9 +84,41 @@ export interface DriveBackupItem {
   created_at: string;
   external_web_view_link: string | null;
   id: string;
+  metadata?: Record<string, unknown> | null;
   original_filename: string | null;
   size_bytes: number | null;
   storage_provider: StorageProviderKind | null;
+}
+
+export interface ServerBackupResult {
+  counts: {
+    attendance_records: number;
+    behavior_records: number;
+    classrooms: number;
+    duty_assignments: number;
+    omr_exam_templates: number;
+    savings_transactions: number;
+    score_entries: number;
+    student_desirable_records: number;
+    student_health_records: number;
+    student_home_visits: number;
+    students: number;
+    total_records: number;
+  };
+  exportedAt: string;
+  fileId: string;
+  fileName: string;
+  prunedCount: number;
+  sizeBytes: number;
+  webViewLink: string;
+}
+
+export interface RestoreBackupResult {
+  mode: 'missing_only' | 'overwrite' | string;
+  ok: boolean;
+  restoredByTable: Record<string, number>;
+  safetyBackupFileName?: string | null;
+  totalRestored: number;
 }
 
 export interface StudentEvidenceRow {
@@ -397,14 +429,40 @@ export async function listDriveBackups(workspaceId: string): Promise<DriveBackup
     if (!isSupabaseReady || !supabase) return [];
     const { data } = await supabase
       .from('app_files')
-      .select('id,original_filename,size_bytes,storage_provider,external_web_view_link,created_at')
+      .select('id,original_filename,size_bytes,storage_provider,external_web_view_link,created_at,metadata')
       .eq('workspace_id', workspaceId)
       .eq('folder_category', 'workspace_backup')
       .is('deleted_at', null)
       .order('created_at', { ascending: false })
-      .limit(20);
+      .limit(35);
     return (data as DriveBackupItem[] | null) || [];
   }
+}
+
+export async function createServerDriveBackup(workspaceId: string): Promise<ServerBackupResult> {
+  const result = await invokeBridgeJson<ServerBackupResult>({
+    action: 'create-backup',
+    workspaceId,
+  });
+  invalidateDriveStatusCache(workspaceId);
+  return result;
+}
+
+export async function restoreWorkspaceBackupFromBridge(params: {
+  fileId?: string;
+  mode: 'missing_only' | 'overwrite';
+  snapshot?: Record<string, unknown>;
+  workspaceId: string;
+}): Promise<RestoreBackupResult> {
+  const result = await invokeBridgeJson<RestoreBackupResult>({
+    action: 'restore-backup',
+    ...(params.fileId ? { fileId: params.fileId } : {}),
+    mode: params.mode,
+    ...(params.snapshot ? { snapshot: params.snapshot } : {}),
+    workspaceId: params.workspaceId,
+  });
+  invalidateDriveStatusCache(params.workspaceId);
+  return result;
 }
 
 export interface UploadWorkspaceFileParams {

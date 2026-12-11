@@ -11,6 +11,9 @@ type Action =
   | 'delete'
   | 'cleanup-duplicates'
   | 'list-backups'
+  | 'create-backup'
+  | 'restore-backup'
+  | 'cron-backup-all'
   | 'migrate-batch';
 
 type DriveFolderCategory =
@@ -732,6 +735,313 @@ async function computeWorkspaceFileStats(serviceClient: SupabaseClient, workspac
   };
 }
 
+const WORKSPACE_BACKUP_TABLES: Array<{ table: string; onConflict: string; limit: number }> = [
+  // Tier 1: core school structure & settings
+  { table: 'classrooms', onConflict: 'id', limit: 500 },
+  { table: 'students', onConflict: 'id', limit: 5000 },
+  { table: 'student_guardians', onConflict: 'id', limit: 5000 },
+  { table: 'workspace_schedule_settings', onConflict: 'workspace_id', limit: 20 },
+  { table: 'school_calendar_days', onConflict: 'id', limit: 2000 },
+  { table: 'message_templates', onConflict: 'id', limit: 500 },
+  { table: 'automation_rules', onConflict: 'id', limit: 200 },
+  // Tier 2: sessions, templates, exam definitions & accounts
+  { table: 'attendance_sessions', onConflict: 'id', limit: 5000 },
+  { table: 'score_assessments', onConflict: 'id', limit: 2000 },
+  { table: 'savings_accounts', onConflict: 'id', limit: 5000 },
+  { table: 'duty_tasks', onConflict: 'id', limit: 1000 },
+  { table: 'duty_weeks', onConflict: 'id', limit: 1000 },
+  { table: 'daily_school_briefs', onConflict: 'id', limit: 1000 },
+  { table: 'omr_exam_templates', onConflict: 'id', limit: 1000 },
+  { table: 'teacher_exams', onConflict: 'id', limit: 1000 },
+  { table: 'online_exam_sessions', onConflict: 'id', limit: 1000 },
+  // Tier 3: daily records, grades, savings, duties & submissions
+  { table: 'attendance_records', onConflict: 'id', limit: 20000 },
+  { table: 'student_leave_requests', onConflict: 'id', limit: 5000 },
+  { table: 'score_entries', onConflict: 'id', limit: 20000 },
+  { table: 'student_official_grades', onConflict: 'id', limit: 10000 },
+  { table: 'behavior_records', onConflict: 'id', limit: 10000 },
+  { table: 'student_health_records', onConflict: 'id', limit: 10000 },
+  { table: 'student_growth_records', onConflict: 'id', limit: 10000 },
+  { table: 'student_desirable_records', onConflict: 'id', limit: 5000 },
+  { table: 'student_competency_records', onConflict: 'id', limit: 5000 },
+  { table: 'student_activity_records', onConflict: 'id', limit: 5000 },
+  { table: 'student_care_cases', onConflict: 'id', limit: 2000 },
+  { table: 'student_home_visits', onConflict: 'id', limit: 2000 },
+  { table: 'savings_transactions', onConflict: 'id', limit: 20000 },
+  { table: 'duty_assignments', onConflict: 'id', limit: 20000 },
+  { table: 'daily_brief_logs', onConflict: 'id', limit: 5000 },
+  { table: 'online_exam_submissions', onConflict: 'id', limit: 10000 },
+];
+
+type BackupTrigger = 'manual' | 'auto_nightly' | 'pre_restore_safety';
+
+async function timingSafeEqualStr(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i += 1) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
+}
+
+function getBangkokTimestampForFilename(): string {
+  const bangkokDate = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const yyyy = bangkokDate.getUTCFullYear();
+  const mm = String(bangkokDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(bangkokDate.getUTCDate()).padStart(2, '0');
+  const hh = String(bangkokDate.getUTCHours()).padStart(2, '0');
+  const mi = String(bangkokDate.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}_${hh}-${mi}`;
+}
+
+async function safeFetchWorkspaceTable(
+  serviceClient: SupabaseClient,
+  table: string,
+  workspaceId: string,
+  limit: number,
+): Promise<Array<Record<string, unknown>>> {
+  try {
+    const { data, error } = await serviceClient
+      .from(table)
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .limit(limit);
+    if (error || !Array.isArray(data)) return [];
+    return data as Array<Record<string, unknown>>;
+  } catch {
+    return [];
+  }
+}
+
+async function resolveWorkspaceBackupOwner(
+  serviceClient: SupabaseClient,
+  workspaceId: string,
+  preferredProfileId: string | null,
+): Promise<string | null> {
+  if (preferredProfileId) return preferredProfileId;
+  const { data } = await serviceClient
+    .from('workspace_memberships')
+    .select('profile_id')
+    .eq('workspace_id', workspaceId)
+    .eq('status', 'active')
+    .eq('role', 'teacher_owner')
+    .limit(1)
+    .maybeSingle();
+  return (data?.profile_id as string | null) || null;
+}
+
+async function buildWorkspaceSnapshotServer(
+  serviceClient: SupabaseClient,
+  workspaceId: string,
+  exportedBy: string,
+  trigger: BackupTrigger,
+) {
+  const { data: wsRow } = await serviceClient
+    .from('workspaces')
+    .select('*')
+    .eq('id', workspaceId)
+    .maybeSingle();
+
+  let safeWorkspaceRow: Record<string, unknown> | null = null;
+  if (wsRow && typeof wsRow === 'object') {
+    const cloned = { ...(wsRow as Record<string, unknown>) };
+    delete cloned.gemini_api_key;
+    if (cloned.settings && typeof cloned.settings === 'object') {
+      const clonedSettings = { ...(cloned.settings as Record<string, unknown>) };
+      delete clonedSettings.gemini_api_key;
+      cloned.settings = clonedSettings;
+    }
+    safeWorkspaceRow = cloned;
+  }
+
+  const tableData: Record<string, Array<Record<string, unknown>>> = {};
+  for (let i = 0; i < WORKSPACE_BACKUP_TABLES.length; i += 8) {
+    const chunk = WORKSPACE_BACKUP_TABLES.slice(i, i + 8);
+    const results = await Promise.all(
+      chunk.map((def) => safeFetchWorkspaceTable(serviceClient, def.table, workspaceId, def.limit)),
+    );
+    chunk.forEach((def, idx) => {
+      tableData[def.table] = results[idx];
+    });
+  }
+
+  let totalRecords = 0;
+  Object.values(tableData).forEach((rows) => {
+    totalRecords += rows.length;
+  });
+
+  const counts = {
+    attendance_records: tableData.attendance_records?.length || 0,
+    behavior_records: tableData.behavior_records?.length || 0,
+    classrooms: tableData.classrooms?.length || 0,
+    duty_assignments: tableData.duty_assignments?.length || 0,
+    omr_exam_templates: tableData.omr_exam_templates?.length || 0,
+    savings_transactions: tableData.savings_transactions?.length || 0,
+    score_entries: tableData.score_entries?.length || 0,
+    student_desirable_records: tableData.student_desirable_records?.length || 0,
+    student_health_records: tableData.student_health_records?.length || 0,
+    student_home_visits: tableData.student_home_visits?.length || 0,
+    students: tableData.students?.length || 0,
+    total_records: totalRecords,
+  };
+
+  return {
+    backup_trigger: trigger,
+    counts,
+    exported_at: new Date().toISOString(),
+    exported_by: exportedBy,
+    schema_version: 'classcare-360-workspace-backup-v3',
+    workspace: safeWorkspaceRow,
+    ...tableData,
+  };
+}
+
+async function uploadWorkspaceBackupToDrive(
+  serviceClient: SupabaseClient,
+  workspaceId: string,
+  preferredProfileId: string | null,
+  trigger: BackupTrigger,
+  exportedBy: string,
+  retentionAutoCount = 30,
+) {
+  const { accessToken, conn } = await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
+  const { folderId } = await resolveCategoryFolderId(serviceClient, accessToken, conn, workspaceId, 'workspace_backup');
+  const actorProfileId = await resolveWorkspaceBackupOwner(serviceClient, workspaceId, preferredProfileId);
+
+  const snapshot = await buildWorkspaceSnapshotServer(serviceClient, workspaceId, exportedBy, trigger);
+  const schoolNameRaw = String(
+    snapshot.workspace?.school_name || snapshot.workspace?.name || conn.root_folder_name || 'school',
+  );
+  const safeSchool =
+    schoolNameRaw.replace(/^ClassCare\s*360\s*-\s*/i, '').replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_').slice(0, 36) ||
+    'school';
+  const prefix =
+    trigger === 'auto_nightly'
+      ? 'auto-backup'
+      : trigger === 'pre_restore_safety'
+        ? 'pre-restore-safety'
+        : 'backup';
+  const fileName = `classcare-${prefix}-${safeSchool}-${getBangkokTimestampForFilename()}.json`;
+  const fileBytes = new TextEncoder().encode(JSON.stringify(snapshot));
+
+  const driveFile = await uploadBinaryToDrive(accessToken, folderId, fileName, 'application/json', fileBytes);
+  const webViewLink =
+    driveFile.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(driveFile.id)}/view`;
+  const storagePath = `${workspaceId}/workspace_backup/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${fileName}`;
+
+  const { data: fileRow, error: insertError } = await serviceClient
+    .from('app_files')
+    .insert({
+      bucket: 'evidence-files',
+      content_type: 'application/json',
+      external_file_id: driveFile.id,
+      external_folder_id: folderId,
+      external_web_view_link: webViewLink,
+      folder_category: 'workspace_backup',
+      metadata: {
+        backup_trigger: trigger,
+        classroom_count: snapshot.counts.classrooms,
+        counts: snapshot.counts,
+        drive_folder_name: FOLDER_BY_CATEGORY.workspace_backup,
+        schema_version: snapshot.schema_version,
+        storage_provider: 'google_drive',
+        student_count: snapshot.counts.students,
+        total_records: snapshot.counts.total_records,
+      },
+      original_filename: fileName,
+      owner_profile_id: actorProfileId,
+      privacy_level: 'restricted',
+      size_bytes: fileBytes.byteLength,
+      storage_path: storagePath,
+      storage_provider: 'google_drive',
+      workspace_id: workspaceId,
+    })
+    .select('id,original_filename,size_bytes,external_web_view_link,created_at')
+    .single();
+
+  if (insertError || !fileRow) throw insertError || new Error('บันทึกข้อมูลสำรองลง app_files ไม่สำเร็จ');
+
+  let prunedCount = 0;
+  if (trigger === 'auto_nightly' && retentionAutoCount > 0) {
+    const { data: existingBackups } = await serviceClient
+      .from('app_files')
+      .select('id,workspace_id,bucket,storage_path,folder_category,storage_provider,external_file_id,size_bytes,metadata,created_at')
+      .eq('workspace_id', workspaceId)
+      .eq('folder_category', 'workspace_backup')
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(120);
+
+    const autoRows = (existingBackups || []).filter((row) => {
+      const meta = row.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : {};
+      return meta.backup_trigger === 'auto_nightly';
+    });
+
+    for (const staleRow of autoRows.slice(retentionAutoCount)) {
+      try {
+        await purgeAppFileRow(
+          serviceClient,
+          accessToken,
+          workspaceId,
+          staleRow as PurgableAppFileRow,
+          'nightly_backup_retention',
+        );
+        prunedCount += 1;
+      } catch {
+        // Best-effort retention cleanup
+      }
+    }
+  }
+
+  await serviceClient.from('audit_logs').insert({
+    action: 'workspace_backup_exported',
+    actor_profile_id: actorProfileId,
+    entity_id: workspaceId,
+    entity_table: 'workspaces',
+    metadata: {
+      counts: snapshot.counts,
+      destination: 'google_drive',
+      file_id: fileRow.id,
+      file_name: fileName,
+      pruned_count: prunedCount,
+      schema_version: snapshot.schema_version,
+      size_bytes: fileRow.size_bytes,
+      trigger,
+    },
+    risk_level: 'normal',
+    workspace_id: workspaceId,
+  });
+
+  return {
+    counts: snapshot.counts,
+    exportedAt: snapshot.exported_at,
+    fileId: fileRow.id,
+    fileName,
+    prunedCount,
+    sizeBytes: fileRow.size_bytes || fileBytes.byteLength,
+    webViewLink,
+  };
+}
+
+function sanitizeBackupRecordForWorkspace(
+  row: Record<string, unknown>,
+  workspaceId: string,
+): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    clean[k] = v;
+  }
+  clean.workspace_id = workspaceId;
+  return clean;
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (request.method !== 'POST') return respond({ error: 'Method not allowed' }, 405);
@@ -745,12 +1055,95 @@ Deno.serve(async (request) => {
     const anonKey = env('SUPABASE_ANON_KEY');
     const serviceRoleKey = env('SUPABASE_SERVICE_ROLE_KEY');
 
+    const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const action = body.action as Action | undefined;
+
+    // Server-to-server scheduled auto-backup across all opted-in schools (strictly requires service_role secret)
+    if (action === 'cron-backup-all') {
+      const isServiceRole = await timingSafeEqualStr(jwt, serviceRoleKey);
+      if (!isServiceRole) {
+        return respond({ error: 'Unauthorized scheduled backup trigger' }, 401);
+      }
+
+      const targetWorkspaceId =
+        typeof body.workspaceId === 'string' && body.workspaceId.trim() ? body.workspaceId.trim() : null;
+
+      let connQuery = serviceClient
+        .from('workspace_drive_connections')
+        .select('workspace_id,google_email')
+        .eq('status', 'connected')
+        .eq('auto_backup_enabled', true)
+        .limit(100);
+
+      if (targetWorkspaceId) {
+        connQuery = connQuery.eq('workspace_id', targetWorkspaceId);
+      }
+
+      const { data: eligibleConns, error: connQueryError } = await connQuery;
+      if (connQueryError) throw connQueryError;
+
+      const results: Array<{
+        error?: string;
+        fileName?: string;
+        googleEmail?: string | null;
+        ok: boolean;
+        prunedCount?: number;
+        sizeBytes?: number;
+        totalRecords?: number;
+        workspaceId: string;
+      }> = [];
+
+      for (const conn of eligibleConns || []) {
+        const wsId = String(conn.workspace_id || '');
+        if (!wsId) continue;
+        try {
+          const uploaded = await uploadWorkspaceBackupToDrive(
+            serviceClient,
+            wsId,
+            null,
+            'auto_nightly',
+            'system-auto-backup',
+            30,
+          );
+          results.push({
+            fileName: uploaded.fileName,
+            googleEmail: (conn.google_email as string | null) || null,
+            ok: true,
+            prunedCount: uploaded.prunedCount,
+            sizeBytes: uploaded.sizeBytes,
+            totalRecords: uploaded.counts.total_records,
+            workspaceId: wsId,
+          });
+        } catch (err) {
+          results.push({
+            error: err instanceof Error ? err.message : 'auto_backup_failed',
+            googleEmail: (conn.google_email as string | null) || null,
+            ok: false,
+            workspaceId: wsId,
+          });
+        }
+      }
+
+      const succeeded = results.filter((r) => r.ok).length;
+      const failed = results.filter((r) => !r.ok).length;
+
+      return respond({
+        failed,
+        ok: true,
+        ranAt: new Date().toISOString(),
+        results,
+        succeeded,
+        totalEligible: results.length,
+      });
+    }
+
     const userClient = createClient(supabaseUrl, anonKey, {
       auth: { autoRefreshToken: false, persistSession: false },
       global: { headers: { Authorization: `Bearer ${jwt}` } },
-    });
-    const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
     });
 
     const {
@@ -759,8 +1152,6 @@ Deno.serve(async (request) => {
     } = await userClient.auth.getUser(jwt);
     if (authError || !user) return respond({ error: 'ยืนยันตัวตนไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่' }, 401);
 
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const action = body.action as Action | undefined;
     const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
 
     const allowedActions: Action[] = [
@@ -774,6 +1165,8 @@ Deno.serve(async (request) => {
       'delete',
       'cleanup-duplicates',
       'list-backups',
+      'create-backup',
+      'restore-backup',
       'migrate-batch',
     ];
 
@@ -809,8 +1202,8 @@ Deno.serve(async (request) => {
     const isOwner = isSuperadmin || role === 'teacher_owner';
     const isTeacher = isOwner || role === 'teacher_member';
 
-    if (['get-auth-url', 'exchange-code', 'update-settings', 'disconnect', 'migrate-batch', 'cleanup-duplicates'].includes(action) && !isOwner) {
-      return respond({ error: 'เฉพาะเจ้าของพื้นที่โรงเรียน (teacher_owner) เท่านั้นที่ตั้งค่าหรือจัดการล้างพื้นที่ Google Drive ได้' }, 403);
+    if (['get-auth-url', 'exchange-code', 'update-settings', 'disconnect', 'migrate-batch', 'cleanup-duplicates', 'create-backup', 'restore-backup'].includes(action) && !isOwner) {
+      return respond({ error: 'เฉพาะเจ้าของพื้นที่โรงเรียน (teacher_owner) เท่านั้นที่ตั้งค่า สำรอง หรือกู้คืนข้อมูล Google Drive ได้' }, 403);
     }
     if (['upload', 'delete', 'list-backups'].includes(action) && !isTeacher) {
       return respond({ error: 'ต้องมีสิทธิ์ครูผู้สอนในโรงเรียนจึงจะจัดการไฟล์ได้' }, 403);
@@ -1510,15 +1903,173 @@ Deno.serve(async (request) => {
     if (action === 'list-backups') {
       const { data: backups, error } = await serviceClient
         .from('app_files')
-        .select('id,original_filename,size_bytes,storage_provider,external_web_view_link,created_at')
+        .select('id,original_filename,size_bytes,storage_provider,external_web_view_link,created_at,metadata')
         .eq('workspace_id', workspaceId)
         .eq('folder_category', 'workspace_backup')
         .is('deleted_at', null)
         .order('created_at', { ascending: false })
-        .limit(20);
+        .limit(35);
 
       if (error) throw error;
       return respond({ backups: backups || [] });
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION: CREATE-BACKUP (Server-side full snapshot -> Google Drive)
+    // ------------------------------------------------------------------
+    if (action === 'create-backup') {
+      const created = await uploadWorkspaceBackupToDrive(
+        serviceClient,
+        workspaceId,
+        user.id,
+        'manual',
+        user.email || 'teacher',
+        30,
+      );
+      return respond(created);
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION: RESTORE-BACKUP (1-click restore from Drive file or JSON snapshot)
+    // ------------------------------------------------------------------
+    if (action === 'restore-backup') {
+      const mode = body.mode === 'overwrite' ? 'overwrite' : 'missing_only';
+      const sourceFileId = typeof body.fileId === 'string' && body.fileId.trim() ? body.fileId.trim() : null;
+      let parsedSource: Record<string, unknown> | null =
+        body.snapshot && typeof body.snapshot === 'object' ? (body.snapshot as Record<string, unknown>) : null;
+
+      if (!parsedSource && sourceFileId) {
+        const { data: backupFileRow, error: fileLookupError } = await serviceClient
+          .from('app_files')
+          .select('id,workspace_id,folder_category,storage_provider,external_file_id,deleted_at')
+          .eq('id', sourceFileId)
+          .eq('workspace_id', workspaceId)
+          .eq('folder_category', 'workspace_backup')
+          .is('deleted_at', null)
+          .maybeSingle();
+
+        if (fileLookupError) throw fileLookupError;
+        if (!backupFileRow || backupFileRow.storage_provider !== 'google_drive' || !backupFileRow.external_file_id) {
+          return respond({ error: 'ไม่พบไฟล์สำรองนี้บน Google Drive ของโรงเรียน' }, 404);
+        }
+
+        const { accessToken } = await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
+        const driveRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(backupFileRow.external_file_id)}?alt=media`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        );
+        if (!driveRes.ok) {
+          return respond({ error: `ไม่สามารถอ่านไฟล์สำรองจาก Google Drive ได้ (${driveRes.status})` }, 502);
+        }
+        const jsonText = await driveRes.text();
+        parsedSource = JSON.parse(jsonText) as Record<string, unknown>;
+      }
+
+      if (!parsedSource || typeof parsedSource !== 'object') {
+        return respond({ error: 'ไม่พบข้อมูลสำรองสำหรับการกู้คืน' }, 400);
+      }
+
+      const targetSnapshot = Array.isArray(parsedSource.snapshots)
+        ? ((parsedSource.snapshots[0] as Record<string, unknown> | undefined) || {})
+        : parsedSource;
+
+      if (
+        !targetSnapshot.workspace &&
+        !Array.isArray(targetSnapshot.students) &&
+        !Array.isArray(targetSnapshot.classrooms)
+      ) {
+        return respond({ error: 'ไฟล์นี้ไม่ใช่ไฟล์สำรองข้อมูลของ ClassCare 360' }, 400);
+      }
+
+      const snapWs = (targetSnapshot.workspace as Record<string, unknown> | undefined) || {};
+      if (snapWs.id && String(snapWs.id) !== workspaceId) {
+        return respond({ error: 'ไฟล์สำรองนี้เป็นของโรงเรียนอื่น ไม่สามารถกู้คืนข้ามโรงเรียนได้' }, 403);
+      }
+
+      // Always take a pre-restore safety snapshot on Drive before overwrite mode
+      let safetyBackupFileName: string | null = null;
+      let safetyBackupFileId: string | null = null;
+      if (mode === 'overwrite') {
+        try {
+          const safety = await uploadWorkspaceBackupToDrive(
+            serviceClient,
+            workspaceId,
+            user.id,
+            'pre_restore_safety',
+            user.email || 'teacher',
+            30,
+          );
+          safetyBackupFileName = safety.fileName;
+          safetyBackupFileId = safety.fileId;
+        } catch {
+          // Proceed even if Drive snapshot could not be taken (e.g. restoring from local file while Drive disconnected)
+        }
+      }
+
+      const restoredByTable: Record<string, number> = {};
+      let totalRestored = 0;
+
+      for (const def of WORKSPACE_BACKUP_TABLES) {
+        const rawRows = targetSnapshot[def.table];
+        if (!Array.isArray(rawRows) || rawRows.length === 0) continue;
+
+        const prepared = rawRows
+          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+          .map((row) => sanitizeBackupRecordForWorkspace(row, workspaceId));
+
+        if (prepared.length === 0) continue;
+
+        let tableRestored = 0;
+        for (let idx = 0; idx < prepared.length; idx += 250) {
+          const chunk = prepared.slice(idx, idx + 250);
+          const { error: chunkErr } = await serviceClient
+            .from(def.table)
+            .upsert(chunk, { onConflict: def.onConflict, ignoreDuplicates: mode !== 'overwrite' });
+
+          if (!chunkErr) {
+            tableRestored += chunk.length;
+          } else {
+            for (const singleRow of chunk) {
+              const { error: singleErr } = await serviceClient
+                .from(def.table)
+                .upsert(singleRow, { onConflict: def.onConflict, ignoreDuplicates: mode !== 'overwrite' });
+              if (!singleErr) {
+                tableRestored += 1;
+              }
+            }
+          }
+        }
+
+        if (tableRestored > 0) {
+          restoredByTable[def.table] = tableRestored;
+          totalRestored += tableRestored;
+        }
+      }
+
+      await serviceClient.from('audit_logs').insert({
+        action: 'workspace_backup_restored',
+        actor_profile_id: user.id,
+        entity_id: workspaceId,
+        entity_table: 'workspaces',
+        metadata: {
+          mode,
+          restored_by_table: restoredByTable,
+          safety_backup_file_id: safetyBackupFileId,
+          safety_backup_file_name: safetyBackupFileName,
+          source_file_id: sourceFileId,
+          total_restored: totalRestored,
+        },
+        risk_level: mode === 'overwrite' ? 'high' : 'normal',
+        workspace_id: workspaceId,
+      });
+
+      return respond({
+        mode,
+        ok: true,
+        restoredByTable,
+        safetyBackupFileName,
+        totalRestored,
+      });
     }
 
     // ------------------------------------------------------------------

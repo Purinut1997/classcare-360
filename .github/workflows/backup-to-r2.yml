@@ -47,6 +47,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ -z "${R2_BUCKET:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = "schedule" ]; then
+            echo "Cloudflare R2 backup secrets not configured; skipping scheduled R2 run (Google Drive auto-backup is active)."
+            exit 0
+          fi
           : "${SUPABASE_DB_URL:?Set GitHub secret SUPABASE_DB_URL (use the Supabase session pooler URL)}"
           : "${SUPABASE_URL:?Set GitHub secret SUPABASE_URL}"
           : "${SUPABASE_SERVICE_ROLE_KEY:?Set GitHub secret SUPABASE_SERVICE_ROLE_KEY}"

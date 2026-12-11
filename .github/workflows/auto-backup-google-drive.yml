@@ -1,0 +1,71 @@
+name: Nightly Google Drive Auto-Backup
+
+on:
+  schedule:
+    # 02:30 Asia/Bangkok (19:30 UTC previous day)
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+    inputs:
+      workspace_id:
+        description: 'Optional workspace UUID to back up a single school'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: classcare-google-drive-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Back up enabled schools to Google Drive
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Run Google Drive bridge nightly backup
+        env:
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TARGET_WORKSPACE_ID: ${{ github.event.inputs.workspace_id || '' }}
+        run: |
+          set -euo pipefail
+          : "${SUPABASE_PROJECT_REF:?Add the SUPABASE_PROJECT_REF repository variable}"
+          : "${SUPABASE_SERVICE_ROLE_KEY:?Add the SUPABASE_SERVICE_ROLE_KEY repository secret}"
+
+          endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/google-drive-bridge"
+          payload='{"action":"cron-backup-all"}'
+          if [ -n "${TARGET_WORKSPACE_ID:-}" ]; then
+            payload="$(python3 -c 'import json, os; print(json.dumps({"action": "cron-backup-all", "workspaceId": os.environ["TARGET_WORKSPACE_ID"]}))')"
+          fi
+
+          response_file="$(mktemp)"
+          http_code="$(curl -sS -o "$response_file" -w "%{http_code}" -X POST "$endpoint" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "$payload")"
+
+          echo "HTTP Status: $http_code"
+          cat "$response_file"
+          echo ""
+
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "::error::Nightly Google Drive backup endpoint returned HTTP $http_code"
+            exit 1
+          fi
+
+          python3 - "$response_file" <<'PY'
+          import json, sys
+          with open(sys.argv[1], 'r', encoding='utf-8') as f:
+              data = json.load(f)
+          if not data.get('ok'):
+              print('::error::Backup payload returned ok=false', file=sys.stderr)
+              sys.exit(1)
+          if data.get('failed', 0) > 0:
+              print(f"::warning::{data['failed']} workspace(s) failed Drive backup", file=sys.stderr)
+              if data.get('succeeded', 0) == 0:
+                  sys.exit(1)
+          print(f"Summary: totalEligible={data.get('totalEligible', 0)}, succeeded={data.get('succeeded', 0)}, failed={data.get('failed', 0)}")
+          PY

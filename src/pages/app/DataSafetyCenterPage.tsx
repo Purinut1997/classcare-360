@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock3,
   Copy,
   DatabaseZap,
   Download,
@@ -20,6 +21,7 @@ import {
   Sparkles,
   Trash2,
   Wrench,
+  X,
 } from 'lucide-react';
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
 import { NexusAuroraInline } from '../../components/system/NexusAuroraLoader';
@@ -28,8 +30,12 @@ import { isDemoSession } from '../../lib/auth';
 import { formatFileBytes } from '../../lib/imageOptimizer';
 import { canManageWorkspace } from '../../lib/roles';
 import {
+  createServerDriveBackup,
+  getDriveConnectionStatus,
   listDriveBackups,
   resolveAppFileUrl,
+  restoreWorkspaceBackupFromBridge,
+  updateDriveSettings,
   uploadWorkspaceFile,
   type DriveBackupItem,
   type DriveConnectionStatus,
@@ -79,6 +85,10 @@ interface BackupPreview {
   fileName: string;
   exportedAt: string | null;
   schoolName: string;
+  sourceType: 'drive' | 'file';
+  driveFileId?: string;
+  classroomsCount: number;
+  studentsCount: number;
   classrooms: Array<Record<string, unknown>>;
   students: Array<Record<string, unknown>>;
   savingsAccountsCount: number;
@@ -88,6 +98,11 @@ interface BackupPreview {
   behaviorCount: number;
   healthCount: number;
   desirableCount: number;
+  dutyCount: number;
+  examCount: number;
+  homeVisitCount: number;
+  totalRecords: number;
+  templatesCount: number;
   templates: Array<Record<string, unknown>>;
   raw: Record<string, unknown>;
 }
@@ -195,6 +210,10 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [isBackingUpToDrive, setIsBackingUpToDrive] = useState(false);
   const [isRestoringFile, setIsRestoringFile] = useState(false);
+  const [isTogglingAutoBackup, setIsTogglingAutoBackup] = useState(false);
+  const [inspectingDriveId, setInspectingDriveId] = useState<string | null>(null);
+  const [restoreMode, setRestoreMode] = useState<'missing_only' | 'overwrite'>('missing_only');
+  const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
   const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null);
   const [backupFileError, setBackupFileError] = useState<string | null>(null);
   const [driveStatus, setDriveStatus] = useState<DriveConnectionStatus | null>(null);
@@ -686,6 +705,30 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
     }
   }
 
+  async function handleToggleAutoBackup(nextValue: boolean) {
+    if (!workspaceId || !canManageSafety || demoMode) return;
+    setIsTogglingAutoBackup(true);
+    setNotice(null);
+    try {
+      await updateDriveSettings(workspaceId, { autoBackupEnabled: nextValue });
+      const refreshed = await getDriveConnectionStatus(workspaceId, true);
+      setDriveStatus(refreshed);
+      setNotice({
+        tone: 'success',
+        text: nextValue
+          ? '✓ เปิดระบบสำรองข้อมูลอัตโนมัติลง Google Drive ทุกคืนเวลา 02:30 น. เรียบร้อยแล้ว'
+          : 'ปิดการสำรองข้อมูลอัตโนมัติรายคืนชั่วคราวแล้ว (ยังกดสำรองด้วยตนเองได้ตลอดเวลา)',
+      });
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'อัปเดตสถานะสำรองอัตโนมัติไม่สำเร็จ',
+      });
+    } finally {
+      setIsTogglingAutoBackup(false);
+    }
+  }
+
   async function handleBackupToDrive() {
     if (!supabase || !workspaceId || demoMode) {
       setNotice({ tone: 'info', text: 'โหมดตัวอย่าง: พร้อมสำรองลง Google Drive เมื่อใช้งานกับ Workspace จริง' });
@@ -699,63 +742,116 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
     setIsBackingUpToDrive(true);
     setNotice(null);
     try {
-      const snapshot = await buildWorkspaceBackupSnapshot();
-      const safeSchool = schoolName.replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_').slice(0, 40);
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
-      const filename = `classcare-backup-${safeSchool}-${stamp}.json`;
-      const jsonBlob = new Blob([JSON.stringify(snapshot)], { type: 'application/json' });
-      const backupFile = new File([jsonBlob], filename, { type: 'application/json' });
-
-      const uploaded = await uploadWorkspaceFile({
-        category: 'workspace_backup',
-        fallbackBucket: 'evidence-files',
-        file: backupFile,
-        forceProvider: 'google_drive',
-        metadata: {
-          classroom_count: snapshot.classrooms.length,
-          schema_version: snapshot.schema_version,
-          student_count: snapshot.students.length,
-        },
-        ownerProfileId: session.profile.id,
-        privacyLevel: 'restricted',
-        storagePath: `${workspaceId}/workspace_backup/${filename}`,
-        workspaceId,
-      });
-
-      await supabase.from('audit_logs').insert({
-        workspace_id: workspaceId,
-        actor_profile_id: session.profile.id,
-        action: 'workspace_backup_exported',
-        entity_table: 'workspaces',
-        entity_id: workspaceId,
-        risk_level: 'normal',
-        metadata: {
-          destination: 'google_drive',
-          file_id: uploaded.fileId,
-          schema_version: snapshot.schema_version,
-          size_bytes: uploaded.sizeBytes,
-          student_count: snapshot.students.length,
-        },
-      });
-
-      setStats((prev) => ({ ...prev, lastBackupAt: new Date().toISOString() }));
+      const serverResult = await createServerDriveBackup(workspaceId);
+      setStats((prev) => ({ ...prev, lastBackupAt: serverResult.exportedAt || new Date().toISOString() }));
       await refreshDriveBackupHistory();
       setNotice({
         tone: 'success',
-        text: `✓ สำรองข้อมูลของ "${schoolName}" ลง Google Drive (${filename} · ${formatFileBytes(uploaded.sizeBytes)}) เรียบร้อยแล้ว`,
+        text: `✓ สำรองข้อมูลทั้ง 32 ตารางของ "${schoolName}" ลง Google Drive (${serverResult.fileName} · ${formatFileBytes(serverResult.sizeBytes)} · ${serverResult.counts.total_records.toLocaleString('th-TH')} รายการ) เรียบร้อยแล้ว`,
       });
-    } catch (err) {
-      setNotice({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'สำรองข้อมูลลง Google Drive ไม่สำเร็จ',
-      });
+    } catch (serverErr) {
+      try {
+        const snapshot = await buildWorkspaceBackupSnapshot();
+        const safeSchool = schoolName.replace(/[^a-zA-Z0-9ก-๙_-]+/g, '_').slice(0, 40);
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
+        const filename = `classcare-backup-${safeSchool}-${stamp}.json`;
+        const jsonBlob = new Blob([JSON.stringify(snapshot)], { type: 'application/json' });
+        const backupFile = new File([jsonBlob], filename, { type: 'application/json' });
+
+        const uploaded = await uploadWorkspaceFile({
+          category: 'workspace_backup',
+          fallbackBucket: 'evidence-files',
+          file: backupFile,
+          forceProvider: 'google_drive',
+          metadata: {
+            backup_trigger: 'manual',
+            classroom_count: snapshot.classrooms.length,
+            schema_version: snapshot.schema_version,
+            student_count: snapshot.students.length,
+          },
+          ownerProfileId: session.profile.id,
+          privacyLevel: 'restricted',
+          storagePath: `${workspaceId}/workspace_backup/${filename}`,
+          workspaceId,
+        });
+
+        await supabase.from('audit_logs').insert({
+          workspace_id: workspaceId,
+          actor_profile_id: session.profile.id,
+          action: 'workspace_backup_exported',
+          entity_table: 'workspaces',
+          entity_id: workspaceId,
+          risk_level: 'normal',
+          metadata: {
+            destination: 'google_drive',
+            file_id: uploaded.fileId,
+            schema_version: snapshot.schema_version,
+            size_bytes: uploaded.sizeBytes,
+            student_count: snapshot.students.length,
+          },
+        });
+
+        setStats((prev) => ({ ...prev, lastBackupAt: new Date().toISOString() }));
+        await refreshDriveBackupHistory();
+        setNotice({
+          tone: 'success',
+          text: `✓ สำรองข้อมูลของ "${schoolName}" ลง Google Drive (${filename} · ${formatFileBytes(uploaded.sizeBytes)}) เรียบร้อยแล้ว`,
+        });
+      } catch (fallbackErr) {
+        setNotice({
+          tone: 'error',
+          text:
+            fallbackErr instanceof Error
+              ? fallbackErr.message
+              : serverErr instanceof Error
+                ? serverErr.message
+                : 'สำรองข้อมูลลง Google Drive ไม่สำเร็จ',
+        });
+      }
     } finally {
       setIsBackingUpToDrive(false);
     }
   }
 
-  async function handleInspectDriveBackup(item: DriveBackupItem) {
+  async function handleInspectDriveBackup(item: DriveBackupItem, openModal = true) {
     if (!workspaceId) return;
+    setBackupFileError(null);
+    const meta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+    const countsMeta =
+      meta.counts && typeof meta.counts === 'object' ? (meta.counts as Record<string, unknown>) : null;
+
+    if (countsMeta && openModal) {
+      setRestoreMode('missing_only');
+      setBackupPreview({
+        fileName: item.original_filename || 'backup.json',
+        exportedAt: item.created_at,
+        schoolName,
+        sourceType: 'drive',
+        driveFileId: item.id,
+        classroomsCount: Number(countsMeta.classrooms || meta.classroom_count || 0),
+        studentsCount: Number(countsMeta.students || meta.student_count || 0),
+        classrooms: [],
+        students: [],
+        savingsAccountsCount: 0,
+        savingsTxCount: Number(countsMeta.savings_transactions || 0),
+        attendanceCount: Number(countsMeta.attendance_records || 0),
+        scoresCount: Number(countsMeta.score_entries || 0),
+        behaviorCount: Number(countsMeta.behavior_records || 0),
+        healthCount: Number(countsMeta.student_health_records || 0),
+        desirableCount: Number(countsMeta.student_desirable_records || 0),
+        dutyCount: Number(countsMeta.duty_assignments || 0),
+        examCount: Number(countsMeta.omr_exam_templates || 0),
+        homeVisitCount: Number(countsMeta.student_home_visits || 0),
+        totalRecords: Number(countsMeta.total_records || meta.total_records || 0),
+        templatesCount: 0,
+        templates: [],
+        raw: {},
+      });
+      setIsRestoreModalOpen(true);
+      return;
+    }
+
+    setInspectingDriveId(item.id);
     setNotice({ tone: 'info', text: `กำลังดึงไฟล์ "${item.original_filename || 'backup.json'}" จาก Google Drive...` });
     try {
       const url = await resolveAppFileUrl(workspaceId, item.id);
@@ -764,15 +860,45 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
       if (!res.ok) throw new Error('อ่านไฟล์สำรองไม่สำเร็จ');
       const blob = await res.blob();
       const restoredFile = new File([blob], item.original_filename || 'backup.json', { type: 'application/json' });
-      await handleSelectBackupFile(restoredFile);
-      setNotice({ tone: 'success', text: 'ดึงไฟล์สำรองจาก Drive มาตรวจสอบเรียบร้อย กดยืนยันเพื่อกู้คืนด้านขวา' });
+      await handleSelectBackupFile(restoredFile, 'drive', item.id, openModal);
+      if (!openModal) {
+        triggerJsonDownload(JSON.parse(await restoredFile.text()), item.original_filename || 'classcare-backup.json');
+        setNotice({ tone: 'success', text: `✓ ดาวน์โหลด "${item.original_filename || 'backup.json'}" ลงเครื่องแล้ว` });
+      }
     } catch (err) {
       setNotice({ tone: 'error', text: err instanceof Error ? err.message : 'เปิดไฟล์จาก Drive ไม่สำเร็จ' });
+    } finally {
+      setInspectingDriveId(null);
     }
   }
 
-  // --- Action 2: Inspect & Safely Restore Backup JSON (supports both v1 & v2 snapshots) ---
-  async function handleSelectBackupFile(file: File | null) {
+  async function handleDownloadDriveBackup(item: DriveBackupItem) {
+    if (!workspaceId) return;
+    setInspectingDriveId(item.id);
+    try {
+      const url = await resolveAppFileUrl(workspaceId, item.id);
+      if (!url) throw new Error('ไม่สามารถดาวน์โหลดไฟล์สำรองจาก Google Drive ได้');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = item.original_filename || 'classcare-backup.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setNotice({ tone: 'success', text: `✓ ดาวน์โหลด "${item.original_filename || 'backup.json'}" ลงเครื่องเรียบร้อยแล้ว` });
+    } catch (err) {
+      setNotice({ tone: 'error', text: err instanceof Error ? err.message : 'ดาวน์โหลดไฟล์จาก Drive ไม่สำเร็จ' });
+    } finally {
+      setInspectingDriveId(null);
+    }
+  }
+
+  // --- Action 2: Inspect & Safely Restore Backup JSON (supports v1, v2 & v3 server snapshots) ---
+  async function handleSelectBackupFile(
+    file: File | null,
+    sourceType: 'drive' | 'file' = 'file',
+    driveFileId?: string,
+    openModal = true,
+  ) {
     setBackupPreview(null);
     setBackupFileError(null);
     if (!file) return;
@@ -793,24 +919,106 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
         setBackupFileError('ไฟล์สำรองข้อมูลนี้เป็นของโรงเรียนอื่น ไม่สามารถนำมากู้คืนข้ามโรงเรียนได้เพื่อความปลอดภัยของข้อมูล');
         return;
       }
+
+      const classroomsArr = Array.isArray(target.classrooms) ? (target.classrooms as Array<Record<string, unknown>>) : [];
+      const studentsArr = Array.isArray(target.students) ? (target.students as Array<Record<string, unknown>>) : [];
+      const templatesArr = Array.isArray(target.message_templates) ? (target.message_templates as Array<Record<string, unknown>>) : [];
+      const countsObj =
+        target.counts && typeof target.counts === 'object' ? (target.counts as Record<string, unknown>) : null;
+
+      const attendanceCount = Array.isArray(target.attendance_records) ? target.attendance_records.length : 0;
+      const scoresCount = Array.isArray(target.score_entries) ? target.score_entries.length : 0;
+      const behaviorCount = Array.isArray(target.behavior_records) ? target.behavior_records.length : 0;
+      const healthCount = Array.isArray(target.student_health_records) ? target.student_health_records.length : 0;
+      const desirableCount = Array.isArray(target.student_desirable_records) ? target.student_desirable_records.length : 0;
+      const savingsTxCount = Array.isArray(target.savings_transactions) ? target.savings_transactions.length : 0;
+      const dutyCount = Array.isArray(target.duty_assignments) ? target.duty_assignments.length : 0;
+      const examCount = Array.isArray(target.omr_exam_templates) ? target.omr_exam_templates.length : 0;
+      const homeVisitCount = Array.isArray(target.student_home_visits) ? target.student_home_visits.length : 0;
+      const totalRecords =
+        Number(countsObj?.total_records || 0) ||
+        classroomsArr.length +
+          studentsArr.length +
+          attendanceCount +
+          scoresCount +
+          behaviorCount +
+          healthCount +
+          desirableCount +
+          savingsTxCount +
+          dutyCount +
+          examCount +
+          homeVisitCount +
+          templatesArr.length;
+
+      setRestoreMode('missing_only');
       setBackupPreview({
         fileName: file.name,
         exportedAt: (target.exported_at as string | null) || (parsed.exported_at as string | null) || null,
-        schoolName: String(wsObj.school_name || wsObj.name || 'ไม่ระบุชื่อโรงเรียน'),
-        classrooms: Array.isArray(target.classrooms) ? (target.classrooms as Array<Record<string, unknown>>) : [],
-        students: Array.isArray(target.students) ? (target.students as Array<Record<string, unknown>>) : [],
+        schoolName: String(wsObj.school_name || wsObj.name || schoolName || 'ไม่ระบุชื่อโรงเรียน'),
+        sourceType,
+        driveFileId,
+        classroomsCount: classroomsArr.length,
+        studentsCount: studentsArr.length,
+        classrooms: classroomsArr,
+        students: studentsArr,
         savingsAccountsCount: Array.isArray(target.savings_accounts) ? target.savings_accounts.length : 0,
-        savingsTxCount: Array.isArray(target.savings_transactions) ? target.savings_transactions.length : 0,
-        attendanceCount: Array.isArray(target.attendance_records) ? target.attendance_records.length : 0,
-        scoresCount: Array.isArray(target.score_entries) ? target.score_entries.length : 0,
-        behaviorCount: Array.isArray(target.behavior_records) ? target.behavior_records.length : 0,
-        healthCount: Array.isArray(target.student_health_records) ? target.student_health_records.length : 0,
-        desirableCount: Array.isArray(target.student_desirable_records) ? target.student_desirable_records.length : 0,
-        templates: Array.isArray(target.message_templates) ? (target.message_templates as Array<Record<string, unknown>>) : [],
+        savingsTxCount,
+        attendanceCount,
+        scoresCount,
+        behaviorCount,
+        healthCount,
+        desirableCount,
+        dutyCount,
+        examCount,
+        homeVisitCount,
+        totalRecords,
+        templatesCount: templatesArr.length,
+        templates: templatesArr,
         raw: target,
       });
+      if (openModal) {
+        setIsRestoreModalOpen(true);
+      }
     } catch {
       setBackupFileError('ไม่สามารถอ่านไฟล์ JSON ได้ กรุณาตรวจสอบว่าไฟล์ไม่เสียหาย');
+    }
+  }
+
+  async function executeGuidedRestore() {
+    if (!workspaceId || !backupPreview || !canManageSafety) return;
+    setIsRestoringFile(true);
+    setNotice(null);
+    try {
+      const bridgeResult = await restoreWorkspaceBackupFromBridge({
+        ...(backupPreview.driveFileId ? { fileId: backupPreview.driveFileId } : { snapshot: backupPreview.raw }),
+        mode: restoreMode,
+        workspaceId,
+      });
+
+      const safetyNote = bridgeResult.safetyBackupFileName
+        ? ` (ระบบสำรองข้อมูลก่อนกู้คืนเก็บไว้ให้แล้วที่ ${bridgeResult.safetyBackupFileName})`
+        : '';
+      setNotice({
+        tone: 'success',
+        text: `✓ กู้คืนข้อมูลสำเร็จ ${bridgeResult.totalRestored.toLocaleString('th-TH')} รายการ (${
+          restoreMode === 'overwrite' ? 'ย้อนกลับตรงตามวันสำรอง' : 'เติมเฉพาะข้อมูลที่หายไป'
+        })${safetyNote}`,
+      });
+      setIsRestoreModalOpen(false);
+      setBackupPreview(null);
+      await loadLiveSafetyData();
+      await refreshDriveBackupHistory();
+    } catch (bridgeErr) {
+      if (backupPreview.driveFileId && (!backupPreview.raw || Object.keys(backupPreview.raw).length === 0)) {
+        setNotice({
+          tone: 'error',
+          text: bridgeErr instanceof Error ? bridgeErr.message : 'กู้คืนข้อมูลจาก Google Drive ไม่สำเร็จ',
+        });
+      } else {
+        await handleSafeRestoreFromBackup(true);
+      }
+    } finally {
+      setIsRestoringFile(false);
     }
   }
 
@@ -850,9 +1058,10 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
     return restored;
   }
 
-  async function handleSafeRestoreFromBackup() {
+  async function handleSafeRestoreFromBackup(skipConfirm = false) {
     if (!supabase || !workspaceId || !backupPreview || !canManageSafety) return;
     if (
+      !skipConfirm &&
       !window.confirm(
         `ยืนยันกู้คืนข้อมูลที่หายไปจากไฟล์ "${backupPreview.fileName}" เข้ามายัง "${schoolName}" หรือไม่?\n\nระบบจะกู้คืนห้องเรียน รายชื่อนักเรียน เวลาเรียน คะแนน พฤติกรรม สุขภาพ คุณลักษณะ ปฏิทิน ตารางสอน เงินออม และข้อความสำเร็จรูปที่หายไป (ไม่ลบหรือเขียนทับข้อมูลเดิมที่มีอยู่แล้ว)`,
       )
@@ -943,6 +1152,7 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
         tone: 'success',
         text: `✓ กู้คืนข้อมูลจากไฟล์สำรองเสร็จสิ้น (${restoredClassrooms} ห้อง, ${restoredStudents} นักเรียน, ${restoredAttendance} เช็กชื่อ, ${restoredScores} คะแนน, ${restoredBehavior} พฤติกรรม, ${restoredTemplates} แม่แบบ)`,
       });
+      setIsRestoreModalOpen(false);
       setBackupPreview(null);
       await loadLiveSafetyData();
     } catch (err) {
@@ -1363,6 +1573,57 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
             }}
           />
 
+          {/* Nightly Auto-Backup Status Strip */}
+          {driveStatus?.status === 'connected' ? (
+            <section className="nexus-card flex flex-col gap-3 border border-emerald-200 bg-gradient-to-r from-emerald-50/80 via-white to-cyan-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-600 text-white shadow-sm">
+                  <Clock3 size={18} />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-black text-slate-950">
+                      ระบบสำรองข้อมูลอัตโนมัติรายคืน (Google Drive)
+                    </h2>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                        driveStatus.autoBackupEnabled
+                          ? 'bg-emerald-100 text-emerald-900 ring-1 ring-emerald-300'
+                          : 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                      }`}
+                    >
+                      {driveStatus.autoBackupEnabled ? 'กำลังเปิดทำงานทุกคืน 02:30 น.' : 'ปิดชั่วคราว'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs font-semibold text-slate-600">
+                    สำรองข้อมูลครบทั้ง 32 ตารางเข้าโฟลเดอร์ <span className="font-mono font-bold text-emerald-800">09_สำรองข้อมูลอัตโนมัติ</span> เก็บย้อนหลัง 30 ฉบับ
+                    {driveBackups[0]
+                      ? ` · ฉบับล่าสุด: ${formatThaiDateTime(driveBackups[0].created_at)} (${formatFileBytes(driveBackups[0].size_bytes)})`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              {canManageSafety && !demoMode ? (
+                <button
+                  type="button"
+                  disabled={isTogglingAutoBackup}
+                  onClick={() => void handleToggleAutoBackup(!driveStatus.autoBackupEnabled)}
+                  className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl px-4 text-xs font-black transition disabled:opacity-50 ${
+                    driveStatus.autoBackupEnabled
+                      ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                  }`}
+                >
+                  {isTogglingAutoBackup ? <RefreshCw size={14} className="animate-spin" /> : <Clock3 size={14} />}
+                  <span>
+                    {driveStatus.autoBackupEnabled ? 'ปิดสำรองอัตโนมัติชั่วคราว' : 'เปิดสำรองอัตโนมัติทุกคืน 02:30 น.'}
+                  </span>
+                </button>
+              ) : null}
+            </section>
+          ) : null}
+
           <section className="grid gap-5 lg:grid-cols-2">
           {/* Backup Card */}
           <div className="nexus-card flex flex-col justify-between p-5 sm:p-6">
@@ -1419,41 +1680,85 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
 
             {driveBackups.length > 0 ? (
               <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-3">
-                <p className="text-xs font-black text-slate-700">ไฟล์สำรองล่าสุดบน Google Drive ({driveBackups.length})</p>
-                <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
-                  {driveBackups.slice(0, 6).map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-black text-slate-800">{item.original_filename || 'backup.json'}</p>
-                        <p className="text-[11px] font-semibold text-slate-500">
-                          {formatThaiDateTime(item.created_at)} · {formatFileBytes(item.size_bytes)}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void handleInspectDriveBackup(item)}
-                          className="rounded-lg bg-cyan-50 px-2 py-1 text-[10px] font-black text-cyan-800 hover:bg-cyan-100"
-                        >
-                          ตรวจ/กู้คืน
-                        </button>
-                        {item.external_web_view_link ? (
-                          <a
-                            href={item.external_web_view_link}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-lg p-1 text-slate-400 hover:text-emerald-700"
-                            title="เปิดดูใน Google Drive"
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-black text-slate-700">
+                    ประวัติไฟล์สำรองบน Google Drive ({driveBackups.length} ฉบับ)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refreshDriveBackupHistory()}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-emerald-700"
+                  >
+                    <RefreshCw size={11} />
+                    <span>รีเฟรช</span>
+                  </button>
+                </div>
+                <div className="mt-2 space-y-2 max-h-64 overflow-y-auto pr-0.5">
+                  {driveBackups.slice(0, 15).map((item) => {
+                    const meta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+                    const trigger = String(meta.backup_trigger || '');
+                    const studentCount = Number(meta.student_count || 0);
+                    const totalRec = Number(meta.total_records || 0);
+                    const isBusy = inspectingDriveId === item.id;
+                    const badge =
+                      trigger === 'auto_nightly'
+                        ? { cls: 'bg-emerald-100 text-emerald-900', label: 'อัตโนมัติทุกคืน' }
+                        : trigger === 'pre_restore_safety'
+                          ? { cls: 'bg-amber-100 text-amber-900', label: 'สำรองกันพลาดก่อนกู้คืน' }
+                          : { cls: 'bg-slate-100 text-slate-700', label: 'สำรองด้วยตนเอง' };
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col gap-2 rounded-xl border border-slate-200/90 bg-white p-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                            <p className="truncate font-black text-slate-800">{item.original_filename || 'backup.json'}</p>
+                          </div>
+                          <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
+                            {formatThaiDateTime(item.created_at)} · {formatFileBytes(item.size_bytes)}
+                            {studentCount > 0 ? ` · นักเรียน ${studentCount} คน` : ''}
+                            {totalRec > 0 ? ` (${totalRec.toLocaleString('th-TH')} รายการ)` : ''}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleInspectDriveBackup(item, true)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-2.5 py-1.5 text-[11px] font-black text-white shadow-2xs hover:bg-cyan-700 disabled:opacity-50"
                           >
-                            <ExternalLink size={12} />
-                          </a>
-                        ) : null}
+                            {isBusy ? <RefreshCw size={11} className="animate-spin" /> : <RotateCcw size={11} />}
+                            <span>กู้คืนฉบับนี้</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDownloadDriveBackup(item)}
+                            className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                            title="ดาวน์โหลดไฟล์ .json ลงเครื่อง"
+                          >
+                            <Download size={12} />
+                          </button>
+                          {item.external_web_view_link ? (
+                            <a
+                              href={item.external_web_view_link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-500 hover:text-emerald-700"
+                              title="เปิดดูใน Google Drive"
+                            >
+                              <ExternalLink size={12} />
+                            </a>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ) : null}
@@ -1462,22 +1767,22 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
           {/* Restore Card */}
           <div className="nexus-card p-5 sm:p-6">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-50 px-3 py-1 text-[11px] font-black text-cyan-800 ring-1 ring-cyan-200">
-              <FileCheck2 size={13} /> ตรวจสอบ & กู้คืนจากไฟล์สำรอง
+              <FileCheck2 size={13} /> ตรวจสอบ & กู้คืนจากไฟล์สำรอง (1 คลิก)
             </span>
-            <h2 className="mt-3 text-xl font-black text-slate-950">กู้คืนข้อมูลที่หายไปอย่างปลอดภัย</h2>
+            <h2 className="mt-3 text-xl font-black text-slate-950">กู้คืนข้อมูลย้อนหลังแบบง่าย</h2>
             <p className="mt-1.5 text-xs font-semibold leading-6 text-slate-600">
-              เลือกไฟล์ `.json` ที่เคยสำรองไว้ ระบบจะแสดงสรุปข้อมูลให้ตรวจสอบก่อน และกู้คืนเฉพาะข้อมูลที่หายไปโดยไม่ลบข้อมูลปัจจุบันทิ้ง
+              กดปุ่ม <strong className="text-cyan-800">“กู้คืนฉบับนี้”</strong> จากประวัติ Google Drive ด้านซ้ายได้ทันที หรืออัปโหลดไฟล์ `.json` จากเครื่องเพื่อดูสรุปและเลือกรูปแบบการกู้คืนก่อนยืนยัน
             </p>
 
             <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-6 text-center transition hover:border-cyan-300 hover:bg-cyan-50/40">
               <FileUp size={24} className="text-cyan-700" />
-              <span className="mt-2 text-xs font-black text-slate-700">คลิกเพื่อเลือกไฟล์สำรองข้อมูล (.json)</span>
-              <span className="mt-0.5 text-[11px] font-semibold text-slate-400">รองรับไฟล์จาก ClassCare 360 ทั้งแบบรายโรงเรียนและแบบทั้งระบบ</span>
+              <span className="mt-2 text-xs font-black text-slate-700">คลิกเพื่อเลือกไฟล์สำรองข้อมูล (.json) จากเครื่อง</span>
+              <span className="mt-0.5 text-[11px] font-semibold text-slate-400">รองรับทั้งไฟล์สำรองอัตโนมัติทุกคืนและไฟล์ที่ดาวน์โหลดไว้</span>
               <input
                 type="file"
                 accept=".json,application/json"
                 className="sr-only"
-                onChange={(e) => void handleSelectBackupFile(e.target.files?.[0] || null)}
+                onChange={(e) => void handleSelectBackupFile(e.target.files?.[0] || null, 'file', undefined, true)}
               />
             </label>
 
@@ -1488,24 +1793,22 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
             {backupPreview ? (
               <div className="mt-4 space-y-3 rounded-2xl border border-cyan-200 bg-cyan-50/60 p-4 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="font-black text-cyan-950">พบไฟล์สำรอง: {backupPreview.schoolName}</p>
+                  <p className="font-black text-cyan-950">พร้อมกู้คืน: {backupPreview.fileName}</p>
                   <span className="text-[11px] font-bold text-cyan-700">{formatThaiDateTime(backupPreview.exportedAt)}</span>
                 </div>
                 <p className="font-semibold text-slate-700">
-                  ห้องเรียน: <strong>{backupPreview.classrooms.length}</strong> · นักเรียน: <strong>{backupPreview.students.length}</strong> · เช็กชื่อ:{' '}
+                  ห้องเรียน: <strong>{backupPreview.classroomsCount}</strong> · นักเรียน: <strong>{backupPreview.studentsCount}</strong> · เช็กชื่อ:{' '}
                   <strong>{backupPreview.attendanceCount}</strong> · คะแนน: <strong>{backupPreview.scoresCount}</strong> · พฤติกรรม:{' '}
-                  <strong>{backupPreview.behaviorCount}</strong> · สุขภาพ: <strong>{backupPreview.healthCount}</strong> · คุณลักษณะ:{' '}
-                  <strong>{backupPreview.desirableCount}</strong> · เงินออม: <strong>{backupPreview.savingsTxCount}</strong> · แม่แบบ:{' '}
-                  <strong>{backupPreview.templates.length}</strong>
+                  <strong>{backupPreview.behaviorCount}</strong> · เงินออม: <strong>{backupPreview.savingsTxCount}</strong>
                 </p>
                 <button
                   type="button"
-                  disabled={isRestoringFile || !canManageSafety}
-                  onClick={() => void handleSafeRestoreFromBackup()}
+                  disabled={!canManageSafety}
+                  onClick={() => setIsRestoreModalOpen(true)}
                   className="blue-action inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-black disabled:opacity-50"
                 >
-                  {isRestoringFile ? <RefreshCw size={14} className="animate-spin" /> : <RotateCcw size={14} />}
-                  <span>{isRestoringFile ? 'กำลังกู้คืนข้อมูล...' : 'ยืนยันกู้คืนข้อมูลที่หายไปจากไฟล์นี้'}</span>
+                  <RotateCcw size={14} />
+                  <span>เปิดหน้าต่างตรวจสอบและกู้คืน</span>
                 </button>
               </div>
             ) : null}
@@ -1920,6 +2223,146 @@ export function DataSafetyCenterPage({ session }: DataSafetyCenterPageProps) {
             )}
           </div>
         </section>
+      ) : null}
+
+      {/* Guided Restore Confirmation Modal */}
+      {isRestoreModalOpen && backupPreview ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+          onMouseDown={(event) => {
+            if (!isRestoringFile && event.target === event.currentTarget) {
+              setIsRestoreModalOpen(false);
+            }
+          }}
+          role="presentation"
+        >
+          <div className="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-950 px-5 py-4 text-white">
+              <div>
+                <p className="text-[11px] font-black tracking-wide text-cyan-300">GUIDED BACKUP RESTORE</p>
+                <h3 className="mt-0.5 text-base font-black">ตรวจสอบและกู้คืนข้อมูลโรงเรียน</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isRestoringFile}
+                onClick={() => setIsRestoreModalOpen(false)}
+                className="rounded-xl p-1.5 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-40"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto p-5 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-black text-cyan-800 ring-1 ring-cyan-200">
+                    {backupPreview.sourceType === 'drive' ? 'จาก Google Drive' : 'จากไฟล์ในเครื่อง'}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    เวลาสำรอง: {formatThaiDateTime(backupPreview.exportedAt)}
+                  </span>
+                </div>
+                <p className="mt-1.5 truncate text-sm font-black text-slate-900">{backupPreview.fileName}</p>
+                <p className="mt-0.5 text-[11px] font-semibold text-slate-600">
+                  พื้นที่เป้าหมาย: <strong>{schoolName}</strong>
+                </p>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {[
+                    { k: 'ห้องเรียน', v: backupPreview.classroomsCount },
+                    { k: 'นักเรียน', v: backupPreview.studentsCount },
+                    { k: 'เช็กชื่อ', v: backupPreview.attendanceCount },
+                    { k: 'คะแนน', v: backupPreview.scoresCount },
+                    { k: 'พฤติกรรม', v: backupPreview.behaviorCount },
+                    { k: 'เงินออม', v: backupPreview.savingsTxCount },
+                    { k: 'เวรห้อง', v: backupPreview.dutyCount },
+                    { k: 'ข้อสอบ OMR', v: backupPreview.examCount },
+                  ].map((stat) => (
+                    <div key={stat.k} className="rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-center">
+                      <p className="text-[10px] font-bold text-slate-500">{stat.k}</p>
+                      <p className="text-xs font-black text-slate-900">{stat.v.toLocaleString('th-TH')}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-black text-slate-800">เลือกรูปแบบการกู้คืน:</p>
+
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition ${
+                    restoreMode === 'missing_only'
+                      ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="restoreMode"
+                    checked={restoreMode === 'missing_only'}
+                    onChange={() => setRestoreMode('missing_only')}
+                    className="mt-0.5 h-4 w-4 text-emerald-600"
+                  />
+                  <div>
+                    <p className="font-black text-slate-950">
+                      เติมเฉพาะข้อมูลที่หายไป <span className="ml-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] text-white">แนะนำ</span>
+                    </p>
+                    <p className="mt-0.5 leading-5 text-slate-600">
+                      นำข้อมูลที่เคยถูกลบหรือตกหล่นกลับเข้ามา โดยไม่ไปเขียนทับข้อมูลใหม่ที่คุณเพิ่งแก้ไขล่าสุด
+                    </p>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition ${
+                    restoreMode === 'overwrite'
+                      ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-500/30'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="restoreMode"
+                    checked={restoreMode === 'overwrite'}
+                    onChange={() => setRestoreMode('overwrite')}
+                    className="mt-0.5 h-4 w-4 text-amber-600"
+                  />
+                  <div>
+                    <p className="font-black text-slate-950">ย้อนค่าข้อมูลกลับไปตรงกับวันที่สำรองฉบับนี้</p>
+                    <p className="mt-0.5 leading-5 text-slate-600">
+                      เขียนทับข้อมูลที่มี ID ตรงกันให้กลับไปเหมือน ณ เวลาที่สำรอง (ระบบจะบันทึกสำรองข้อมูลปัจจุบันเก็บไว้บน Drive ให้อัตโนมัติก่อนทุกครั้ง)
+                    </p>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
+              <button
+                type="button"
+                disabled={isRestoringFile}
+                onClick={() => setIsRestoreModalOpen(false)}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-black text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isRestoringFile || !canManageSafety}
+                onClick={() => void executeGuidedRestore()}
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-xs font-black text-white shadow-sm transition disabled:opacity-50 ${
+                  restoreMode === 'overwrite'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-[#1C342B] hover:bg-[#2F7D5B]'
+                }`}
+              >
+                {isRestoringFile ? <RefreshCw size={14} className="animate-spin" /> : <RotateCcw size={14} />}
+                <span>{isRestoringFile ? 'กำลังกู้คืนข้อมูล...' : 'ยืนยันกู้คืนข้อมูล'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </main>
   );

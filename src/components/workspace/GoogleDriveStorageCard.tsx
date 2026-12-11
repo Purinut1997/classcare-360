@@ -588,7 +588,7 @@ export function GoogleDriveStorageCard({ onStatusChange, session }: GoogleDriveS
               onChange={(e) => void handleToggleSetting('autoBackupEnabled', e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
             />
-            <span>เปิดใช้ประวัติสำรองข้อมูลลง Drive</span>
+            <span>สำรองข้อมูลโรงเรียนลง Drive อัตโนมัติทุกคืน (02:30 น. · เก็บย้อนหลัง 30 ฉบับ)</span>
           </label>
 
           <label className="inline-flex cursor-pointer items-center gap-2">
