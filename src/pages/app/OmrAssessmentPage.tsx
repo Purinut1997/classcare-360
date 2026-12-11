@@ -2064,7 +2064,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
   };
 
   return (
-    <main className="app-page exam-workspace-root mx-auto max-w-[1140px] space-y-3.5 pb-24">
+    <main className="app-page exam-workspace-root mx-auto max-w-[1140px] space-y-3.5 pb-24 print:m-0 print:max-w-none print:space-y-0 print:p-0">
       {/* Toast Alert */}
       {toastMessage && (
         <div className="print:hidden omr-no-print fixed top-4 right-4 z-50 flex items-center gap-2 rounded-full bg-[#1f2924] px-4 py-2.5 text-xs font-bold text-white shadow-xl animate-in slide-in-from-top-2">
@@ -2756,7 +2756,7 @@ export function OmrAssessmentPage({ session }: OmrAssessmentPageProps) {
       {/* STEP 2: RUN & GRADE — Unified 3-Mode Bar (Print OMR | Scan | Mobile/Live) */}
       {/* ===================================================================== */}
       {isRunStage ? (
-        <div className="space-y-3.5">
+        <div className="space-y-3.5 print:space-y-0">
           <div className="exam-bento-card flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 print:hidden omr-no-print">
             <div className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[#f2f4ef] p-1">
               <button

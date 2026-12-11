@@ -2566,6 +2566,9 @@ body {
   }
   .no-print,
   .print-hidden,
+  .cc-skip-link,
+  .system-toast-stack,
+  .system-loading-overlay,
   .app-context-nav,
   .support-widget,
   .app-topbar,
@@ -2573,6 +2576,7 @@ body {
   .app-shell-sidebar,
   .app-mobile-nav,
   .app-ambient-background,
+  .app-ambient-snow-overlay,
   .app-shell-ambient,
   .system-broadcast-banner,
   .nexus-theme-badge {

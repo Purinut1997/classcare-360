@@ -159,7 +159,7 @@ export function AppShell({ activeView, children, navItems, session }: AppShellPr
       className={`app-shell theme-light ${isSidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}
       onClickCapture={(event) => recordMenuUsageFromNavigation(event.nativeEvent, session, navItems)}
     >
-      <a href="#classcare-main-content" className="cc-skip-link">ข้ามไปยังเนื้อหา</a>
+      <a href="#classcare-main-content" className="cc-skip-link no-print print:hidden">ข้ามไปยังเนื้อหา</a>
       <AmbientBackground accountKey={accountKey} />
       <Sidebar
         activeView={activeView}

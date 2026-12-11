@@ -686,10 +686,10 @@ export function AnswerSheetDesigner({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 print:space-y-0">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-[#1C342B] px-4 py-3 text-xs font-bold text-white shadow-xl animate-in slide-in-from-top-2">
+        <div className="no-print print:hidden omr-no-print fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-[#1C342B] px-4 py-3 text-xs font-bold text-white shadow-xl animate-in slide-in-from-top-2">
           <CheckCircle2 size={16} className="text-emerald-400" />
           <span>{toastMessage}</span>
         </div>
@@ -1925,7 +1925,7 @@ export function AnswerSheetDesigner({
 
         if (activeSubTab === 'preview') {
           return (
-            <div className="space-y-4">
+            <div className="space-y-4 print:space-y-0">
               <div className="print:hidden omr-no-print flex flex-wrap items-center justify-between gap-3 rounded-xl bg-cyan-50 border border-cyan-200 p-3 text-xs text-cyan-900">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div>
@@ -2109,7 +2109,7 @@ export function AnswerSheetDesigner({
               )}
 
               {/* Render Batch Student Sheets, One Set, or All Sets */}
-              <div className="overflow-x-auto rounded-2xl border border-slate-300 bg-slate-200 p-6 flex flex-col items-center gap-8 print:overflow-visible print:border-0 print:bg-white print:p-0 print:block">
+              <div className="overflow-x-auto rounded-2xl border border-slate-300 bg-slate-200 p-6 flex flex-col items-center gap-8 print:overflow-visible print:m-0 print:gap-0 print:border-0 print:bg-white print:p-0 print:block">
                 {printBatchMode === 'batch_prefill' && studentsInActiveRoom.length > 0 ? (
                   effectiveBatchStudents.length > 0 ? (
                     <PrintableAnswerSheet
@@ -2124,7 +2124,7 @@ export function AnswerSheetDesigner({
                   )
                 ) : previewAllSets ? (
                   availableSets.map((s) => (
-                    <div key={s} className="space-y-1">
+                    <div key={s} className="space-y-1 print:space-y-0">
                       <div className="print:hidden text-center font-bold text-xs text-slate-600">
                         กระดาษคำตอบ ชุดที่ {s}
                       </div>

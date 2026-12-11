@@ -687,11 +687,11 @@ export function SystemFeedbackProvider({ children }: { children: ReactNode }) {
     <SystemFeedbackContext.Provider value={value}>
       {children}
       {activeOperation ? (
-        <div aria-live="polite" aria-modal="true" className="system-loading-overlay" role="dialog">
+        <div aria-live="polite" aria-modal="true" className="system-loading-overlay no-print print:hidden" role="dialog">
           <NexusAuroraVisual message={activeOperation.message || 'กรุณารอสักครู่ ระบบกำลังตรวจสอบและบันทึกข้อมูลให้ครบถ้วน'} title={activeOperation.title} />
         </div>
       ) : null}
-      <aside aria-label="สถานะการทำงานของระบบ" className="system-toast-stack">
+      <aside aria-label="สถานะการทำงานของระบบ" className="system-toast-stack no-print print:hidden">
         {items.map((item) => (
           <Toast
             item={item}

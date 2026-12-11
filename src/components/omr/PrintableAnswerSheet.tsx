@@ -768,31 +768,46 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
               body:has(.omr-print-active) aside,
               body:has(.omr-print-active) header.app-topbar,
               body:has(.omr-print-active) nav,
+              body:has(.omr-print-active) .cc-skip-link,
+              body:has(.omr-print-active) .system-toast-stack,
+              body:has(.omr-print-active) .system-loading-overlay,
+              body:has(.omr-print-active) .app-ambient-background,
+              body:has(.omr-print-active) .app-ambient-snow-overlay,
+              body:has(.omr-print-active) .support-widget,
               body:has(.omr-print-active) .no-print,
               body:has(.omr-print-active) .omr-no-print {
                 display: none !important;
               }
               body:has(.omr-print-active) #root,
               body:has(.omr-print-active) .app-shell,
+              body:has(.omr-print-active) .app-shell-main,
+              body:has(.omr-print-active) #classcare-main-content,
               body:has(.omr-print-active) .app-content-area,
-              body:has(.omr-print-active) main.app-page {
+              body:has(.omr-print-active) main.app-page,
+              body:has(.omr-print-active) main.app-page :has(.omr-print-active),
+              body:has(.omr-print-active) .omr-print-active {
                 display: block !important;
                 position: static !important;
                 width: 100% !important;
+                max-width: none !important;
                 height: auto !important;
                 min-height: 0 !important;
                 margin: 0 !important;
                 padding: 0 !important;
+                border: 0 !important;
                 overflow: visible !important;
                 background: #ffffff !important;
               }
               .omr-a4-page {
                 width: 210mm !important;
-                height: 297mm !important;
+                height: 296.5mm !important;
+                box-sizing: border-box !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 box-shadow: none !important;
                 border: none !important;
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
                 page-break-after: always !important;
                 break-after: page !important;
                 overflow: hidden !important;
@@ -811,7 +826,7 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
             className="omr-a4-page mx-auto bg-white shadow-lg border border-slate-200 overflow-hidden flex flex-col justify-between"
             style={{ width: '210mm', height: '297mm' }}
           >
-            <div style={{ width: '210mm', height: isHalf ? '144mm' : '297mm' }}>
+            <div style={{ width: '210mm', height: isHalf ? '144mm' : '100%' }}>
               <SingleAnswerSheetSvg
                 config={config}
                 schoolName={schoolName}
@@ -823,7 +838,7 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
               <>
                 <div
                   className="omr-eco-cut-line flex items-center justify-center border-y border-dashed border-slate-300 text-[13px] font-bold tracking-widest text-slate-400"
-                  style={{ height: '9mm', fontFamily: "'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', sans-serif" }}
+                  style={{ height: '8.5mm', fontFamily: "'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', sans-serif" }}
                 >
                   ✂ ────────── รอยปรุสำหรับตัดแบ่งครึ่งแผ่น (ECO SAVER 2-IN-1) ────────── ✂
                 </div>
