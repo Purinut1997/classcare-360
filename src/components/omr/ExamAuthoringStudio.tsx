@@ -25,12 +25,18 @@ import {
   Zap,
 } from 'lucide-react';
 import { getEffectiveAiConfig } from '../../lib/aiSettings';
+import { isDemoSession } from '../../lib/auth';
 import { callGeminiPrompt } from '../../lib/geminiClient';
 import {
   resolveQuestionImageUrl,
   uploadExamQuestionImage,
 } from '../../lib/examQuestionImages';
 import { formatFileBytes } from '../../lib/imageOptimizer';
+import {
+  cleanupReplacedWorkspaceFile,
+  deleteWorkspaceFile,
+} from '../../lib/storageGateway';
+import { isSupabaseReady } from '../../lib/supabaseClient';
 import {
   buildDefaultQuestionsFromOmrConfig,
   getChoiceDisplayLabel,
@@ -396,6 +402,7 @@ export function ExamAuthoringStudio({
 
   const handleAttachQuestionImage = async (question: ExamQuestionItem, file: File) => {
     if (!file) return;
+    const previousFileId = question.imageFileId;
     setUploadingImageQuestionId(question.id);
     try {
       const result = await uploadExamQuestionImage({
@@ -409,6 +416,30 @@ export function ExamAuthoringStudio({
         ...result.patch,
         imageWidthPercent: question.imageWidthPercent ?? result.patch.imageWidthPercent,
       });
+
+      const wsId = session?.workspace?.id;
+      const newFileId = result.patch.imageFileId;
+      const stillUsedElsewhere = Boolean(
+        previousFileId && questions.some((q) => q.id !== question.id && q.imageFileId === previousFileId),
+      );
+      if (
+        wsId &&
+        isSupabaseReady &&
+        !isDemoSession(session) &&
+        newFileId &&
+        previousFileId &&
+        previousFileId !== newFileId &&
+        !stillUsedElsewhere
+      ) {
+        void cleanupReplacedWorkspaceFile({
+          category: 'omr_score_scan',
+          keepFileId: newFileId,
+          previousFileId,
+          reason: 'replaced_exam_figure',
+          replaceKey: `exam_figure:${config.id}:${question.number}`,
+          workspaceId: wsId,
+        });
+      }
 
       const sizeText = formatFileBytes(result.optimizedBytes);
       const savedText = result.savedPercent > 0 ? ` ประหยัดพื้นที่ ${result.savedPercent}%` : '';
@@ -433,6 +464,13 @@ export function ExamAuthoringStudio({
   };
 
   const handleRemoveQuestionImage = (questionId: string) => {
+    const targetQuestion = questions.find((q) => q.id === questionId);
+    const oldFileId = targetQuestion?.imageFileId;
+    const stillUsedElsewhere = Boolean(
+      oldFileId && questions.some((q) => q.id !== questionId && q.imageFileId === oldFileId),
+    );
+    const wsId = session?.workspace?.id;
+
     setResolvedImageUrls((prev) => {
       const next = { ...prev };
       delete next[questionId];
@@ -447,6 +485,13 @@ export function ExamAuthoringStudio({
       imageFileName: undefined,
       imageSizeBytes: undefined,
     });
+
+    if (wsId && oldFileId && !stillUsedElsewhere && isSupabaseReady && !isDemoSession(session)) {
+      void deleteWorkspaceFile(wsId, oldFileId, {
+        force: true,
+        reason: 'removed_exam_figure',
+      });
+    }
   };
 
   const handleApplyQuickPaste = () => {

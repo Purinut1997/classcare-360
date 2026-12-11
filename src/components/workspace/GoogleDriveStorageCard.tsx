@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Unlink,
 } from 'lucide-react';
 
@@ -25,6 +26,7 @@ import {
   DRIVE_FOLDER_LABELS,
   getDriveConnectionStatus,
   runColdStorageMigration,
+  runDriveDuplicateCleanup,
   startGoogleDriveConnect,
   updateDriveSettings,
   type DriveConnectionStatus,
@@ -70,6 +72,7 @@ export function GoogleDriveStorageCard({ onStatusChange, session }: GoogleDriveS
   const [isLoading, setIsLoading] = useState(true);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [isCleaning, setIsCleaning] = useState(false);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'error' | 'info' | 'success' } | null>(null);
 
@@ -205,7 +208,10 @@ export function GoogleDriveStorageCard({ onStatusChange, session }: GoogleDriveS
     }
   }
 
-  async function handleToggleSetting(key: 'autoBackupEnabled' | 'autoRouteUploads', nextValue: boolean) {
+  async function handleToggleSetting(
+    key: 'autoBackupEnabled' | 'autoReplaceOldFiles' | 'autoRouteUploads',
+    nextValue: boolean,
+  ) {
     if (!workspaceId || !isOwner || !driveStatus) return;
     setIsSavingSetting(true);
     try {
@@ -219,6 +225,43 @@ export function GoogleDriveStorageCard({ onStatusChange, session }: GoogleDriveS
       });
     } finally {
       setIsSavingSetting(false);
+    }
+  }
+
+  async function handleCleanupDuplicates() {
+    if (!workspaceId || !isOwner) return;
+    setIsCleaning(true);
+    setNotice({ text: 'กำลังตรวจสอบและลบภาพเก่า/ซ้ำบน Google Drive เพื่อคืนพื้นที่...', tone: 'info' });
+    try {
+      let totalCleaned = 0;
+      let totalFreed = 0;
+      let remaining = 1;
+      let rounds = 0;
+
+      while (remaining > 0 && rounds < 5) {
+        const res = await runDriveDuplicateCleanup(workspaceId, 25);
+        totalCleaned += res.cleaned;
+        totalFreed += res.bytesFreed;
+        remaining = res.remaining;
+        rounds += 1;
+        if (res.cleaned === 0) break;
+      }
+
+      await loadStatus(true);
+      setNotice({
+        text:
+          totalCleaned > 0
+            ? `✓ ล้างไฟล์เก่า/ซ้ำบน Drive แล้ว ${totalCleaned} ไฟล์ (คืนพื้นที่ ${formatFileBytes(totalFreed)})${remaining > 0 ? ` — คงเหลืออีก ${remaining} ไฟล์ กดซ้ำได้` : ''}`
+            : 'ไม่พบภาพเก่าที่ถูกแทนที่หรือไฟล์ซ้ำค้างบน Drive',
+        tone: totalCleaned > 0 ? 'success' : 'info',
+      });
+    } catch (err) {
+      setNotice({
+        text: err instanceof Error ? err.message : 'ล้างไฟล์ซ้ำบน Google Drive ไม่สำเร็จ',
+        tone: 'error',
+      });
+    } finally {
+      setIsCleaning(false);
     }
   }
 
@@ -458,9 +501,40 @@ export function GoogleDriveStorageCard({ onStatusChange, session }: GoogleDriveS
           <p className="mt-1 text-sm font-black text-emerald-800">
             {driveStatus?.fileStats.driveCount || 0} ไฟล์ ({formatFileBytes(driveStatus?.fileStats.driveBytes)})
           </p>
-          <p className="mt-1 text-[11px] font-medium text-slate-500">
-            ปลอดภัยเฉพาะครูและสมาชิกโรงเรียน (Private Proxy)
-          </p>
+          {isConnected && isOwner && (driveStatus?.fileStats.reclaimableCount || 0) > 0 ? (
+            <button
+              type="button"
+              disabled={isCleaning}
+              onClick={() => void handleCleanupDuplicates()}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[10px] font-black text-white transition hover:bg-amber-700 disabled:opacity-50"
+            >
+              {isCleaning ? (
+                <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Trash2 size={11} aria-hidden="true" />
+              )}
+              <span>
+                ล้างภาพเก่า {driveStatus?.fileStats.reclaimableCount} ไฟล์ ({formatFileBytes(driveStatus?.fileStats.reclaimableBytes)})
+              </span>
+            </button>
+          ) : (
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-slate-500">
+                ปลอดภัยเฉพาะครูและสมาชิกโรงเรียน (Private Proxy)
+              </p>
+              {isConnected && isOwner ? (
+                <button
+                  type="button"
+                  disabled={isCleaning}
+                  onClick={() => void handleCleanupDuplicates()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-black text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {isCleaning ? <Loader2 size={10} className="animate-spin" /> : <Trash2 size={10} />}
+                  <span>ตรวจซ้ำ</span>
+                </button>
+              ) : null}
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-[#FAFBF8] p-3.5">
@@ -515,6 +589,17 @@ export function GoogleDriveStorageCard({ onStatusChange, session }: GoogleDriveS
               className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
             />
             <span>เปิดใช้ประวัติสำรองข้อมูลลง Drive</span>
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              disabled={!isOwner || !isConnected || isSavingSetting}
+              checked={driveStatus ? driveStatus.autoReplaceOldFiles !== false : true}
+              onChange={(e) => void handleToggleSetting('autoReplaceOldFiles', e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-50"
+            />
+            <span>ลบภาพเก่าบน Drive อัตโนมัติเมื่ออัปโหลดแทนที่ (ประหยัดพื้นที่ Drive)</span>
           </label>
         </div>
 

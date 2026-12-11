@@ -55,7 +55,11 @@ import { canManageWorkspace, canWriteStudentRoster } from '../../lib/roles';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { translateDatabaseError } from '../../lib/errorTranslator';
 import { purgeStudentsPermanently } from '../../lib/studentOperations';
-import { resolveAppFileUrl, uploadWorkspaceFile } from '../../lib/storageGateway';
+import {
+  cleanupReplacedWorkspaceFile,
+  resolveAppFileUrl,
+  uploadWorkspaceFile,
+} from '../../lib/storageGateway';
 import { getHiddenClassroomIds, getTeacherClassroomScope } from '../../lib/teacherClassrooms';
 import { EvidenceVaultSection } from '../../components/shared/EvidenceVaultSection';
 import { StudentAvatar } from '../../components/shared/StudentAvatar';
@@ -3064,6 +3068,9 @@ export function StudentsPage({ session }: StudentsPageProps) {
 
     try {
       const workspaceId = session.workspace.id;
+      const previousAvatarFileId =
+        student.avatar_file_id ||
+        (typeof student.metadata?.avatar_file_id === 'string' ? student.metadata.avatar_file_id : null);
       const uploaded = await uploadWorkspaceFile({
         category: 'student_avatar',
         fallbackBucket: 'student-avatars',
@@ -3075,6 +3082,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
         optimizePreset: IMAGE_WEBP_PRESETS.student_avatar,
         ownerProfileId: session.profile.id,
         privacyLevel: 'sensitive',
+        replaceKey: `student_avatar:${student.id}`,
         storagePath: `${workspaceId}/avatars/${student.id}-${Date.now()}.webp`,
         workspaceId,
       });
@@ -3106,6 +3114,15 @@ export function StudentsPage({ session }: StudentsPageProps) {
 
       if (updateRes.error) throw updateRes.error;
 
+      const cleanup = await cleanupReplacedWorkspaceFile({
+        category: 'student_avatar',
+        keepFileId: uploaded.fileId,
+        previousFileId: previousAvatarFileId,
+        reason: 'replaced_student_avatar',
+        replaceKey: `student_avatar:${student.id}`,
+        workspaceId,
+      });
+
       setStudents((current) =>
         current.map((item) =>
           item.id === student.id ? { ...item, avatar_file_id: uploaded.fileId, metadata: nextMetadata } : item,
@@ -3122,7 +3139,8 @@ export function StudentsPage({ session }: StudentsPageProps) {
         uploaded.savedPercent > 0
           ? ` (แปลง .webp 512×512 ลดขนาด ${uploaded.savedPercent}% เหลือ ${formatFileBytes(uploaded.optimizedBytes)})`
           : ` (${formatFileBytes(uploaded.sizeBytes)})`;
-      setNotice(`✓ อัปเดตภาพประจำตัว "${student.first_name}" ลง ${destLabel} แล้ว${savingText}`);
+      const cleanedText = cleanup.deletedCount > 0 ? ' · ลบภาพเดิมออกแล้ว' : '';
+      setNotice(`✓ อัปเดตภาพประจำตัว "${student.first_name}" ลง ${destLabel} แล้ว${savingText}${cleanedText}`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'อัปโหลดภาพประจำตัวไม่สำเร็จ');
     }
@@ -3144,6 +3162,7 @@ export function StudentsPage({ session }: StudentsPageProps) {
       optimizePreset: IMAGE_WEBP_PRESETS.photo,
       ownerProfileId: session.profile.id,
       privacyLevel: 'sensitive',
+      replaceKey: `home_visit:${selectedStudent.id}:${academicYear}:${photoKind}`,
       storagePath,
       workspaceId: session.workspace.id,
     });
@@ -3162,6 +3181,11 @@ export function StudentsPage({ session }: StudentsPageProps) {
       return;
     }
 
+    const previousIndoorFileId = homeVisitForm.indoorPhotoFileId || null;
+    const previousOutdoorFileId = homeVisitForm.outdoorPhotoFileId || null;
+    let uploadedOutdoorFileId: string | null = null;
+    let uploadedIndoorFileId: string | null = null;
+
     let nextHomeVisit: HomeVisitFormState = {
       ...homeVisitForm,
       indoorPhotoLabel: homeVisitIndoorFile?.name || homeVisitForm.indoorPhotoLabel,
@@ -3173,6 +3197,8 @@ export function StudentsPage({ session }: StudentsPageProps) {
           homeVisitOutdoorFile ? uploadHomeVisitPhoto(homeVisitOutdoorFile, 'outdoor') : Promise.resolve(null),
           homeVisitIndoorFile ? uploadHomeVisitPhoto(homeVisitIndoorFile, 'indoor') : Promise.resolve(null),
         ]);
+        uploadedOutdoorFileId = outdoorFileId;
+        uploadedIndoorFileId = indoorFileId;
         nextHomeVisit = {
           ...nextHomeVisit,
           indoorPhotoFileId: indoorFileId || nextHomeVisit.indoorPhotoFileId,
@@ -3297,6 +3323,35 @@ export function StudentsPage({ session }: StudentsPageProps) {
       setNotice(studentError.message);
       setIsSubmitting(false);
       return;
+    }
+
+    const cleanupPromises: Array<Promise<unknown>> = [];
+    if (uploadedOutdoorFileId) {
+      cleanupPromises.push(
+        cleanupReplacedWorkspaceFile({
+          category: 'home_visit',
+          keepFileId: uploadedOutdoorFileId,
+          previousFileId: previousOutdoorFileId,
+          reason: 'replaced_home_visit_outdoor',
+          replaceKey: `home_visit:${selectedStudent.id}:${academicYear}:outdoor`,
+          workspaceId: session.workspace.id,
+        }),
+      );
+    }
+    if (uploadedIndoorFileId) {
+      cleanupPromises.push(
+        cleanupReplacedWorkspaceFile({
+          category: 'home_visit',
+          keepFileId: uploadedIndoorFileId,
+          previousFileId: previousIndoorFileId,
+          reason: 'replaced_home_visit_indoor',
+          replaceKey: `home_visit:${selectedStudent.id}:${academicYear}:indoor`,
+          workspaceId: session.workspace.id,
+        }),
+      );
+    }
+    if (cleanupPromises.length > 0) {
+      void Promise.all(cleanupPromises);
     }
 
     setStudents((current) =>

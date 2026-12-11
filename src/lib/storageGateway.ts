@@ -23,6 +23,8 @@ export interface DriveFileStats {
   driveBytes: number;
   driveCount: number;
   migratableCount: number;
+  reclaimableBytes?: number;
+  reclaimableCount?: number;
   supabaseBytes: number;
   supabaseCount: number;
 }
@@ -36,6 +38,7 @@ export interface DriveQuotaInfo {
 
 export interface DriveConnectionStatus {
   autoBackupEnabled: boolean;
+  autoReplaceOldFiles: boolean;
   autoRouteUploads: boolean;
   bridgeUnavailable?: boolean;
   connectedAt: string | null;
@@ -115,12 +118,15 @@ const EMPTY_FILE_STATS: DriveFileStats = {
   driveBytes: 0,
   driveCount: 0,
   migratableCount: 0,
+  reclaimableBytes: 0,
+  reclaimableCount: 0,
   supabaseBytes: 0,
   supabaseCount: 0,
 };
 
 const DEFAULT_STATUS: DriveConnectionStatus = {
   autoBackupEnabled: false,
+  autoReplaceOldFiles: true,
   autoRouteUploads: true,
   bridgeUnavailable: false,
   connectedAt: null,
@@ -257,12 +263,21 @@ export async function getDriveConnectionStatus(
     // Graceful fallback if Edge Function isn't deployed yet: still try reading non-secret DB table & file count
     let fallbackConn: Record<string, unknown> | null = null;
     try {
-      const { data } = await supabase
+      const withReplace = await supabase
         .from('workspace_drive_connections')
-        .select('status,google_email,root_folder_id,root_folder_name,auto_route_uploads,auto_backup_enabled,last_error,last_synced_at,connected_at')
+        .select('status,google_email,root_folder_id,root_folder_name,auto_route_uploads,auto_backup_enabled,auto_replace_old_files,last_error,last_synced_at,connected_at')
         .eq('workspace_id', workspaceId)
         .maybeSingle();
-      fallbackConn = (data as Record<string, unknown> | null) || null;
+      if (withReplace.error && isMissingColumnOrTableError(withReplace.error)) {
+        const legacyRes = await supabase
+          .from('workspace_drive_connections')
+          .select('status,google_email,root_folder_id,root_folder_name,auto_route_uploads,auto_backup_enabled,last_error,last_synced_at,connected_at')
+          .eq('workspace_id', workspaceId)
+          .maybeSingle();
+        fallbackConn = (legacyRes.data as Record<string, unknown> | null) || null;
+      } else {
+        fallbackConn = (withReplace.data as Record<string, unknown> | null) || null;
+      }
     } catch {
       fallbackConn = null;
     }
@@ -270,6 +285,10 @@ export async function getDriveConnectionStatus(
     const fallbackValue: DriveConnectionStatus = {
       ...DEFAULT_STATUS,
       autoBackupEnabled: Boolean(fallbackConn?.auto_backup_enabled),
+      autoReplaceOldFiles:
+        fallbackConn && typeof fallbackConn.auto_replace_old_files === 'boolean'
+          ? fallbackConn.auto_replace_old_files
+          : true,
       autoRouteUploads: fallbackConn ? Boolean(fallbackConn.auto_route_uploads) : true,
       bridgeUnavailable: true,
       connectedAt: (fallbackConn?.connected_at as string | null) || null,
@@ -316,7 +335,7 @@ export async function completeGoogleDriveOAuth(workspaceId: string, code: string
 
 export async function updateDriveSettings(
   workspaceId: string,
-  patch: { autoBackupEnabled?: boolean; autoRouteUploads?: boolean },
+  patch: { autoBackupEnabled?: boolean; autoReplaceOldFiles?: boolean; autoRouteUploads?: boolean },
 ) {
   await invokeBridgeJson<{ ok: boolean }>({
     action: 'update-settings',
@@ -342,6 +361,21 @@ export async function runColdStorageMigration(workspaceId: string, limit = 10) {
     remaining: number;
   }>({
     action: 'migrate-batch',
+    limit,
+    workspaceId,
+  });
+  invalidateDriveStatusCache(workspaceId);
+  return result;
+}
+
+export async function runDriveDuplicateCleanup(workspaceId: string, limit = 25) {
+  const result = await invokeBridgeJson<{
+    bytesFreed: number;
+    cleaned: number;
+    failed: number;
+    remaining: number;
+  }>({
+    action: 'cleanup-duplicates',
     limit,
     workspaceId,
   });
@@ -382,6 +416,7 @@ export interface UploadWorkspaceFileParams {
   optimizePreset?: WebpOptimizeOptions;
   ownerProfileId: string;
   privacyLevel?: 'public' | 'private' | 'restricted' | 'sensitive';
+  replaceKey?: string | null;
   storagePath: string;
   workspaceId: string;
 }
@@ -395,6 +430,7 @@ export async function uploadWorkspaceFile({
   optimizePreset,
   ownerProfileId,
   privacyLevel = 'sensitive',
+  replaceKey,
   storagePath,
   workspaceId,
 }: UploadWorkspaceFileParams): Promise<StoredFileResult> {
@@ -420,6 +456,7 @@ export async function uploadWorkspaceFile({
     optimized_filename: preparedFile.name,
     optimized_size_bytes: optimized.optimizedBytes,
     original_size_bytes: optimized.originalBytes,
+    ...(replaceKey ? { replace_key: replaceKey } : {}),
     resized_for_storage: optimized.wasConverted,
     saved_percent: optimized.savedPercent,
   };
@@ -454,6 +491,7 @@ export async function uploadWorkspaceFile({
         fileName: preparedFile.name,
         metadata: enrichedMetadata,
         privacyLevel,
+        ...(replaceKey ? { replaceKey } : {}),
         storagePath,
         workspaceId,
       });
@@ -507,6 +545,7 @@ export async function uploadWorkspaceFile({
     .insert({
       ...baseInsert,
       folder_category: category,
+      ...(replaceKey ? { replace_key: replaceKey } : {}),
       storage_provider: 'supabase',
     })
     .select('id,storage_path,size_bytes')
@@ -515,9 +554,21 @@ export async function uploadWorkspaceFile({
   if (insertRes.error && isMissingColumnOrTableError(insertRes.error)) {
     insertRes = await supabase
       .from('app_files')
-      .insert(baseInsert)
+      .insert({
+        ...baseInsert,
+        folder_category: category,
+        storage_provider: 'supabase',
+      })
       .select('id,storage_path,size_bytes')
       .single();
+
+    if (insertRes.error && isMissingColumnOrTableError(insertRes.error)) {
+      insertRes = await supabase
+        .from('app_files')
+        .insert(baseInsert)
+        .select('id,storage_path,size_bytes')
+        .single();
+    }
   }
 
   if (insertRes.error || !insertRes.data) {
@@ -747,12 +798,133 @@ export async function uploadStudentEvidence(params: {
   return { evidenceId: data.id, result, tableReady: true };
 }
 
+export async function deleteWorkspaceFile(
+  workspaceId: string,
+  fileId: string | null | undefined,
+  options?: {
+    category?: DriveFolderCategory;
+    force?: boolean;
+    keepFileId?: string | null;
+    reason?: string;
+    replaceKey?: string | null;
+  },
+): Promise<{ bytesFreed: number; deletedCount: number }> {
+  if (!workspaceId || (!fileId && !options?.replaceKey) || !isSupabaseReady || !supabase) {
+    return { bytesFreed: 0, deletedCount: 0 };
+  }
+  if (fileId && options?.keepFileId && fileId === options.keepFileId && !options?.replaceKey) {
+    return { bytesFreed: 0, deletedCount: 0 };
+  }
+
+  try {
+    if (!options?.force) {
+      const status = await getDriveConnectionStatus(workspaceId);
+      if (status.autoReplaceOldFiles === false) {
+        return { bytesFreed: 0, deletedCount: 0 };
+      }
+    }
+
+    const res = await invokeBridgeJson<{ bytesFreed?: number; deletedCount?: number }>(
+      {
+        action: 'delete',
+        ...(options?.category ? { category: options.category } : {}),
+        ...(fileId ? { fileId } : {}),
+        ...(options?.keepFileId ? { keepFileId: options.keepFileId } : {}),
+        ...(options?.reason ? { reason: options.reason } : {}),
+        ...(options?.replaceKey ? { replaceKey: options.replaceKey } : {}),
+        workspaceId,
+      },
+      { silent: true },
+    );
+
+    const deletedCount = res.deletedCount || 0;
+    const bytesFreed = res.bytesFreed || 0;
+    if (deletedCount > 0) {
+      if (fileId) resolvedUrlCache.delete(`${workspaceId}:${fileId}`);
+      invalidateDriveStatusCache(workspaceId);
+    }
+    return { bytesFreed, deletedCount };
+  } catch {
+    // Fallback when edge function is older or unreachable: clean Supabase Storage files directly
+    if (!fileId || (options?.keepFileId && fileId === options.keepFileId)) {
+      return { bytesFreed: 0, deletedCount: 0 };
+    }
+    try {
+      const { data: row } = await supabase
+        .from('app_files')
+        .select('id,bucket,storage_path,storage_provider,size_bytes,metadata')
+        .eq('id', fileId)
+        .eq('workspace_id', workspaceId)
+        .is('deleted_at', null)
+        .maybeSingle();
+
+      if (!row || row.storage_provider === 'google_drive') {
+        return { bytesFreed: 0, deletedCount: 0 };
+      }
+      if (row.bucket && row.storage_path) {
+        await supabase.storage.from(row.bucket).remove([row.storage_path]);
+      }
+      const nowIso = new Date().toISOString();
+      await supabase
+        .from('app_files')
+        .update({
+          deleted_at: nowIso,
+          metadata: {
+            ...(row.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : {}),
+            purge_reason: options?.reason || 'client_fallback_delete',
+            purged_from_storage_at: nowIso,
+          },
+        })
+        .eq('id', row.id)
+        .eq('workspace_id', workspaceId);
+      resolvedUrlCache.delete(`${workspaceId}:${row.id}`);
+      invalidateDriveStatusCache(workspaceId);
+      return {
+        bytesFreed: typeof row.size_bytes === 'number' ? row.size_bytes : 0,
+        deletedCount: 1,
+      };
+    } catch {
+      return { bytesFreed: 0, deletedCount: 0 };
+    }
+  }
+}
+
+export async function cleanupReplacedWorkspaceFile(params: {
+  category: DriveFolderCategory;
+  keepFileId: string;
+  previousFileId?: string | null;
+  reason: string;
+  replaceKey?: string | null;
+  workspaceId: string;
+}): Promise<{ bytesFreed: number; deletedCount: number }> {
+  return deleteWorkspaceFile(params.workspaceId, params.previousFileId, {
+    category: params.category,
+    keepFileId: params.keepFileId,
+    reason: params.reason,
+    replaceKey: params.replaceKey,
+  });
+}
+
 export async function softDeleteStudentEvidence(workspaceId: string, evidenceId: string) {
   if (!isSupabaseReady || !supabase) return;
+  const { data: evRow } = await supabase
+    .from('student_evidence_files')
+    .select('id,file_id')
+    .eq('id', evidenceId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from('student_evidence_files')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', evidenceId)
     .eq('workspace_id', workspaceId);
   if (error) throw error;
+
+  if (evRow?.file_id) {
+    void deleteWorkspaceFile(workspaceId, evRow.file_id, {
+      force: true,
+      reason: 'evidence_deleted',
+    });
+  }
 }

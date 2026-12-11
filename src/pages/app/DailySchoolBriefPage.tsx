@@ -19,12 +19,13 @@ import {
   Save,
   Send,
   Sparkles,
+  Trash2,
   Users,
 } from "lucide-react";
 import { ThaiDatePicker } from "../../components/shared/ThaiDatePicker";
 import { formatThaiDate } from "../../lib/date";
 import { IMAGE_WEBP_PRESETS } from "../../lib/imageOptimizer";
-import { resolveAppFileUrl, uploadWorkspaceFile } from "../../lib/storageGateway";
+import { deleteWorkspaceFile, resolveAppFileUrl, uploadWorkspaceFile } from "../../lib/storageGateway";
 import { supabase } from "../../lib/supabaseClient";
 import { sendTeacherReport } from "../../lib/teacherNotificationReports";
 import { hasWorkspaceCapability } from "../../lib/roles";
@@ -568,6 +569,41 @@ export function DailySchoolBriefPage({
       setBusy(false);
     }
   }
+
+  async function deleteAttachment(item: Attachment) {
+    if (!canWriteBrief || !supabase || !workspaceId) return;
+    if (!window.confirm(`ลบไฟล์แนบ "${item.file_name}" ออกจากระบบและพื้นที่เก็บไฟล์ใช่หรือไม่?`)) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from("daily_brief_attachments")
+        .delete()
+        .eq("id", item.id)
+        .eq("workspace_id", workspaceId);
+      if (error) throw error;
+
+      if (item.file_id) {
+        await deleteWorkspaceFile(workspaceId, item.file_id, {
+          force: true,
+          reason: "deleted_brief_attachment",
+        });
+      } else if (item.storage_path) {
+        await supabase.storage.from("daily-briefs").remove([item.storage_path]).catch(() => null);
+      }
+
+      setAttachments((prev) => prev.filter((row) => row.id !== item.id));
+      setNotice(`ลบไฟล์แนบ "${item.file_name}" เรียบร้อยแล้ว`);
+    } catch (err) {
+      setNotice(
+        "ลบไฟล์แนบไม่สำเร็จ: " +
+          (err instanceof Error ? err.message : "ไม่ทราบสาเหตุ"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   function applyTemplate(type: ReportType) {
     const t = templates[type];
     setForm((f) => ({
@@ -859,27 +895,43 @@ export function DailySchoolBriefPage({
             </label>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {attachments.map((item) => (
-                <a
-                  className="overflow-hidden rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-600"
-                  href={item.signedUrl}
+                <div
+                  className="group relative overflow-hidden rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-600"
                   key={item.id}
-                  rel="noreferrer"
-                  target="_blank"
                 >
-                  {item.signedUrl &&
-                  /\.(png|jpe?g|webp)$/i.test(item.file_name) ? (
-                    <img
-                      alt={item.file_name}
-                      className="h-20 w-full object-cover"
-                      src={item.signedUrl}
-                    />
-                  ) : (
-                    <span className="grid h-20 place-items-center">
-                      <FileCheck2 />
-                    </span>
-                  )}
-                  <span className="block truncate p-2">{item.file_name}</span>
-                </a>
+                  <a
+                    className="block"
+                    href={item.signedUrl}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    {item.signedUrl &&
+                    /\.(png|jpe?g|webp)$/i.test(item.file_name) ? (
+                      <img
+                        alt={item.file_name}
+                        className="h-20 w-full object-cover"
+                        src={item.signedUrl}
+                      />
+                    ) : (
+                      <span className="grid h-20 place-items-center">
+                        <FileCheck2 />
+                      </span>
+                    )}
+                    <span className="block truncate p-2">{item.file_name}</span>
+                  </a>
+                  {canWriteBrief ? (
+                    <button
+                      aria-label={`ลบไฟล์ ${item.file_name}`}
+                      className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-full bg-slate-900/75 text-white opacity-90 transition hover:bg-rose-600 disabled:opacity-40"
+                      disabled={busy}
+                      onClick={() => void deleteAttachment(item)}
+                      title="ลบไฟล์นี้"
+                      type="button"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  ) : null}
+                </div>
               ))}
             </div>
           </div>

@@ -8,6 +8,8 @@ type Action =
   | 'disconnect'
   | 'upload'
   | 'download'
+  | 'delete'
+  | 'cleanup-duplicates'
   | 'list-backups'
   | 'migrate-batch';
 
@@ -422,6 +424,213 @@ async function uploadBinaryToDrive(
   return (await uploadRes.json()) as { id: string; size?: string; webViewLink?: string };
 }
 
+async function deleteDriveFilePermanent(accessToken: string, externalFileId: string): Promise<void> {
+  if (!externalFileId) return;
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(externalFileId)}?supportsAllDrives=true`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  );
+  // 404 means already deleted on Google Drive; treat as clean success
+  if (!res.ok && res.status !== 404) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`ลบไฟล์บน Google Drive ไม่สำเร็จ (${res.status}): ${errText.slice(0, 180)}`);
+  }
+}
+
+interface PurgableAppFileRow {
+  bucket: string;
+  external_file_id: string | null;
+  folder_category: string | null;
+  id: string;
+  metadata: Record<string, unknown> | null;
+  replace_key?: string | null;
+  size_bytes: number | null;
+  storage_path: string;
+  storage_provider: string | null;
+  workspace_id: string;
+}
+
+async function purgeAppFileRow(
+  serviceClient: SupabaseClient,
+  accessToken: string | null,
+  workspaceId: string,
+  row: PurgableAppFileRow,
+  reason: string,
+): Promise<number> {
+  if (row.workspace_id !== workspaceId) {
+    throw new Error('ไม่มีสิทธิ์ลบไฟล์ข้ามโรงเรียน');
+  }
+
+  if (row.storage_provider === 'google_drive' && row.external_file_id) {
+    if (!accessToken) {
+      throw new Error('ไม่พบสิทธิ์เข้าถึง Google Drive สำหรับลบไฟล์เก่า');
+    }
+    await deleteDriveFilePermanent(accessToken, row.external_file_id);
+  } else if (row.bucket && row.storage_path) {
+    await serviceClient.storage.from(row.bucket).remove([row.storage_path]);
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextMetadata = {
+    ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+    purge_reason: reason,
+    purged_from_storage_at: nowIso,
+  };
+
+  await serviceClient
+    .from('app_files')
+    .update({
+      deleted_at: nowIso,
+      metadata: nextMetadata,
+    })
+    .eq('id', row.id)
+    .eq('workspace_id', workspaceId);
+
+  return typeof row.size_bytes === 'number' && Number.isFinite(row.size_bytes) ? row.size_bytes : 0;
+}
+
+async function findReclaimableFiles(
+  serviceClient: SupabaseClient,
+  workspaceId: string,
+): Promise<PurgableAppFileRow[]> {
+  let fileQuery = await serviceClient
+    .from('app_files')
+    .select('id,workspace_id,bucket,storage_path,folder_category,storage_provider,external_file_id,size_bytes,metadata,replace_key,created_at')
+    .eq('workspace_id', workspaceId)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false })
+    .limit(2500);
+
+  if (fileQuery.error && /replace_key|42703|PGRST204/i.test(`${fileQuery.error.code || ''} ${fileQuery.error.message || ''}`)) {
+    fileQuery = await serviceClient
+      .from('app_files')
+      .select('id,workspace_id,bucket,storage_path,folder_category,storage_provider,external_file_id,size_bytes,metadata,created_at')
+      .eq('workspace_id', workspaceId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(2500);
+  }
+
+  if (fileQuery.error || !fileQuery.data) return [];
+  const rows = fileQuery.data as Array<PurgableAppFileRow & { created_at: string }>;
+  if (!rows.length) return [];
+
+  const [studentsRes, evidenceRes, briefRes] = await Promise.all([
+    serviceClient
+      .from('students')
+      .select('id,avatar_file_id,metadata')
+      .eq('workspace_id', workspaceId),
+    serviceClient
+      .from('student_evidence_files')
+      .select('file_id,deleted_at')
+      .eq('workspace_id', workspaceId),
+    serviceClient
+      .from('daily_brief_attachments')
+      .select('file_id')
+      .eq('workspace_id', workspaceId)
+      .not('file_id', 'is', null),
+  ]);
+
+  const protectedIds = new Set<string>();
+  const studentCurrentAvatar = new Map<string, string>();
+  if (!studentsRes.error && studentsRes.data) {
+    (studentsRes.data as Array<{ id: string; avatar_file_id?: string | null; metadata?: Record<string, unknown> | null }>).forEach((s) => {
+      const currentAvatarId =
+        s.avatar_file_id ||
+        (s.metadata && typeof s.metadata.avatar_file_id === 'string' ? s.metadata.avatar_file_id : null);
+      if (currentAvatarId) {
+        protectedIds.add(currentAvatarId);
+        studentCurrentAvatar.set(s.id, currentAvatarId);
+      }
+    });
+  }
+
+  const activeEvidenceIds = new Set<string>();
+  const softDeletedEvidenceIds = new Set<string>();
+  if (!evidenceRes.error && evidenceRes.data) {
+    (evidenceRes.data as Array<{ file_id?: string | null; deleted_at?: string | null }>).forEach((ev) => {
+      if (!ev.file_id) return;
+      if (ev.deleted_at) {
+        softDeletedEvidenceIds.add(ev.file_id);
+      } else {
+        activeEvidenceIds.add(ev.file_id);
+        protectedIds.add(ev.file_id);
+      }
+    });
+  }
+
+  if (!briefRes.error && briefRes.data) {
+    (briefRes.data as Array<{ file_id?: string | null }>).forEach((b) => {
+      if (b.file_id) protectedIds.add(b.file_id);
+    });
+  }
+
+  const reclaimableById = new Map<string, PurgableAppFileRow>();
+  const seenByReplaceKey = new Set<string>();
+  const seenHomeVisitKeys = new Set<string>();
+  const seenAvatarStudents = new Set<string>();
+
+  for (const row of rows) {
+    if (row.folder_category === 'workspace_backup') continue;
+    const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    const isProtected = protectedIds.has(row.id);
+
+    if (softDeletedEvidenceIds.has(row.id) && !activeEvidenceIds.has(row.id) && !isProtected) {
+      reclaimableById.set(row.id, row);
+      continue;
+    }
+
+    const effectiveReplaceKey =
+      (typeof row.replace_key === 'string' && row.replace_key.trim()) ||
+      (typeof meta.replace_key === 'string' && meta.replace_key.trim()) ||
+      '';
+
+    if (effectiveReplaceKey) {
+      const groupKey = `${row.folder_category || 'misc'}:${effectiveReplaceKey}`;
+      if (seenByReplaceKey.has(groupKey) && !isProtected) {
+        reclaimableById.set(row.id, row);
+        continue;
+      }
+      seenByReplaceKey.add(groupKey);
+    }
+
+    if (row.folder_category === 'student_avatar' && typeof meta.student_id === 'string' && meta.student_id) {
+      const currentAvatarId = studentCurrentAvatar.get(meta.student_id);
+      if (currentAvatarId && row.id !== currentAvatarId && !isProtected) {
+        reclaimableById.set(row.id, row);
+        continue;
+      }
+      if (!currentAvatarId) {
+        if (seenAvatarStudents.has(meta.student_id) && !isProtected) {
+          reclaimableById.set(row.id, row);
+          continue;
+        }
+        seenAvatarStudents.add(meta.student_id);
+      }
+    }
+
+    if (
+      row.folder_category === 'home_visit' &&
+      typeof meta.student_id === 'string' &&
+      meta.student_id &&
+      typeof meta.photo_kind === 'string' &&
+      meta.photo_kind
+    ) {
+      const hvKey = `${meta.student_id}:${meta.photo_kind}`;
+      if (seenHomeVisitKeys.has(hvKey) && !isProtected) {
+        reclaimableById.set(row.id, row);
+        continue;
+      }
+      seenHomeVisitKeys.add(hvKey);
+    }
+  }
+
+  return Array.from(reclaimableById.values());
+}
+
 async function resolveCategoryFolderId(
   serviceClient: SupabaseClient,
   accessToken: string,
@@ -498,10 +707,26 @@ async function computeWorkspaceFileStats(serviceClient: SupabaseClient, workspac
     }
   });
 
+  let reclaimableCount = 0;
+  let reclaimableBytes = 0;
+  try {
+    const reclaimable = await findReclaimableFiles(serviceClient, workspaceId);
+    reclaimableCount = reclaimable.length;
+    reclaimableBytes = reclaimable.reduce(
+      (sum, r) => sum + (typeof r.size_bytes === 'number' && Number.isFinite(r.size_bytes) ? r.size_bytes : 0),
+      0,
+    );
+  } catch {
+    reclaimableCount = 0;
+    reclaimableBytes = 0;
+  }
+
   return {
     driveBytes,
     driveCount,
     migratableCount,
+    reclaimableBytes,
+    reclaimableCount,
     supabaseBytes,
     supabaseCount,
   };
@@ -546,6 +771,8 @@ Deno.serve(async (request) => {
       'disconnect',
       'upload',
       'download',
+      'delete',
+      'cleanup-duplicates',
       'list-backups',
       'migrate-batch',
     ];
@@ -582,11 +809,11 @@ Deno.serve(async (request) => {
     const isOwner = isSuperadmin || role === 'teacher_owner';
     const isTeacher = isOwner || role === 'teacher_member';
 
-    if (['get-auth-url', 'exchange-code', 'update-settings', 'disconnect', 'migrate-batch'].includes(action) && !isOwner) {
-      return respond({ error: 'เฉพาะเจ้าของพื้นที่โรงเรียน (teacher_owner) เท่านั้นที่ตั้งค่า Google Drive ได้' }, 403);
+    if (['get-auth-url', 'exchange-code', 'update-settings', 'disconnect', 'migrate-batch', 'cleanup-duplicates'].includes(action) && !isOwner) {
+      return respond({ error: 'เฉพาะเจ้าของพื้นที่โรงเรียน (teacher_owner) เท่านั้นที่ตั้งค่าหรือจัดการล้างพื้นที่ Google Drive ได้' }, 403);
     }
-    if (['upload', 'list-backups'].includes(action) && !isTeacher) {
-      return respond({ error: 'ต้องมีสิทธิ์ครูผู้สอนในโรงเรียนจึงจะอัปโหลดหรือดูรายการสำรองได้' }, 403);
+    if (['upload', 'delete', 'list-backups'].includes(action) && !isTeacher) {
+      return respond({ error: 'ต้องมีสิทธิ์ครูผู้สอนในโรงเรียนจึงจะจัดการไฟล์ได้' }, 403);
     }
 
     const oauthCreds = getOAuthCredentials();
@@ -641,6 +868,11 @@ Deno.serve(async (request) => {
 
       return respond({
         autoBackupEnabled: Boolean(conn?.auto_backup_enabled),
+        autoReplaceOldFiles: conn
+          ? typeof conn.auto_replace_old_files === 'boolean'
+            ? conn.auto_replace_old_files
+            : true
+          : true,
         autoRouteUploads: conn ? Boolean(conn.auto_route_uploads) : true,
         connectedAt: conn?.connected_at || null,
         fileStats,
@@ -841,11 +1073,23 @@ Deno.serve(async (request) => {
       const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
       if (typeof body.autoRouteUploads === 'boolean') updates.auto_route_uploads = body.autoRouteUploads;
       if (typeof body.autoBackupEnabled === 'boolean') updates.auto_backup_enabled = body.autoBackupEnabled;
+      if (typeof body.autoReplaceOldFiles === 'boolean') updates.auto_replace_old_files = body.autoReplaceOldFiles;
 
-      const { error } = await serviceClient
+      let { error } = await serviceClient
         .from('workspace_drive_connections')
         .update(updates)
         .eq('workspace_id', workspaceId);
+      if (
+        error &&
+        typeof body.autoReplaceOldFiles === 'boolean' &&
+        /auto_replace_old_files|42703|PGRST204/i.test(`${error.code || ''} ${error.message || ''}`)
+      ) {
+        const { auto_replace_old_files: _omit, ...fallbackUpdates } = updates;
+        ({ error } = await serviceClient
+          .from('workspace_drive_connections')
+          .update(fallbackUpdates)
+          .eq('workspace_id', workspaceId));
+      }
       if (error) throw error;
 
       return respond({ ok: true });
@@ -922,6 +1166,11 @@ Deno.serve(async (request) => {
           ? body.privacyLevel
           : 'sensitive';
       const metadata = body.metadata && typeof body.metadata === 'object' ? (body.metadata as Record<string, unknown>) : {};
+      const replaceKey = typeof body.replaceKey === 'string' && body.replaceKey.trim()
+        ? body.replaceKey.trim()
+        : typeof metadata.replace_key === 'string' && metadata.replace_key.trim()
+          ? metadata.replace_key.trim()
+          : null;
 
       if (BLOCKED_UPLOAD_EXTENSIONS.test(fileName) || !ALLOWED_UPLOAD_MIME_TYPES.has(contentType)) {
         return respond({ error: 'ไม่รองรับประเภทไฟล์นี้เพื่อความปลอดภัยของระบบ (อนุญาตเฉพาะรูปภาพ, PDF, JSON, CSV และเอกสารสำนักงาน)' }, 400);
@@ -947,30 +1196,48 @@ Deno.serve(async (request) => {
       const driveWebViewLink =
         driveFile.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(driveFile.id)}/view`;
 
-      const { data: fileRow, error: insertError } = await serviceClient
-        .from('app_files')
-        .insert({
-          bucket: fallbackBucket,
-          content_type: contentType,
-          external_file_id: driveFile.id,
-          external_folder_id: folderId,
-          external_web_view_link: driveWebViewLink,
-          folder_category: category,
-          metadata: {
-            ...metadata,
-            drive_folder_name: FOLDER_BY_CATEGORY[category] || FOLDER_BY_CATEGORY.behavior_portfolio,
-            storage_provider: 'google_drive',
-          },
-          original_filename: fileName,
-          owner_profile_id: user.id,
-          privacy_level: privacyLevel,
-          size_bytes: fileBytes.byteLength,
-          storage_path: storagePath,
+      const baseAppFileRow = {
+        bucket: fallbackBucket,
+        content_type: contentType,
+        external_file_id: driveFile.id,
+        external_folder_id: folderId,
+        external_web_view_link: driveWebViewLink,
+        folder_category: category,
+        metadata: {
+          ...metadata,
+          drive_folder_name: FOLDER_BY_CATEGORY[category] || FOLDER_BY_CATEGORY.behavior_portfolio,
+          ...(replaceKey ? { replace_key: replaceKey } : {}),
           storage_provider: 'google_drive',
-          workspace_id: workspaceId,
-        })
+        },
+        original_filename: fileName,
+        owner_profile_id: user.id,
+        privacy_level: privacyLevel,
+        size_bytes: fileBytes.byteLength,
+        storage_path: storagePath,
+        storage_provider: 'google_drive',
+        workspace_id: workspaceId,
+      };
+
+      let insertRes = await serviceClient
+        .from('app_files')
+        .insert(replaceKey ? { ...baseAppFileRow, replace_key: replaceKey } : baseAppFileRow)
         .select('id,storage_path,external_file_id,external_folder_id,external_web_view_link,size_bytes')
         .single();
+
+      if (
+        insertRes.error &&
+        replaceKey &&
+        /replace_key|42703|PGRST204/i.test(`${insertRes.error.code || ''} ${insertRes.error.message || ''}`)
+      ) {
+        insertRes = await serviceClient
+          .from('app_files')
+          .insert(baseAppFileRow)
+          .select('id,storage_path,external_file_id,external_folder_id,external_web_view_link,size_bytes')
+          .single();
+      }
+
+      const fileRow = insertRes.data;
+      const insertError = insertRes.error;
 
       if (insertError) throw insertError;
 
@@ -1092,6 +1359,149 @@ Deno.serve(async (request) => {
           'X-Content-Type-Options': 'nosniff',
         },
       });
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION: DELETE (Safely remove superseded or deleted file from Drive & Supabase Storage)
+    // ------------------------------------------------------------------
+    if (action === 'delete') {
+      const targetFileId = typeof body.fileId === 'string' && body.fileId.trim() ? body.fileId.trim() : null;
+      const keepFileId = typeof body.keepFileId === 'string' && body.keepFileId.trim() ? body.keepFileId.trim() : null;
+      const replaceKey = typeof body.replaceKey === 'string' && body.replaceKey.trim() ? body.replaceKey.trim() : null;
+      const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : null;
+      const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'replaced_or_deleted';
+
+      if (!targetFileId && !replaceKey) {
+        return respond({ error: 'ต้องระบุ fileId หรือ replaceKey' }, 400);
+      }
+
+      const candidatesMap = new Map<string, PurgableAppFileRow>();
+
+      if (targetFileId && targetFileId !== keepFileId) {
+        const { data: exactRow } = await serviceClient
+          .from('app_files')
+          .select('id,workspace_id,bucket,storage_path,folder_category,storage_provider,external_file_id,size_bytes,metadata')
+          .eq('id', targetFileId)
+          .eq('workspace_id', workspaceId)
+          .is('deleted_at', null)
+          .maybeSingle();
+        if (exactRow) {
+          candidatesMap.set(exactRow.id, exactRow as PurgableAppFileRow);
+        }
+      }
+
+      if (replaceKey) {
+        let byKeyQuery = serviceClient
+          .from('app_files')
+          .select('id,workspace_id,bucket,storage_path,folder_category,storage_provider,external_file_id,size_bytes,metadata,replace_key')
+          .eq('workspace_id', workspaceId)
+          .is('deleted_at', null);
+        if (category) byKeyQuery = byKeyQuery.eq('folder_category', category);
+        const byKeyRes = await byKeyQuery.eq('replace_key', replaceKey).limit(50);
+
+        let keyRows = byKeyRes.data as PurgableAppFileRow[] | null;
+        if (byKeyRes.error && /replace_key|42703|PGRST204/i.test(`${byKeyRes.error.code || ''} ${byKeyRes.error.message || ''}`)) {
+          let metaQuery = serviceClient
+            .from('app_files')
+            .select('id,workspace_id,bucket,storage_path,folder_category,storage_provider,external_file_id,size_bytes,metadata')
+            .eq('workspace_id', workspaceId)
+            .is('deleted_at', null)
+            .contains('metadata', { replace_key: replaceKey });
+          if (category) metaQuery = metaQuery.eq('folder_category', category);
+          const metaRes = await metaQuery.limit(50);
+          keyRows = metaRes.data as PurgableAppFileRow[] | null;
+        }
+
+        (keyRows || []).forEach((row) => {
+          if (row.id !== keepFileId) {
+            candidatesMap.set(row.id, row);
+          }
+        });
+      }
+
+      const candidates = Array.from(candidatesMap.values()).filter((row) => {
+        if (row.folder_category === 'workspace_backup' && !isOwner) return false;
+        return row.id !== keepFileId;
+      });
+
+      if (candidates.length === 0) {
+        return respond({ deletedCount: 0, bytesFreed: 0 });
+      }
+
+      let driveAccessToken: string | null = null;
+      if (candidates.some((c) => c.storage_provider === 'google_drive' && c.external_file_id)) {
+        try {
+          const auth = await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
+          driveAccessToken = auth.accessToken;
+        } catch {
+          driveAccessToken = null;
+        }
+      }
+
+      let deletedCount = 0;
+      let bytesFreed = 0;
+      for (const candidate of candidates) {
+        try {
+          if (candidate.storage_provider === 'google_drive' && candidate.external_file_id && !driveAccessToken) {
+            continue;
+          }
+          bytesFreed += await purgeAppFileRow(serviceClient, driveAccessToken, workspaceId, candidate, reason);
+          deletedCount += 1;
+        } catch {
+          // Best-effort purge per candidate; never break caller UX
+        }
+      }
+
+      return respond({ deletedCount, bytesFreed });
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION: CLEANUP-DUPLICATES (Reclaim space from superseded/soft-deleted Drive & Storage files)
+    // ------------------------------------------------------------------
+    if (action === 'cleanup-duplicates') {
+      const limit = Math.max(1, Math.min(50, Number(body.limit) || 25));
+      const allReclaimable = await findReclaimableFiles(serviceClient, workspaceId);
+      const batch = allReclaimable.slice(0, limit);
+
+      let driveAccessToken: string | null = null;
+      if (batch.some((c) => c.storage_provider === 'google_drive' && c.external_file_id)) {
+        const auth = await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
+        driveAccessToken = auth.accessToken;
+      }
+
+      let cleaned = 0;
+      let bytesFreed = 0;
+      let failed = 0;
+
+      for (const candidate of batch) {
+        try {
+          bytesFreed += await purgeAppFileRow(
+            serviceClient,
+            driveAccessToken,
+            workspaceId,
+            candidate,
+            'duplicate_cleanup',
+          );
+          cleaned += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+
+      const remaining = Math.max(0, allReclaimable.length - batch.length);
+
+      if (cleaned > 0) {
+        await serviceClient.from('audit_logs').insert({
+          action: 'google_drive_duplicates_cleaned',
+          actor_profile_id: user.id,
+          entity_table: 'app_files',
+          metadata: { bytes_freed: bytesFreed, cleaned, failed },
+          risk_level: 'normal',
+          workspace_id: workspaceId,
+        });
+      }
+
+      return respond({ cleaned, bytesFreed, failed, remaining });
     }
 
     // ------------------------------------------------------------------

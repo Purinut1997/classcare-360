@@ -117,6 +117,7 @@ export async function uploadExamQuestionImage({
         metadata,
         ownerProfileId: profileId,
         privacyLevel: 'restricted',
+        replaceKey: `exam_figure:${examId}:${questionNumber}`,
         storagePath,
         workspaceId,
       });
@@ -134,6 +135,7 @@ export async function uploadExamQuestionImage({
       metadata,
       ownerProfileId: profileId,
       privacyLevel: 'restricted',
+      replaceKey: `exam_figure:${examId}:${questionNumber}`,
       storagePath,
       workspaceId,
     });
