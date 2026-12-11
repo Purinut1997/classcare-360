@@ -400,7 +400,7 @@ export function PublicReportLookupPage() {
                   <label className="text-xs font-black uppercase tracking-widest text-[#5A6F64]" htmlFor="birth-date">
                     วันเดือนปีเกิด
                   </label>
-                  <ThaiDatePicker appearance="light" className="h-12 px-4 text-sm" onValueChange={setBirthDate} value={birthDate} />
+                  <ThaiDatePicker appearance="light" className="h-12 text-sm" id="birth-date" onValueChange={setBirthDate} value={birthDate} variant="birthdate" />
                 </div>
 
                 {/* Submit */}

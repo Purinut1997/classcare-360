@@ -6642,9 +6642,10 @@ export function StudentsPage({ session }: StudentsPageProps) {
                     <label className="flex flex-col gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
                       <span className="font-bold">วันเกิด (ปฏิทินไทย)</span>
                       <ThaiDatePicker
-                        className="h-10 px-3 text-sm"
+                        className="h-10 text-sm"
                         onValueChange={(value) => setStudentForm((current) => ({ ...current, birthDate: value }))}
                         value={studentForm.birthDate}
+                        variant="birthdate"
                       />
                     </label>
 
