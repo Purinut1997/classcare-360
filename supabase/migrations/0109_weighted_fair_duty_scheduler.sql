@@ -63,6 +63,10 @@ begin
     raise exception 'classroom_not_found';
   end if;
 
+  if included_student_ids is not null and coalesce(array_length(included_student_ids, 1), 0) = 0 then
+    raise exception 'no_students_selected';
+  end if;
+
   -- Preserve checked/completed records; replace only pending ('assigned') slots in range
   delete from public.duty_assignments
   where workspace_id = target_workspace_id
@@ -82,7 +86,7 @@ begin
         least(
           5,
           coalesce(
-            nullif(task_weight_overrides ->> dt0.id::text, '')::integer,
+            case when (task_weight_overrides ->> dt0.id::text) ~ '^[1-5]$' then (task_weight_overrides ->> dt0.id::text)::integer else null end,
             dt0.workload_weight,
             1
           )
@@ -178,7 +182,7 @@ begin
           least(
             5,
             coalesce(
-              nullif(task_weight_overrides ->> dt.id::text, '')::integer,
+              case when (task_weight_overrides ->> dt.id::text) ~ '^[1-5]$' then (task_weight_overrides ->> dt.id::text)::integer else null end,
               dt.workload_weight,
               1
             )
@@ -254,7 +258,7 @@ begin
                     least(
                       5,
                       coalesce(
-                        nullif(task_weight_overrides ->> dt2.id::text, '')::integer,
+                        case when (task_weight_overrides ->> dt2.id::text) ~ '^[1-5]$' then (task_weight_overrides ->> dt2.id::text)::integer else null end,
                         dt2.workload_weight,
                         1
                       )
@@ -290,7 +294,7 @@ begin
                     least(
                       5,
                       coalesce(
-                        nullif(task_weight_overrides ->> dt3.id::text, '')::integer,
+                        case when (task_weight_overrides ->> dt3.id::text) ~ '^[1-5]$' then (task_weight_overrides ->> dt3.id::text)::integer else null end,
                         dt3.workload_weight,
                         1
                       )
@@ -333,7 +337,7 @@ begin
                     least(
                       5,
                       coalesce(
-                        nullif(task_weight_overrides ->> dt4.id::text, '')::integer,
+                        case when (task_weight_overrides ->> dt4.id::text) ~ '^[1-5]$' then (task_weight_overrides ->> dt4.id::text)::integer else null end,
                         dt4.workload_weight,
                         1
                       )
@@ -346,20 +350,24 @@ begin
                   and p.student_id = s.id
                   and p.duty_date between target_start_date - 30 and target_start_date - 1
                   and p.status <> 'excused'
-              ), 0) as prior_weight
+              ), 0) as prior_weight,
+              case
+                when exists (
+                  select 1
+                  from public.duty_assignments da
+                  where da.workspace_id = target_workspace_id
+                    and da.duty_date = target_date
+                    and da.student_id = s.id
+                ) then 1
+                else 0
+              end as assigned_today
           ) metrics
           where s.workspace_id = target_workspace_id
             and s.classroom_id = target_classroom_id
             and s.status = 'active'
             and (included_student_ids is null or s.id = any(included_student_ids))
-            and not exists (
-              select 1
-              from public.duty_assignments da
-              where da.workspace_id = target_workspace_id
-                and da.duty_date = target_date
-                and da.student_id = s.id
-            )
           order by
+            metrics.assigned_today asc,
             case when task_row.rotation_strategy = 'random' then random() else 0 end,
             metrics.range_count asc,
             metrics.heavy_recent_guard asc,

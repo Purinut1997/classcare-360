@@ -541,7 +541,11 @@ export function ClassroomOperationsPage({
           .gte("attendance_date", sinceDate)
           .lte("attendance_date", todayDutyDate)
           .limit(200);
-        if (!active || !sessRows || sessRows.length === 0) return;
+        if (!active) return;
+        if (!sessRows || sessRows.length === 0) {
+          setRecentAbsenceDaysByStudent(new Map());
+          return;
+        }
         const dateBySess = new Map<string, string>(
           (sessRows as Array<{ id: string; attendance_date: string }>).map((s) => [s.id, s.attendance_date]),
         );
@@ -552,7 +556,11 @@ export function ClassroomOperationsPage({
           .in("session_id", Array.from(dateBySess.keys()))
           .eq("status", "absent")
           .limit(2000);
-        if (!active || !recRows) return;
+        if (!active) return;
+        if (!recRows || recRows.length === 0) {
+          setRecentAbsenceDaysByStudent(new Map());
+          return;
+        }
         const datesByStudent = new Map<string, Set<string>>();
         (recRows as Array<{ session_id: string; student_id: string }>).forEach((rec) => {
           const d = dateBySess.get(rec.session_id);
@@ -870,7 +878,7 @@ export function ClassroomOperationsPage({
       reportAssignments = (result.data || []) as DutyAssignment[];
     }
     const dateLabel = (value: string, options?: Intl.DateTimeFormatOptions) =>
-      new Intl.DateTimeFormat("th-TH", options || { day: "numeric", month: "short", year: "numeric" })
+      new Intl.DateTimeFormat("th-TH-u-ca-buddhist", options || { day: "numeric", month: "short", year: "numeric" })
         .format(new Date(`${value}T12:00:00`));
     const taskRows = uniqueTasks
       .filter((task) => task.is_active)
@@ -1089,7 +1097,19 @@ export function ClassroomOperationsPage({
         .eq("classroom_id", targetRoomId)
         .order("sort_order");
       if (refreshedTasks) {
-        setTasks((curr) => [...curr.filter((t) => t.classroom_id !== targetRoomId), ...(refreshedTasks as DutyTask[])]);
+        const wsId = session.workspace.id;
+        const existingOverrides = loadTaskWeightOverrides(wsId);
+        const hydratedSeeded = (refreshedTasks as DutyTask[]).map((item) => {
+          const suggested = suggestDefaultTaskWeight(item.name);
+          const resolvedWeight =
+            existingOverrides[item.id] ??
+            (item.workload_weight && item.workload_weight > 1 ? item.workload_weight : suggested);
+          if (!existingOverrides[item.id] && resolvedWeight !== 1) {
+            saveTaskWeightOverride(wsId, item.id, resolvedWeight);
+          }
+          return { ...item, workload_weight: resolvedWeight };
+        });
+        setTasks((curr) => [...curr.filter((t) => t.classroom_id !== targetRoomId), ...hydratedSeeded]);
       }
       setNotice("สร้างหน้าที่เวรมาตรฐาน 5 รายการเรียบร้อยแล้ว (กวาดพื้น, ทิ้งขยะ, ลบกระดาน, จัดโต๊ะ, รดน้ำต้นไม้)");
     }
@@ -1881,24 +1901,51 @@ export function ClassroomOperationsPage({
 
   async function toggleDutyTask(task: DutyTask) {
     if (!canManageDuty) return;
+    const nextIsActive = !task.is_active;
     if (!isSupabaseReady || !supabase || !session.workspace || isDemo) {
-      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, is_active: !item.is_active } : item));
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, is_active: nextIsActive } : item));
+      if (editingTaskId === task.id) {
+        setTaskForm((prev) => ({ ...prev, isActive: nextIsActive }));
+      }
       return;
     }
-    const { error } = await supabase.from("duty_tasks").update({ is_active: !task.is_active }).eq("id", task.id).eq("workspace_id", session.workspace.id);
+    const { error } = await supabase.from("duty_tasks").update({ is_active: nextIsActive }).eq("id", task.id).eq("workspace_id", session.workspace.id);
     if (error) setNotice(error.message);
-    else setTasks((current) => current.map((item) => item.id === task.id ? { ...item, is_active: !item.is_active } : item));
+    else {
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, is_active: nextIsActive } : item));
+      if (editingTaskId === task.id) {
+        setTaskForm((prev) => ({ ...prev, isActive: nextIsActive }));
+      }
+    }
   }
 
   async function deleteDutyTask(task: DutyTask, taskIds: string[]) {
     if (!canManageDuty) return false;
+    const resetDeletedEditor = () => {
+      if (editingTaskId && taskIds.includes(editingTaskId)) {
+        setEditingTaskId(null);
+        setTaskForm({
+          activeWeekdays: [1, 2, 3, 4, 5],
+          allowSubstitute: true,
+          checklist: "",
+          evidenceRequired: false,
+          instructions: "",
+          isActive: true,
+          location: "",
+          missedPoints: -1,
+          name: "",
+          positivePoints: 1,
+          rotationStrategy: "balanced",
+          slotsPerDay: 1,
+          workloadWeight: 1,
+        });
+      }
+    };
     const relatedAssignmentCount = assignments.filter((item) => taskIds.includes(item.duty_task_id)).length;
     if (!isSupabaseReady || !supabase || !session.workspace || isDemo) {
       setTasks((current) => current.filter((item) => !taskIds.includes(item.id)));
       setAssignments((current) => current.filter((item) => !taskIds.includes(item.duty_task_id)));
-      if (editingTaskId && taskIds.includes(editingTaskId)) {
-        setEditingTaskId(null);
-      }
+      resetDeletedEditor();
       setNotice(`ลบหน้าที่ “${task.name}” และรายการมอบหมายที่เกี่ยวข้อง ${relatedAssignmentCount} รายการแล้ว`);
       return true;
     }
@@ -1919,9 +1966,7 @@ export function ClassroomOperationsPage({
 
     setTasks((current) => current.filter((item) => !taskIds.includes(item.id)));
     setAssignments((current) => current.filter((item) => !taskIds.includes(item.duty_task_id)));
-    if (editingTaskId && taskIds.includes(editingTaskId)) {
-      setEditingTaskId(null);
-    }
+    resetDeletedEditor();
     setNotice(`ลบหน้าที่ “${task.name}” และรายการมอบหมายที่เกี่ยวข้อง ${relatedAssignmentCount} รายการแล้ว`);
     setBusy(false);
     void writeAuditLog(session, {
@@ -2554,7 +2599,7 @@ export function ClassroomOperationsPage({
                   <p className="text-xs font-bold text-cyan-800">เวรประจำวัน</p>
                   <h2 className="mt-0.5 text-xl font-bold leading-tight text-slate-950 sm:text-2xl" id="today-duty-title">วันนี้ใครทำเวรบ้าง</h2>
                   <p className="mt-1 text-sm font-medium text-slate-600">
-                    {new Intl.DateTimeFormat("th-TH", { dateStyle: "full" }).format(new Date(`${todayDutyDate}T12:00:00`))}
+                    {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", { dateStyle: "full" }).format(new Date(`${todayDutyDate}T12:00:00`))}
                   </p>
                 </div>
               </div>
@@ -2665,7 +2710,7 @@ export function ClassroomOperationsPage({
 
           {tabNavigation}
 
-          <section className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <section className={scheduleViewMode === "month" ? "mt-5 grid gap-5" : "mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"}>
           <DutyScheduleView
             assignments={roomAssignments}
             busy={busy}
@@ -4975,7 +5020,7 @@ function ArchivePanel({
               </p>
               <p className="mt-1 text-xs font-bold text-slate-500">
                 นักเรียน {snapshot.record_counts?.students || 0} คน ·{" "}
-                {new Intl.DateTimeFormat("th-TH", {
+                {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                   dateStyle: "medium",
                   timeStyle: "short",
                 }).format(new Date(snapshot.created_at))}
@@ -5107,7 +5152,7 @@ function ParentQrPanel({
                   {fullName(students.find((s) => s.id === invite.student_id))} ·{" "}
                   {invite.status} · หมดอายุ{" "}
                   {invite.expires_at
-                    ? new Intl.DateTimeFormat("th-TH", {
+                    ? new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                         dateStyle: "medium",
                       }).format(new Date(invite.expires_at))
                     : "ไม่กำหนด"}

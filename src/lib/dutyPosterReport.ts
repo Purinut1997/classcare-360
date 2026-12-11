@@ -45,7 +45,7 @@ export function shiftMonthString(monthStr: string, offsetMonths: number): string
 export function formatThaiMonthYear(monthStr: string): string {
   const [y, m] = monthStr.split("-").map(Number);
   if (!y || !m) return monthStr;
-  return new Intl.DateTimeFormat("th-TH", {
+  return new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
     month: "long",
     year: "numeric",
     timeZone: "Asia/Bangkok",
@@ -156,12 +156,12 @@ export function buildClassroomPosterHtml({
 
   const activeTasks = tasks.filter((t) => t.is_active);
 
-  const formattedWeekStart = new Intl.DateTimeFormat("th-TH", {
+  const formattedWeekStart = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
     day: "numeric",
     month: "short",
   }).format(new Date(`${weekStart}T12:00:00`));
 
-  const formattedWeekEnd = new Intl.DateTimeFormat("th-TH", {
+  const formattedWeekEnd = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
     day: "numeric",
     month: "short",
     year: "numeric",

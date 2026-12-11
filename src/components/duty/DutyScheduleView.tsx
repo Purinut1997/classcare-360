@@ -323,12 +323,12 @@ export function DutyScheduleView({
                 <div className="px-3 text-center">
                   <span className="text-[10px] font-black uppercase text-slate-400">สัปดาห์</span>
                   <p className="text-xs font-black text-slate-900">
-                    {new Intl.DateTimeFormat("th-TH", {
+                    {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                       day: "numeric",
                       month: "short",
                     }).format(new Date(`${weekStart}T12:00:00`))}{" "}
                     –{" "}
-                    {new Intl.DateTimeFormat("th-TH", {
+                    {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                       day: "numeric",
                       month: "short",
                       year: "numeric",
@@ -524,7 +524,7 @@ export function DutyScheduleView({
                             >
                               <span className="block whitespace-nowrap text-xs font-black">
                                 {day.label}{" "}
-                                {new Intl.DateTimeFormat("th-TH", {
+                                {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                                   day: "numeric",
                                   month: "short",
                                 }).format(new Date(`${day.date}T12:00:00`))}
@@ -685,7 +685,7 @@ export function DutyScheduleView({
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-xs font-bold text-slate-500">
-                        {new Intl.DateTimeFormat("th-TH", {
+                        {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                           day: "numeric",
                           month: "long",
                           year: "numeric",
@@ -962,7 +962,7 @@ export function DutyScheduleView({
                           type="button"
                         >
                           <span className="text-sm font-black text-slate-900">
-                            {new Intl.DateTimeFormat("th-TH", {
+                            {new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
                               weekday: "short",
                               day: "numeric",
                               month: "short",
