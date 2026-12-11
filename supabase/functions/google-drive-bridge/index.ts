@@ -790,6 +790,21 @@ async function timingSafeEqualStr(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
+async function computeCronHmacHex(secret: string, ts: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`cc360-nightly-backup:${ts}`));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function getBangkokTimestampForFilename(): string {
   const bangkokDate = new Date(Date.now() + 7 * 60 * 60 * 1000);
   const yyyy = bangkokDate.getUTCFullYear();
@@ -1049,7 +1064,6 @@ Deno.serve(async (request) => {
   try {
     const authorization = request.headers.get('Authorization');
     const jwt = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-    if (!jwt) return respond({ error: 'กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง' }, 401);
 
     const supabaseUrl = env('SUPABASE_URL');
     const anonKey = env('SUPABASE_ANON_KEY');
@@ -1062,10 +1076,24 @@ Deno.serve(async (request) => {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const action = body.action as Action | undefined;
 
-    // Server-to-server scheduled auto-backup across all opted-in schools (strictly requires service_role secret)
+    // Server-to-server scheduled auto-backup across all opted-in schools
     if (action === 'cron-backup-all') {
-      const isServiceRole = await timingSafeEqualStr(jwt, serviceRoleKey);
-      if (!isServiceRole) {
+      const cronTs = (request.headers.get('x-drive-cron-ts') || '').trim();
+      const cronSig = (request.headers.get('x-drive-cron-sig') || '').trim().toLowerCase();
+      const cronBaseSecret = optionalEnv('GOOGLE_DRIVE_CLIENT_SECRET');
+
+      let isHmacAuthorized = false;
+      if (cronTs && cronSig && cronBaseSecret && /^\d+$/.test(cronTs)) {
+        const tsNum = Number(cronTs);
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (Number.isFinite(tsNum) && Math.abs(nowSec - tsNum) <= 300) {
+          const expectedSig = await computeCronHmacHex(cronBaseSecret, cronTs);
+          isHmacAuthorized = await timingSafeEqualStr(cronSig, expectedSig);
+        }
+      }
+
+      const isServiceRole = Boolean(jwt) && (await timingSafeEqualStr(jwt!, serviceRoleKey));
+      if (!isHmacAuthorized && !isServiceRole) {
         return respond({ error: 'Unauthorized scheduled backup trigger' }, 401);
       }
 
@@ -1140,6 +1168,8 @@ Deno.serve(async (request) => {
         totalEligible: results.length,
       });
     }
+
+    if (!jwt) return respond({ error: 'กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง' }, 401);
 
     const userClient = createClient(supabaseUrl, anonKey, {
       auth: { autoRefreshToken: false, persistSession: false },

@@ -28,12 +28,12 @@ jobs:
       - name: Run Google Drive bridge nightly backup
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
           TARGET_WORKSPACE_ID: ${{ github.event.inputs.workspace_id || '' }}
         run: |
           set -euo pipefail
           : "${SUPABASE_PROJECT_REF:?Add the SUPABASE_PROJECT_REF repository variable}"
-          : "${SUPABASE_SERVICE_ROLE_KEY:?Add the SUPABASE_SERVICE_ROLE_KEY repository secret}"
+          : "${GOOGLE_DRIVE_CLIENT_SECRET:?Add the GOOGLE_DRIVE_CLIENT_SECRET repository secret}"
 
           endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/google-drive-bridge"
           payload='{"action":"cron-backup-all"}'
@@ -41,9 +41,13 @@ jobs:
             payload="$(python3 -c 'import json, os; print(json.dumps({"action": "cron-backup-all", "workspaceId": os.environ["TARGET_WORKSPACE_ID"]}))')"
           fi
 
+          cron_ts="$(python3 -c 'import time; print(int(time.time()))')"
+          cron_sig="$(python3 -c 'import hashlib, hmac, os, sys; s = os.environ["GOOGLE_DRIVE_CLIENT_SECRET"].encode(); msg = f"cc360-nightly-backup:{sys.argv[1]}".encode(); print(hmac.new(s, msg, hashlib.sha256).hexdigest())' "$cron_ts")"
+
           response_file="$(mktemp)"
           http_code="$(curl -sS -o "$response_file" -w "%{http_code}" -X POST "$endpoint" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "x-drive-cron-ts: ${cron_ts}" \
+            -H "x-drive-cron-sig: ${cron_sig}" \
             -H "Content-Type: application/json" \
             -d "$payload")"
 
