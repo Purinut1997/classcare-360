@@ -853,20 +853,43 @@
     @apply text-[10px] font-bold text-slate-400;
   }
 
+  .daily-paper-print-text {
+    display: none;
+  }
+
   @media print {
-    body:has(.daily-brief-page) * {
-      visibility: hidden !important;
+    body:has(.daily-brief-page) .daily-brief-header,
+    body:has(.daily-brief-page) .daily-brief-side,
+    body:has(.daily-brief-page) .daily-paper-section textarea {
+      display: none !important;
     }
-    .daily-brief-paper,
-    .daily-brief-paper * {
-      visibility: visible !important;
+    body:has(.daily-brief-page) .daily-brief-workbench {
+      display: block !important;
+      margin-top: 0 !important;
     }
-    .daily-brief-paper {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      border: 0;
-      box-shadow: none;
+    body:has(.daily-brief-page) .daily-brief-paper {
+      position: static !important;
+      width: 100% !important;
+      max-width: none !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    body:has(.daily-brief-page) .daily-paper-print-text {
+      display: block !important;
+      margin-top: 0.35rem;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid #e2e8f0;
+      border-radius: 0.5rem;
+      background: #ffffff;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    body:has(.daily-brief-page) .daily-paper-section,
+    body:has(.daily-brief-page) .daily-paper-signature {
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     @page {
       size: A4 portrait;
@@ -2561,6 +2584,20 @@ body {
   html, body {
     background: #fff !important;
     color: #111 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .app-shell,
+  .app-shell.is-sidebar-collapsed {
+    display: block !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    background: #fff !important;
+  }
+  .app-shell-main,
+  #classcare-main-content {
+    display: block !important;
+    width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
   }

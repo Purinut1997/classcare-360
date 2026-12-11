@@ -19,6 +19,8 @@ interface PrintableAnswerSheetProps {
   schoolName?: string;
   isMiniPreview?: boolean;
   batchStudents?: PrintableStudentTarget[];
+  omitPrintStyle?: boolean;
+  forcePageBreakAfter?: boolean;
 }
 
 const THEME_PALETTE: Record<
@@ -698,7 +700,7 @@ function SingleAnswerSheetSvg({
 }
 
 export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSheetProps>(
-  ({ config, schoolName = 'ClassCare 360 School', isMiniPreview = false, batchStudents }, ref) => {
+  ({ config, schoolName = 'ClassCare 360 School', isMiniPreview = false, batchStudents, omitPrintStyle = false, forcePageBreakAfter = false }, ref) => {
     const isHalf = config.layout === 'eco_half';
     const hasBatch = Array.isArray(batchStudents) && batchStudents.length > 0;
 
@@ -751,7 +753,7 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
         ref={ref}
         className={`${isMiniPreview ? '' : 'omr-print-active'} space-y-6 print:space-y-0`}
       >
-        {!isMiniPreview && (
+        {!isMiniPreview && !omitPrintStyle && (
           <style>{`
             @page {
               size: A4 portrait;
@@ -816,14 +818,21 @@ export const PrintableAnswerSheet = forwardRef<HTMLDivElement, PrintableAnswerSh
                 page-break-after: auto !important;
                 break-after: auto !important;
               }
+              .omr-a4-page.omr-force-page-break,
+              .omr-a4-page.omr-force-page-break:last-child {
+                page-break-after: always !important;
+                break-after: page !important;
+              }
             }
           `}</style>
         )}
 
-        {a4Pages.map((page) => (
+        {a4Pages.map((page, pageIdx) => (
           <div
             key={page.pageKey}
-            className="omr-a4-page mx-auto bg-white shadow-lg border border-slate-200 overflow-hidden flex flex-col justify-between"
+            className={`omr-a4-page ${
+              forcePageBreakAfter && pageIdx === a4Pages.length - 1 ? 'omr-force-page-break' : ''
+            } mx-auto bg-white shadow-lg border border-slate-200 overflow-hidden flex flex-col justify-between`}
             style={{ width: '210mm', height: '297mm' }}
           >
             <div style={{ width: '210mm', height: isHalf ? '144mm' : '100%' }}>

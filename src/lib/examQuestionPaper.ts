@@ -512,7 +512,14 @@ export function buildQuestionPaperHtml(
     body { background: #fff; padding: 0; }
     .screen-controls, #q-source-pool { display: none !important; }
     .pages-root { display: block; gap: 0; overflow: visible; }
-    .a4-sheet { margin: 0; box-shadow: none; border-radius: 0; }
+    .a4-sheet {
+      height: 296.5mm;
+      margin: 0;
+      box-shadow: none;
+      border-radius: 0;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
   }
 </style>
 </head>

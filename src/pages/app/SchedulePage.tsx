@@ -1317,7 +1317,8 @@ export function SchedulePage({ session }: SchedulePageProps) {
         @media print {
           @page { size: A4 landscape; margin: 6mm 8mm; }
           html, body { background: #fff !important; font-family: 'TH Sarabun New', 'TH Sarabun PSK', serif !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; margin: 0 !important; padding: 0 !important; }
-          .app-sidebar, .app-shell-sidebar, .app-topbar, .app-mobile-nav, .print-hidden, .no-print, .app-context-nav, .support-widget, .app-ambient-background, .app-shell-ambient, .system-broadcast-banner { display: none !important; }
+          .app-shell, .app-shell.is-sidebar-collapsed, .app-shell-main, #classcare-main-content { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+          .app-sidebar, .app-shell-sidebar, .app-topbar, .app-mobile-nav, .print-hidden, .no-print, .cc-skip-link, .system-toast-stack, .system-loading-overlay, .app-context-nav, .support-widget, .app-ambient-background, .app-ambient-snow-overlay, .app-shell-ambient, .system-broadcast-banner { display: none !important; }
           .app-page { padding: 0 !important; margin: 0 !important; background: #fff !important; }
           .app-page > :not(.schedule-print-sheet) { display: none !important; }
           .schedule-screen { display: none !important; }

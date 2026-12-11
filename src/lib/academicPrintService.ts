@@ -120,12 +120,26 @@ export function printElementAsDocument(
         return;
       }
 
-      // Collect all active stylesheets and font links
+      // Collect active stylesheets and font links, excluding in-app OMR/schedule print overrides
       const styleTags = Array.from(
         document.querySelectorAll('link[rel="stylesheet"], style'),
       )
+        .filter((node) => {
+          if (node.tagName === 'STYLE') {
+            const text = node.textContent || '';
+            if (text.includes('.omr-print-active') || text.includes('.schedule-print-sheet')) {
+              return false;
+            }
+          }
+          return true;
+        })
         .map((node) => node.outerHTML)
         .join('\n');
+
+      const fontOrigin =
+        window.location?.origin && window.location.origin !== 'null'
+          ? window.location.origin
+          : '';
 
       frameDoc.open();
       frameDoc.write(`
@@ -137,6 +151,10 @@ export function printElementAsDocument(
           <title>${escapeOfficialHtml(options.title)}</title>
           ${styleTags}
           <style>
+            @font-face { font-family: 'TH Sarabun New'; font-style: normal; font-weight: 400; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun.ttf') format('truetype'); }
+            @font-face { font-family: 'TH Sarabun New'; font-style: normal; font-weight: 700; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-Bold.ttf') format('truetype'); }
+            @font-face { font-family: 'TH Sarabun New'; font-style: italic; font-weight: 400; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-Italic.ttf') format('truetype'); }
+            @font-face { font-family: 'TH Sarabun New'; font-style: italic; font-weight: 700; font-display: swap; src: url('${fontOrigin}/fonts/THSarabun-BoldItalic.ttf') format('truetype'); }
             @page {
               size: A4 ${orientation};
               margin: ${marginMm}mm;
@@ -151,7 +169,7 @@ export function printElementAsDocument(
               color: #0f172a !important;
               margin: 0 !important;
               padding: 0 !important;
-              font-family: 'Sarabun', 'TH Sarabun New', 'Prompt', serif, sans-serif !important;
+              font-family: 'TH Sarabun New', 'TH SarabunPSK', 'Sarabun', 'Prompt', serif, sans-serif !important;
               width: 100% !important;
             }
             .no-print,
@@ -191,10 +209,15 @@ export function printElementAsDocument(
           </div>
           <script>
             window.addEventListener('load', () => {
-              setTimeout(() => {
-                window.focus();
-                window.print();
-              }, 300);
+              const waitFonts = document.fonts && document.fonts.ready
+                ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))])
+                : Promise.resolve();
+              waitFonts.then(() => {
+                setTimeout(() => {
+                  window.focus();
+                  window.print();
+                }, 150);
+              });
             });
           </script>
         </body>

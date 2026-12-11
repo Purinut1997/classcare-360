@@ -2123,7 +2123,7 @@ export function AnswerSheetDesigner({
                     </div>
                   )
                 ) : previewAllSets ? (
-                  availableSets.map((s) => (
+                  availableSets.map((s, setIdx) => (
                     <div key={s} className="space-y-1 print:space-y-0">
                       <div className="print:hidden text-center font-bold text-xs text-slate-600">
                         กระดาษคำตอบ ชุดที่ {s}
@@ -2135,6 +2135,8 @@ export function AnswerSheetDesigner({
                           answerKeys: config.examSets?.[s] || config.answerKeys,
                         }}
                         schoolName={workspaceName}
+                        omitPrintStyle={setIdx > 0}
+                        forcePageBreakAfter={setIdx < availableSets.length - 1}
                       />
                     </div>
                   ))
@@ -2156,7 +2158,7 @@ export function AnswerSheetDesigner({
                 batchStudents={effectiveBatchStudents}
               />
             ) : previewAllSets ? (
-              availableSets.map((s) => (
+              availableSets.map((s, setIdx) => (
                 <div key={s}>
                   <PrintableAnswerSheet
                     config={{
@@ -2165,6 +2167,8 @@ export function AnswerSheetDesigner({
                       answerKeys: config.examSets?.[s] || config.answerKeys,
                     }}
                     schoolName={workspaceName}
+                    omitPrintStyle={setIdx > 0}
+                    forcePageBreakAfter={setIdx < availableSets.length - 1}
                   />
                 </div>
               ))

@@ -212,7 +212,7 @@ export function QuickBlankSheetModal({
       display: flex;
       align-items: center;
       justify-content: center;
-      height: 9mm;
+      height: 8.5mm;
       border-top: 1px dashed #cbd5e1;
       border-bottom: 1px dashed #cbd5e1;
       font-size: 13px;
@@ -225,7 +225,11 @@ export function QuickBlankSheetModal({
       .no-print { display: none !important; }
       .sheet-stack { padding: 0; }
       .omr-a4-page {
+        width: 210mm;
+        height: 296.5mm;
         box-shadow: none;
+        break-inside: avoid;
+        page-break-inside: avoid;
         page-break-after: always;
         break-after: page;
       }
@@ -244,9 +248,14 @@ export function QuickBlankSheetModal({
   <div class="sheet-stack">${pagesHtml}</div>
   <script>
     window.addEventListener('load', () => {
-      setTimeout(() => {
-        try { window.print(); } catch (e) {}
-      }, 220);
+      const waitFonts = document.fonts && document.fonts.ready
+        ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))])
+        : Promise.resolve();
+      waitFonts.then(() => {
+        setTimeout(() => {
+          try { window.print(); } catch (e) {}
+        }, 120);
+      });
     });
   </script>
 </body>

@@ -940,7 +940,11 @@ function renderHomeVisitPrintHtml({
     .field, .photo-box, .cert { border-color: #cbd5e1; border-radius: 2.5mm; }
     th { background: #e6f7fb; color: #0f2742; }
     thead th { border-top: .8mm solid #0f2742; }
-    @media print { button { display: none; } .page { page-break-after: always; } }
+    @media print {
+      button { display: none !important; }
+      .page { min-height: 0 !important; page-break-after: always; break-after: page; }
+      .page:last-child { page-break-after: auto; break-after: auto; }
+    }
   </style>
 </head>
 <body>
@@ -998,8 +1002,13 @@ function renderHomeVisitPrintHtml({
 	  </main>
   <script>
     window.addEventListener('load', () => {
-      window.focus();
-      window.print();
+      const waitFonts = document.fonts && document.fonts.ready
+        ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1200))])
+        : Promise.resolve();
+      waitFonts.then(() => {
+        window.focus();
+        window.print();
+      });
     });
   </script>
 </body>

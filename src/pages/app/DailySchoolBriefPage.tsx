@@ -620,7 +620,7 @@ export function DailySchoolBriefPage({
   return (
     <main onChangeCapture={briefDraft.markChanged} className="app-page daily-brief-page">
       <DraftRecoveryNotice draft={briefDraft} />
-      <header className="daily-brief-header">
+      <header className="daily-brief-header no-print print:hidden">
         <div>
           <div className="flex items-center gap-2 text-sm font-black text-cyan-700">
             <FileCheck2 size={18} /> Daily School Brief
@@ -655,12 +655,12 @@ export function DailySchoolBriefPage({
         </div>
       </header>
       {notice ? (
-        <div className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-3 text-sm font-bold text-cyan-900">
+        <div className="no-print print:hidden mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-3 text-sm font-bold text-cyan-900">
           {notice}
         </div>
       ) : null}
       <section className="daily-brief-workbench mt-5 grid gap-4 xl:grid-cols-[260px_minmax(0,1fr)_280px] xl:items-start">
-        <aside className="daily-brief-side space-y-5">
+        <aside className="daily-brief-side no-print print:hidden space-y-5">
           <div>
             <h2 className="daily-side-title">
               <CalendarDays size={16} />
@@ -779,40 +779,56 @@ export function DailySchoolBriefPage({
           <section className="daily-paper-section">
             <label>ภาพรวมวันนี้</label>
             <textarea
+              className="print:hidden"
               value={form.summary}
               onChange={(e) =>
                 setForm((f) => ({ ...f, summary: e.target.value }))
               }
             />
+            <div className="daily-paper-print-text text-sm font-medium leading-6 text-slate-800">
+              {form.summary.trim() || '—'}
+            </div>
           </section>
           <section className="daily-paper-section">
             <label>ผลสำเร็จ/สาระสำคัญ</label>
             <textarea
+              className="print:hidden"
               value={form.highlights}
               onChange={(e) =>
                 setForm((f) => ({ ...f, highlights: e.target.value }))
               }
               placeholder="สิ่งที่ดำเนินการสำเร็จหรือข้อค้นพบสำคัญ"
             />
+            <div className="daily-paper-print-text text-sm font-medium leading-6 text-slate-800">
+              {form.highlights.trim() || '—'}
+            </div>
           </section>
           <section className="daily-paper-section">
             <label>ปัญหาและสิ่งที่ต้องติดตาม</label>
             <textarea
+              className="print:hidden"
               value={form.followUps}
               onChange={(e) =>
                 setForm((f) => ({ ...f, followUps: e.target.value }))
               }
               placeholder="ระบุผู้รับผิดชอบและกำหนดเวลา"
             />
+            <div className="daily-paper-print-text text-sm font-medium leading-6 text-slate-800">
+              {form.followUps.trim() || '—'}
+            </div>
           </section>
           <section className="daily-paper-section">
             <label>รายการวันพรุ่งนี้</label>
             <textarea
+              className="print:hidden"
               value={form.tomorrowPlan}
               onChange={(e) =>
                 setForm((f) => ({ ...f, tomorrowPlan: e.target.value }))
               }
             />
+            <div className="daily-paper-print-text text-sm font-medium leading-6 text-slate-800">
+              {form.tomorrowPlan.trim() || '—'}
+            </div>
           </section>
           <div className="daily-timeline">
             <h3>
@@ -845,7 +861,7 @@ export function DailySchoolBriefPage({
             </div>
           </footer>
         </article>
-        <aside className="daily-brief-side daily-review-panel">
+        <aside className="daily-brief-side daily-review-panel no-print print:hidden">
           <div className="flex items-center justify-between">
             <h2 className="daily-side-title mb-0">
               <CheckCircle2 size={16} />
