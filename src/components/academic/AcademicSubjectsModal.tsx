@@ -1056,12 +1056,21 @@ export const AcademicSubjectsModal: React.FC<AcademicSubjectsModalProps> = ({
                       <label className="block text-xs font-semibold text-slate-700 mb-1">หน่วยกิต</label>
                       <input
                         type="number"
-                        step="0.5"
-                        min="0.5"
+                        step="any"
+                        min="0"
+                        max="99"
+                        inputMode="decimal"
                         value={editingSubject.credit ?? 1}
-                        onChange={(e) =>
-                          setEditingSubject({ ...editingSubject, credit: Number(e.target.value) || 1 })
-                        }
+                        onChange={(e) => {
+                          const parsed = Number(e.target.value);
+                          setEditingSubject({
+                            ...editingSubject,
+                            credit:
+                              e.target.value === '' || !Number.isFinite(parsed)
+                                ? 0
+                                : Math.min(99.99, Math.max(0, parsed)),
+                          });
+                        }}
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:ring-2 focus:ring-blue-500"
                       />
                     </div>

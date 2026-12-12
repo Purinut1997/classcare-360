@@ -361,6 +361,19 @@ export function SubjectCardsHub({
     setEditingCard(card);
   }
 
+  const parseBoundedNumber = (
+    raw: string,
+    fallback: number,
+    min: number,
+    max: number,
+  ): number => {
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  };
+
   async function handleQuickAddSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const subjectName = quickForm.subjectName.trim();
@@ -393,8 +406,8 @@ export function SubjectCardsHub({
         subjectCode: noSubjectCode ? '' : subjectCode,
         learningArea: isRemedial ? REMEDIAL_LEARNING_AREA : quickForm.learningArea,
         gradeLevel,
-        credit: Math.max(0, Number(quickForm.credit) || (isRemedial ? 0.5 : 1.0)),
-        hoursPerYear: Math.max(1, Number(quickForm.hoursPerYear) || (isRemedial ? 20 : 40)),
+        credit: parseBoundedNumber(quickForm.credit, isRemedial ? 0.5 : 1.0, 0, 99.99),
+        hoursPerYear: parseBoundedNumber(quickForm.hoursPerYear, isRemedial ? 20 : 40, 1, 9999),
         applyToAllGrades: quickForm.applyToAllGrades && distinctClassGrades.length > 1,
         isRemedial,
         noSubjectCode,
@@ -442,8 +455,8 @@ export function SubjectCardsHub({
         isRemedial,
         learningArea: isRemedial ? REMEDIAL_LEARNING_AREA : editForm.learningArea,
         gradeLevel,
-        credit: Math.max(0, Number(editForm.credit) || 0),
-        hoursPerYear: Math.max(1, Number(editForm.hoursPerYear) || 20),
+        credit: parseBoundedNumber(editForm.credit, 0, 0, 99.99),
+        hoursPerYear: parseBoundedNumber(editForm.hoursPerYear, 20, 1, 9999),
       });
       if (ok) {
         setEditingCard(null);
@@ -1427,8 +1440,10 @@ export function SubjectCardsHub({
                     <span className="text-xs font-black text-slate-700">หน่วยกิต / น้ำหนัก</span>
                     <input
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0"
+                      max="99"
+                      inputMode="decimal"
                       value={quickForm.credit}
                       onChange={(event) =>
                         setQuickForm((prev) => ({ ...prev, credit: event.target.value }))
@@ -1441,8 +1456,10 @@ export function SubjectCardsHub({
                     <span className="text-xs font-black text-slate-700">ชั่วโมง / ปี</span>
                     <input
                       type="number"
-                      step="10"
+                      step="1"
                       min="1"
+                      max="9999"
+                      inputMode="numeric"
                       value={quickForm.hoursPerYear}
                       onChange={(event) =>
                         setQuickForm((prev) => ({ ...prev, hoursPerYear: event.target.value }))
@@ -1680,8 +1697,10 @@ export function SubjectCardsHub({
                     <span className="text-xs font-black text-slate-700">หน่วยกิต</span>
                     <input
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0"
+                      max="99"
+                      inputMode="decimal"
                       value={editForm.credit}
                       onChange={(event) =>
                         setEditForm((prev) => ({ ...prev, credit: event.target.value }))
@@ -1694,8 +1713,10 @@ export function SubjectCardsHub({
                     <span className="text-xs font-black text-slate-700">ชม./ปี</span>
                     <input
                       type="number"
-                      step="10"
+                      step="1"
                       min="1"
+                      max="9999"
+                      inputMode="numeric"
                       value={editForm.hoursPerYear}
                       onChange={(event) =>
                         setEditForm((prev) => ({ ...prev, hoursPerYear: event.target.value }))
