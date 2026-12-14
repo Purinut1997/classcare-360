@@ -2,9 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Crown,
   Flame,
-  Medal,
   RotateCcw,
   Star,
   TrendingDown,
@@ -20,7 +18,6 @@ import {
   buildMonthlyOptions,
   buildWeeklyOptions,
   computeLeaderboardRankings,
-  getStudentInitials,
   type LeaderboardBehaviorRecord,
   type LeaderboardClassroom,
   type LeaderboardPeriodOption,
@@ -32,6 +29,7 @@ import { getBangkokDate } from '../../lib/date';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { getTeacherClassroomScope } from '../../lib/teacherClassrooms';
 import type { AppSessionContext } from '../../types/core';
+import { OlympicPodiumStage } from '../behavior/OlympicPodiumStage';
 import { ContextLink as Link } from '../navigation/ContextLink';
 
 interface DashboardBehaviorLeaderboardCardProps {
@@ -244,12 +242,6 @@ export function DashboardBehaviorLeaderboardCard({
   const topThree = rankedStudents.slice(0, 3);
   const nextFour = rankedStudents.slice(3, 7);
 
-  const podiumSlots = [
-    { item: topThree[1], rank: 2 },
-    { item: topThree[0], rank: 1 },
-    { item: topThree[2], rank: 3 },
-  ].filter((slot) => Boolean(slot.item));
-
   const scopeBadgeText =
     scopeToAllCare && myCareClassrooms.length > 1
       ? `ทุกห้องที่ดูแล (${myCareClassrooms.length} ห้อง)`
@@ -417,91 +409,15 @@ export function DashboardBehaviorLeaderboardCard({
           </div>
         ) : (
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-            {/* Left: Compact 3-Step Elevated Podium (Style 2 Star & Medal Cards) */}
-            <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-3 lg:col-span-7">
-              {podiumSlots.map(({ item, rank }) => {
-                if (!item) return null;
-                const pct = Math.min(100, Math.max(0, Math.round((Math.max(0, item.displayScore) / topScore) * 100)));
-                const isFirst = rank === 1;
-                const isSecond = rank === 2;
-
-                const orderClass = isFirst
-                  ? 'order-1 sm:order-2'
-                  : isSecond
-                    ? 'order-2 sm:order-1'
-                    : 'order-3 sm:order-3';
-                const cardSkin = isFirst
-                  ? 'border-2 border-[#E7BA4A] bg-gradient-to-b from-[#FFFDF2] via-[#FFF8DE] to-white shadow-xs'
-                  : isSecond
-                    ? 'border border-[#A8D5BE] bg-gradient-to-b from-[#F2FAF5] to-white'
-                    : 'border border-[#E6C59C] bg-gradient-to-b from-[#FEF8F0] to-white';
-                const avatarSkin = isFirst
-                  ? 'bg-[#D98B26] text-white ring-2 ring-[#F6DF9F]'
-                  : isSecond
-                    ? 'bg-[#2F7D5B] text-white ring-2 ring-[#CFEAD9]'
-                    : 'bg-[#B46927] text-white ring-2 ring-[#F4D9BA]';
-                const barFill = isFirst ? 'bg-[#D98B26]' : isSecond ? 'bg-[#2F7D5B]' : 'bg-[#C47C34]';
-                const pedestalFooter = isFirst
-                  ? 'bg-[#F5C544] text-[#4E3405] py-2'
-                  : isSecond
-                    ? 'bg-[#CFEAD9] text-[#1C573D] py-1.5'
-                    : 'bg-[#F4DDC0] text-[#784312] py-1';
-
-                return (
-                  <Link
-                    key={item.student.id}
-                    to="/app/dashboard?view=behavior&tab=leaderboard"
-                    className={`flex flex-col overflow-hidden rounded-2xl transition hover:-translate-y-0.5 ${orderClass} ${cardSkin}`}
-                  >
-                    <div className="p-3 sm:p-3.5">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE3D7] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1F2A22]">
-                          {isFirst ? (
-                            <Crown size={11} className="text-[#D98B26]" aria-hidden="true" />
-                          ) : (
-                            <Medal size={11} className={isSecond ? 'text-[#2F7D5B]' : 'text-[#B46927]'} aria-hidden="true" />
-                          )}
-                          <span>อันดับ {rank}</span>
-                        </span>
-                        <CompactTrendPill delta={item.rankDelta} hasPrev={hasPrevData} />
-                      </div>
-
-                      <div className="mt-2.5 flex items-center gap-2.5">
-                        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-bold ${avatarSkin}`}>
-                          {getStudentInitials(item.student.first_name, item.student.nickname)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-[13px] font-bold text-[#1f2924]">
-                            {item.student.first_name} {item.student.last_name}
-                          </p>
-                          <p className="truncate text-[11px] text-[#5B6A5F]">
-                            {item.badge || item.classroomName}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                        <div className="flex items-center gap-1">
-                          <Star size={14} className="fill-[#D98B26] text-[#D98B26]" aria-hidden="true" />
-                          <span className="text-xl font-extrabold text-[#1C342B] tabular-nums">
-                            {item.displayScore}
-                          </span>
-                          <span className="text-[11px] font-semibold text-[#5B6A5F]">ดาว</span>
-                        </div>
-                        <span className="text-[11px] text-[#75827a] tabular-nums">{item.entryCount} ครั้ง</span>
-                      </div>
-
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#E6EBE2]">
-                        <div className={`h-full rounded-full ${barFill}`} style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-
-                    <div className={`mt-auto px-2 text-center text-[11px] font-extrabold ${pedestalFooter}`}>
-                      {isFirst ? 'แชมป์ประจำช่วง' : isSecond ? 'รองอันดับ 1' : 'รองอันดับ 2'}
-                    </div>
-                  </Link>
-                );
-              })}
+            {/* Left: Compact Golden Olympic 3D Podium */}
+            <div className="lg:col-span-7">
+              <OlympicPodiumStage
+                animationKey={`${currentPeriod?.id || ''}-${scopeToAllCare ? 'all' : selectedClassroomId}`}
+                hasPrevData={hasPrevData}
+                linkTo="/app/dashboard?view=behavior&tab=leaderboard"
+                topThree={topThree}
+                variant="compact"
+              />
             </div>
 
             {/* Right: Ranks 4-7 Compact Star Cards + Summary Footer */}

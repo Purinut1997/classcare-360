@@ -5,18 +5,14 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Crown,
   Flame,
   Maximize2,
-  Medal,
   Minimize2,
   Printer,
   RotateCcw,
-  Sparkles,
   Star,
   TrendingDown,
   TrendingUp,
-  Trophy,
   Users,
   X,
 } from 'lucide-react';
@@ -27,7 +23,6 @@ import {
   buildMonthlyOptions,
   buildWeeklyOptions,
   computeLeaderboardRankings,
-  getStudentInitials,
   type LeaderboardBehaviorRecord,
   type LeaderboardClassroom,
   type LeaderboardPeriodOption as PeriodOption,
@@ -41,6 +36,7 @@ import { formatThaiDate, formatThaiShortDate, getBangkokDate } from '../../lib/d
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { getClassroomScopeBadge, getTeacherClassroomScope } from '../../lib/teacherClassrooms';
 import type { AppSessionContext } from '../../types/core';
+import { OlympicPodiumStage } from './OlympicPodiumStage';
 
 export type { LeaderboardBehaviorRecord, LeaderboardClassroom, LeaderboardStudent };
 
@@ -441,35 +437,13 @@ export function BehaviorLeaderboardSection({
     printWin.document.close();
   }
 
-  function renderPodiumAndStarCards() {
+  function renderPodiumAndStarCards(isTvOverlay = false) {
     if (!currentPeriod) return null;
-
-    const podiumSlots = [
-      { item: topThree[1], rank: 2 },
-      { item: topThree[0], rank: 1 },
-      { item: topThree[2], rank: 3 },
-    ].filter((slot): slot is { item: RankedStudent; rank: number } => Boolean(slot.item));
 
     return (
       <div className="space-y-6">
-        {/* Top 3 Elevated Podium with Style 2 Star & Medal Cards */}
+        {/* Top 3 Golden Olympic 3D Podium with Animations */}
         <section>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="flex items-center gap-2 font-display text-lg sm:text-xl font-bold text-[#1F2A22]">
-                <Trophy size={20} className="text-[#D98B26]" aria-hidden="true" />
-                <span>โพเดียมดาวความดี · {currentPeriod.label}</span>
-              </h2>
-              <p className="text-xs font-medium text-[#5B6A5F]">
-                {activeScopeTitle} · แตะการ์ดนักเรียนเพื่อดูประวัติรายการคะแนนในช่วงเวลานี้
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#F0D9AE] bg-[#FDF4E1] px-3 py-1 text-xs font-bold text-[#8B5312]">
-              <Sparkles size={13} aria-hidden="true" />
-              <span>โพเดียมการ์ดดาวเกียรติยศ</span>
-            </span>
-          </div>
-
           {!hasAnyCurrentRecords ? (
             <div className="rounded-3xl border border-dashed border-[#DCE3D7] bg-white p-8 text-center">
               <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#FDF4E1] text-[#D98B26]">
@@ -491,106 +465,16 @@ export function BehaviorLeaderboardSection({
               ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-1 items-end gap-4 pt-2 sm:grid-cols-3">
-              {podiumSlots.map(({ item, rank }) => {
-                const pct = Math.min(100, Math.max(0, Math.round((Math.max(0, item.displayScore) / topScore) * 100)));
-                const isFirst = rank === 1;
-                const isSecond = rank === 2;
-
-                const orderClass = isFirst ? 'order-1 sm:order-2 sm:-mt-4' : isSecond ? 'order-2 sm:order-1 sm:mt-4' : 'order-3 sm:order-3 sm:mt-8';
-                const cardSkin = isFirst
-                  ? 'border-2 border-[#E7BA4A] bg-gradient-to-b from-[#FFFDF2] via-[#FFF8DE] to-white shadow-md'
-                  : isSecond
-                    ? 'border-2 border-[#A8D5BE] bg-gradient-to-b from-[#F2FAF5] to-white shadow-xs'
-                    : 'border-2 border-[#E6C59C] bg-gradient-to-b from-[#FEF8F0] to-white shadow-xs';
-                const avatarSkin = isFirst
-                  ? 'bg-[#D98B26] text-white ring-4 ring-[#F6DF9F]'
-                  : isSecond
-                    ? 'bg-[#2F7D5B] text-white ring-4 ring-[#CFEAD9]'
-                    : 'bg-[#B46927] text-white ring-4 ring-[#F4D9BA]';
-                const barFill = isFirst ? 'bg-[#D98B26]' : isSecond ? 'bg-[#2F7D5B]' : 'bg-[#C47C34]';
-                const pedestalFooter = isFirst
-                  ? 'bg-[#F5C544] text-[#4E3405] py-3'
-                  : isSecond
-                    ? 'bg-[#CFEAD9] text-[#1C573D] py-2.5'
-                    : 'bg-[#F4DDC0] text-[#784312] py-2';
-                const pedestalTitle = isFirst
-                  ? 'อันดับที่ 1 · แชมป์ประจำช่วง'
-                  : isSecond
-                    ? 'อันดับที่ 2 · รองชนะเลิศ'
-                    : 'อันดับที่ 3 · รองชนะเลิศ';
-
-                return (
-                  <button
-                    key={item.student.id}
-                    type="button"
-                    onClick={() => setSelectedRanked(item)}
-                    className={`group flex w-full cursor-pointer flex-col overflow-hidden rounded-3xl text-left transition hover:-translate-y-0.5 ${orderClass} ${cardSkin}`}
-                  >
-                    <div className="p-4 sm:p-5">
-                      {/* Top row: Rank Medal + Honor Badge */}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE3D7] bg-white px-2.5 py-0.5 text-xs font-bold text-[#1F2A22]">
-                          {isFirst ? (
-                            <Crown size={13} className="text-[#D98B26]" aria-hidden="true" />
-                          ) : (
-                            <Medal size={13} className={isSecond ? 'text-[#2F7D5B]' : 'text-[#B46927]'} aria-hidden="true" />
-                          )}
-                          <span>อันดับ {rank}</span>
-                        </span>
-                        {item.badge ? (
-                          <span className="rounded-full bg-[#E6F4EC] px-2.5 py-0.5 text-[11px] font-bold text-[#1C573D]">
-                            {item.badge}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {/* Avatar + Name */}
-                      <div className="mt-3.5 flex items-center gap-3">
-                        <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-sm font-bold ${avatarSkin}`}>
-                          {getStudentInitials(item.student.first_name, item.student.nickname)}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-base font-bold text-[#1F2A22]">
-                            {item.student.first_name} {item.student.last_name}
-                          </p>
-                          <p className="truncate text-xs font-medium text-[#5B6A5F]">
-                            {item.student.nickname ? `น้อง${item.student.nickname} · ` : ''}
-                            {item.classroomName}
-                            {item.student.student_code ? ` · รหัส ${item.student.student_code}` : ''}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Star Score + Trend */}
-                      <div className="mt-4 flex items-end justify-between gap-2">
-                        <div className="flex items-baseline gap-1.5">
-                          <Star size={18} className="fill-[#D98B26] text-[#D98B26] self-center" aria-hidden="true" />
-                          <span className="font-display text-3xl font-extrabold text-[#1C342B] tabular-nums">
-                            {item.displayScore}
-                          </span>
-                          <span className="text-xs font-semibold text-[#5B6A5F]">ดาวความดี</span>
-                        </div>
-                        <TrendBadge delta={item.rankDelta} hasPrev={hasPrevData} />
-                      </div>
-
-                      {/* Star-Power Bar */}
-                      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#E6EBE2]">
-                        <div className={`h-full rounded-full transition-all ${barFill}`} style={{ width: `${pct}%` }} />
-                      </div>
-                      <p className="mt-1.5 text-[11px] font-medium text-[#5B6A5F] tabular-nums">
-                        บันทึก {item.entryCount} ครั้ง (บวก +{item.positivePoints} / หัก -{item.negativePoints})
-                      </p>
-                    </div>
-
-                    {/* Pedestal Base Footer */}
-                    <div className={`mt-auto w-full px-4 text-center text-xs font-extrabold tracking-wide ${pedestalFooter}`}>
-                      {pedestalTitle}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <OlympicPodiumStage
+              animationKey={`${currentPeriod.id}-${scopeValue}-${scoreMode}-${isTvOverlay ? 'tv' : 'std'}`}
+              autoCelebrate={isTvOverlay}
+              hasPrevData={hasPrevData}
+              onSelectStudent={setSelectedRanked}
+              periodLabel={currentPeriod.label}
+              scopeTitle={activeScopeTitle}
+              topThree={topThree}
+              variant="full"
+            />
           )}
         </section>
 
@@ -879,7 +763,7 @@ export function BehaviorLeaderboardSection({
           ))}
         </div>
       ) : (
-        renderPodiumAndStarCards()
+        renderPodiumAndStarCards(false)
       )}
 
       {/* TV / Projector Fullscreen Overlay */}
@@ -904,7 +788,7 @@ export function BehaviorLeaderboardSection({
                 <span>ออกจากโหมดฉายหน้าห้อง (ESC)</span>
               </button>
             </div>
-            {renderPodiumAndStarCards()}
+            {renderPodiumAndStarCards(true)}
           </div>
         </div>
       ) : null}
