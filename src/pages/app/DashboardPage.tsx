@@ -1747,6 +1747,7 @@ export function DashboardPage({ session }: DashboardPageProps) {
           calendarEvents={upcomingEvents}
           catchUpItems={catchUpItems}
           classroomName={activeClassroomName}
+          classrooms={classrooms}
           classroomProgressItems={classroomProgressItems}
           currentThaiDay={currentThaiDay}
           dailySavings={dailySavings}

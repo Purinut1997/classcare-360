@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Award,
@@ -213,7 +214,16 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
   const [scopeFilter] = useState<'homeroom' | 'all'>('homeroom');
 
   // Cute Post-it Board states
-  const [viewMode, setViewMode] = useState<'board' | 'leaderboard' | 'table'>('board');
+  const [searchParams] = useSearchParams();
+  const [viewMode, setViewMode] = useState<'board' | 'leaderboard' | 'table'>(() =>
+    searchParams.get('tab') === 'leaderboard' ? 'leaderboard' : 'board',
+  );
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'leaderboard') {
+      setViewMode('leaderboard');
+    }
+  }, [searchParams]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('star_1');
   const [draftAwards, setDraftAwards] = useState<Record<string, { category: string; points: number; tone: BehaviorTone }>>({});
   const [sheetStudent, setSheetStudent] = useState<StudentRow | null>(null);

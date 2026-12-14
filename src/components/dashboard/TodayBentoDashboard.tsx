@@ -28,7 +28,9 @@ import {
   partitionCalendarEvents,
   type SchoolCalendarDigestEvent,
 } from '../../lib/schoolCalendarDigest';
+import type { LeaderboardClassroom } from '../../lib/behaviorLeaderboard';
 import { AiFeatureShowcase } from './AiFeatureShowcase';
+import { DashboardBehaviorLeaderboardCard } from './DashboardBehaviorLeaderboardCard';
 import { SchoolCalendarDigestCard } from './SchoolCalendarDigestCard';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -39,6 +41,7 @@ interface BeforeInstallPromptEvent extends Event {
 export interface TodayBentoDashboardProps {
   session: AppSessionContext;
   classroomName: string;
+  classrooms?: LeaderboardClassroom[];
   selectedClassroomId: string;
   isHomeroom: boolean;
   currentThaiDay: string;
@@ -182,6 +185,7 @@ function computeTermProgress(
 export function TodayBentoDashboard({
   session,
   classroomName,
+  classrooms = [],
   selectedClassroomId,
   isHomeroom,
   currentThaiDay,
@@ -1036,6 +1040,14 @@ export function TodayBentoDashboard({
           )}
         </section>
       </div>
+
+      {/* ROW 3.1: BEHAVIOR LEADERBOARD (HYBRID PODIUM + STAR CARDS) */}
+      <DashboardBehaviorLeaderboardCard
+        classroomName={classroomName}
+        classrooms={classrooms}
+        selectedClassroomId={selectedClassroomId}
+        session={session}
+      />
 
       {/* ROW 3.2: SCHOOL CALENDAR & UPCOMING DIGEST */}
       <SchoolCalendarDigestCard
