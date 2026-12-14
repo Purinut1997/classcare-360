@@ -20,9 +20,11 @@ import {
   SmilePlus,
   Sparkles,
   Star,
+  Trophy,
   X,
 } from 'lucide-react';
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
+import { BehaviorLeaderboardSection } from '../../components/behavior/BehaviorLeaderboardSection';
 import { formatThaiShortDate } from '../../lib/date';
 
 import { writeAuditLog } from '../../lib/auditLog';
@@ -208,10 +210,10 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
   const [notice, setNotice] = useState<string | null>(
     isSupabaseReady ? null : 'โหมดตัวอย่าง: ตั้งค่า .env.local และรัน migration เพื่อบันทึกพฤติกรรมจริง',
   );
-  const [scopeFilter, setScopeFilter] = useState<'homeroom' | 'all'>('homeroom');
+  const [scopeFilter] = useState<'homeroom' | 'all'>('homeroom');
 
   // Cute Post-it Board states
-  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [viewMode, setViewMode] = useState<'board' | 'leaderboard' | 'table'>('board');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('star_1');
   const [draftAwards, setDraftAwards] = useState<Record<string, { category: string; points: number; tone: BehaviorTone }>>({});
   const [sheetStudent, setSheetStudent] = useState<StudentRow | null>(null);
@@ -895,6 +897,18 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
             </button>
             <button
               type="button"
+              onClick={() => setViewMode('leaderboard')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-bold transition active:scale-95 ${
+                viewMode === 'leaderboard'
+                  ? 'bg-[#1C342B] text-white shadow-xs'
+                  : 'text-[#5B6A5F] hover:text-[#1F2A22]'
+              }`}
+            >
+              <Trophy size={15} />
+              <span>บอร์ดจัดอันดับ</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode('table')}
               className={`flex items-center gap-1.5 rounded-lg px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-bold transition active:scale-95 ${
                 viewMode === 'table'
@@ -908,23 +922,25 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
           </div>
 
           {/* Classroom Selector */}
-          <div className="relative inline-flex items-center shadow-2xs">
-            <select
-              value={classroomId}
-              onChange={(e) => setClassroomId(e.target.value)}
-              className="appearance-none rounded-xl border border-[#DCE3D7] bg-white py-1.5 pl-3.5 pr-8 text-xs sm:text-sm font-bold text-[#1F2A22] focus:outline-none focus:ring-2 focus:ring-[#2F7D5B] cursor-pointer"
-            >
-              {displayClassrooms.map((c) => {
-                const badge = getClassroomScopeBadge(c, session.profile.id);
-                return (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.academic_year ? `(${c.academic_year})` : ''} — {badge.label}
-                  </option>
-                );
-              })}
-            </select>
-            <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#57534e]" />
-          </div>
+          {viewMode !== 'leaderboard' ? (
+            <div className="relative inline-flex items-center shadow-2xs">
+              <select
+                value={classroomId}
+                onChange={(e) => setClassroomId(e.target.value)}
+                className="appearance-none rounded-xl border border-[#DCE3D7] bg-white py-1.5 pl-3.5 pr-8 text-xs sm:text-sm font-bold text-[#1F2A22] focus:outline-none focus:ring-2 focus:ring-[#2F7D5B] cursor-pointer"
+              >
+                {displayClassrooms.map((c) => {
+                  const badge = getClassroomScopeBadge(c, session.profile.id);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.academic_year ? `(${c.academic_year})` : ''} — {badge.label}
+                    </option>
+                  );
+                })}
+              </select>
+              <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#57534e]" />
+            </div>
+          ) : null}
         </div>
 
         {/* 1-Click Behavior Escalation Prompt */}
@@ -969,6 +985,24 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
                 <X size={15} />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* HYBRID PODIUM + STAR CARD LEADERBOARD MODE               */}
+        {/* ======================================================== */}
+        {viewMode === 'leaderboard' && (
+          <div className="mt-4">
+            <BehaviorLeaderboardSection
+              activeClassroomId={classroomId}
+              classrooms={classrooms}
+              demoMode={demoMode}
+              initialRecords={records}
+              onSelectClassroom={(nextRoomId) => setClassroomId(nextRoomId)}
+              recordsVersion={records.length}
+              session={session}
+              students={students}
+            />
           </div>
         )}
 
