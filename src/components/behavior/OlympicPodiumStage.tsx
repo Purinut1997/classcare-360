@@ -1,16 +1,20 @@
 import { type CSSProperties, useEffect, useState } from 'react';
 import {
-  Crown,
   PartyPopper,
   Play,
-  Sparkles,
   Star,
   TrendingDown,
   TrendingUp,
   Trophy,
 } from 'lucide-react';
 
-import { getStudentInitials, type RankedStudent } from '../../lib/behaviorLeaderboard';
+import {
+  getStudentAvatarFileId,
+  getStudentInitials,
+  type LeaderboardStudent,
+  type RankedStudent,
+} from '../../lib/behaviorLeaderboard';
+import { resolveAppFileUrl } from '../../lib/storageGateway';
 import { ContextLink as Link } from '../navigation/ContextLink';
 
 interface OlympicPodiumStageProps {
@@ -23,6 +27,7 @@ interface OlympicPodiumStageProps {
   scopeTitle?: string;
   topThree: RankedStudent[];
   variant?: 'full' | 'compact';
+  workspaceId?: string | null;
 }
 
 interface ConfettiSpec {
@@ -36,13 +41,27 @@ interface ConfettiSpec {
 }
 
 const CONFETTI_COLORS = ['#F59E0B', '#2F7D5B', '#F97316', '#3B82F6', '#EC4899', '#FACC15'];
+const PENNANT_COLORS = [
+  '#F59E0B',
+  '#10B981',
+  '#F97316',
+  '#3B82F6',
+  '#EC4899',
+  '#10B981',
+  '#F59E0B',
+  '#3B82F6',
+  '#F97316',
+  '#EC4899',
+  '#10B981',
+  '#F59E0B',
+];
 
 function pseudoUnit(seed: number): number {
   const x = Math.sin(seed * 9301 + 49297) * 233280;
   return x - Math.floor(x);
 }
 
-const DETERMINISTIC_CONFETTI: ConfettiSpec[] = Array.from({ length: 32 }, (_, idx) => {
+const DETERMINISTIC_CONFETTI: ConfettiSpec[] = Array.from({ length: 34 }, (_, idx) => {
   const u1 = pseudoUnit(idx + 1);
   const u2 = pseudoUnit(idx + 101);
   const u3 = pseudoUnit(idx + 201);
@@ -50,10 +69,10 @@ const DETERMINISTIC_CONFETTI: ConfettiSpec[] = Array.from({ length: 32 }, (_, id
   return {
     color: CONFETTI_COLORS[idx % CONFETTI_COLORS.length],
     delay: `${(u2 * 0.35).toFixed(2)}s`,
-    dx: `${Math.round((u3 - 0.5) * 140)}px`,
+    dx: `${Math.round((u3 - 0.5) * 150)}px`,
     height: `${Math.round(8 + u4 * 7)}px`,
-    left: `${Math.round(8 + u1 * 84)}%`,
-    rot: `${Math.round(180 + u4 * 420)}deg`,
+    left: `${Math.round(6 + u1 * 88)}%`,
+    rot: `${Math.round(180 + u4 * 440)}deg`,
     width: `${Math.round(6 + u2 * 6)}px`,
   };
 });
@@ -74,7 +93,7 @@ function AnimatedStarCount({ triggerKey, value }: { triggerKey: string; value: n
       return () => window.cancelAnimationFrame(frameId);
     }
 
-    const duration = 780;
+    const duration = 760;
     const startTime = performance.now();
 
     function step(now: number) {
@@ -93,6 +112,85 @@ function AnimatedStarCount({ triggerKey, value }: { triggerKey: string; value: n
   return <>{displayValue}</>;
 }
 
+function PodiumPortraitAvatar({
+  fallbackGradient,
+  sizePx,
+  student,
+  workspaceId,
+}: {
+  fallbackGradient: string;
+  sizePx: number;
+  student: LeaderboardStudent;
+  workspaceId?: string | null;
+}) {
+  const avatarFileId = getStudentAvatarFileId(student);
+  const [resolved, setResolved] = useState<{ fileId: string; url: string | null } | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!workspaceId || !avatarFileId) return;
+
+    void resolveAppFileUrl(workspaceId, avatarFileId).then((url) => {
+      if (active) setResolved({ fileId: avatarFileId, url });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [avatarFileId, workspaceId]);
+
+  const imageUrl =
+    avatarFileId && resolved?.fileId === avatarFileId && resolved.url && resolved.url !== failedUrl
+      ? resolved.url
+      : null;
+
+  const fullName = `${student.first_name} ${student.last_name}`.trim();
+
+  return (
+    <div
+      className="relative grid place-items-center overflow-hidden rounded-full border-4 border-white bg-white shadow-md"
+      style={{ height: `${sizePx}px`, width: `${sizePx}px` }}
+    >
+      {imageUrl ? (
+        <img
+          src={imageUrl}
+          alt={fullName}
+          className="h-full w-full object-cover object-top"
+          loading="lazy"
+          onError={() => setFailedUrl(imageUrl)}
+        />
+      ) : (
+        <div
+          className={`grid h-full w-full place-items-center font-black text-white ${fallbackGradient} ${
+            sizePx >= 80 ? 'text-xl' : sizePx >= 64 ? 'text-base' : 'text-sm'
+          }`}
+        >
+          {getStudentInitials(student.first_name, student.nickname)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CrownSvg({ size }: { size: number }) {
+  return (
+    <svg width={size} height={Math.round(size * 0.78)} viewBox="0 0 36 28" fill="none" aria-hidden="true">
+      <path
+        d="M4 22L2 8L11 14L18 3L25 14L34 8L32 22H4Z"
+        fill="#FBBF24"
+        stroke="#B45309"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <rect x="5" y="23" width="26" height="4" rx="2" fill="#D97706" />
+      <circle cx="18" cy="3" r="2.5" fill="#FEF08A" />
+      <circle cx="2" cy="8" r="2" fill="#FEF08A" />
+      <circle cx="34" cy="8" r="2" fill="#FEF08A" />
+    </svg>
+  );
+}
+
 function PodiumTrendBadge({
   compact,
   delta,
@@ -103,13 +201,7 @@ function PodiumTrendBadge({
   hasPrev: boolean;
 }) {
   const sizeClass = compact ? 'px-1.5 py-0.5 text-[10.5px]' : 'px-2 py-0.5 text-[11px]';
-  if (!hasPrev || delta === null) {
-    return (
-      <span className={`inline-flex items-center rounded-full border border-[#DCE3D7] bg-[#FAFBF8] font-bold text-[#5B6A5F] ${sizeClass}`}>
-        • ใหม่
-      </span>
-    );
-  }
+  if (!hasPrev || delta === null) return null;
   if (delta > 0) {
     return (
       <span className={`inline-flex items-center gap-0.5 rounded-full bg-[#E6F4EC] font-bold text-[#1C573D] tabular-nums ${sizeClass}`}>
@@ -143,6 +235,7 @@ export function OlympicPodiumStage({
   scopeTitle,
   topThree,
   variant = 'full',
+  workspaceId,
 }: OlympicPodiumStageProps) {
   const [replayNonce, setReplayNonce] = useState(0);
   const [confettiBurstId, setConfettiBurstId] = useState(0);
@@ -184,26 +277,35 @@ export function OlympicPodiumStage({
     { item: topThree[2], rank: 3 },
   ].filter((slot): slot is { item: RankedStudent; rank: number } => Boolean(slot.item));
 
+  const pennantCount = isCompact ? 8 : 12;
+
   return (
     <div
-      className={`relative overflow-hidden border border-[#DCE3D7] bg-gradient-to-b from-[#FFFDF5] via-[#FAFBF8] to-[#EFF4EC] ${
+      className={`relative overflow-hidden border-2 border-[#FDE68A] bg-gradient-to-b from-[#FFFDF2] via-[#FAFBF8] to-[#EFF7F1] ${
         isCompact ? 'rounded-2xl p-3 sm:p-4' : 'rounded-3xl p-4 sm:p-6'
       }`}
     >
-      {/* Decorative Ambient Sparkles */}
-      <span
+      {/* Festive Classroom Pennant Flags */}
+      <div
         aria-hidden="true"
-        className="cc-twinkle pointer-events-none absolute left-4 top-3 text-xs text-[#EAB308]"
+        className={`flex items-center justify-between gap-1 overflow-hidden opacity-90 ${
+          isCompact ? 'mb-2' : 'mb-3'
+        }`}
       >
-        ✦
-      </span>
-      <span
-        aria-hidden="true"
-        className="cc-twinkle pointer-events-none absolute right-5 top-4 text-sm text-[#2F7D5B]"
-        style={{ animationDelay: '1.1s' }}
-      >
-        ✦
-      </span>
+        {PENNANT_COLORS.slice(0, pennantCount).map((color, idx) => (
+          <span
+            key={idx}
+            className="cc-flag-wave inline-block shrink-0"
+            style={{
+              animationDelay: `${(idx % 4) * 0.22}s`,
+              background: color,
+              clipPath: 'polygon(0 0, 100% 0, 50% 100%)',
+              height: isCompact ? '11px' : '15px',
+              width: isCompact ? '16px' : '22px',
+            }}
+          />
+        ))}
+      </div>
 
       {/* Confetti Overlay */}
       {showConfetti ? (
@@ -234,18 +336,18 @@ export function OlympicPodiumStage({
 
       {/* Header Bar (Full Stage Variant) */}
       {!isCompact ? (
-        <div className="relative z-10 mb-5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="relative z-10 mb-4 flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#92400E]">
                 <Trophy size={12} aria-hidden="true" />
-                <span>โพเดียมเกียรติยศ 3 มิติ</span>
+                <span>เวทีดาวความดีเกียรติยศ</span>
               </span>
               {scopeTitle ? (
                 <span className="text-xs font-semibold text-[#5B6A5F]">{scopeTitle}</span>
               ) : null}
             </div>
-            <h2 className="mt-1 font-display text-lg font-bold text-[#1C342B] sm:text-xl">
+            <h2 className="mt-1 font-display text-lg font-bold text-[#1F2A22] sm:text-xl">
               {periodLabel || 'อันดับดาวความดีประจำช่วง'}
             </h2>
           </div>
@@ -271,11 +373,11 @@ export function OlympicPodiumStage({
         </div>
       ) : null}
 
-      {/* 3-Tier Olympic Podium Columns */}
+      {/* 3-Tier Playful Classroom Arcade Podium */}
       <div
         key={combinedAnimKey}
-        className={`relative z-10 grid grid-cols-1 items-end sm:grid-cols-3 ${
-          isCompact ? 'gap-2.5 pt-1' : 'gap-3.5 pt-2'
+        className={`relative z-10 mx-auto grid max-w-3xl grid-cols-1 items-end sm:grid-cols-3 ${
+          isCompact ? 'gap-3 pt-1 sm:gap-2' : 'gap-4 pt-2 sm:gap-2.5'
         }`}
       >
         {podiumSlots.map(({ item, rank }) => {
@@ -288,128 +390,130 @@ export function OlympicPodiumStage({
               ? 'order-2 sm:order-1'
               : 'order-3 sm:order-3';
 
-          const animDelay = isFirst ? '390ms' : isSecond ? '220ms' : '70ms';
+          const animDelay = isFirst ? '380ms' : isSecond ? '210ms' : '60ms';
 
-          const cardBorder = isFirst
-            ? 'border-amber-400 bg-white shadow-md'
-            : isSecond
-              ? 'border-[#8CC6A7] bg-white shadow-xs'
-              : 'border-[#E6C59C] bg-white shadow-xs';
-
-          const avatarSkin = isFirst
-            ? 'bg-gradient-to-br from-amber-400 to-amber-600 text-white ring-4 ring-amber-200/80'
-            : isSecond
-              ? 'bg-gradient-to-br from-[#349168] to-[#1C573D] text-white ring-4 ring-[#D4EDE0]'
-              : 'bg-gradient-to-br from-[#D98B26] to-[#9C5214] text-white ring-4 ring-[#F7DFC2]';
-
-          const pillarSkin = isFirst
-            ? 'cc-pillar-gold cc-shimmer-band'
-            : isSecond
-              ? 'cc-pillar-silver'
-              : 'cc-pillar-bronze';
-
-          const pillarHeight = isCompact
+          const avatarSizePx = isCompact
             ? isFirst
-              ? 'h-14 sm:h-16'
-              : isSecond
-                ? 'h-11 sm:h-12'
-                : 'h-9 sm:h-10'
+              ? 64
+              : 54
             : isFirst
-              ? 'h-24 sm:h-28'
-              : isSecond
-                ? 'h-18 sm:h-22'
-                : 'h-14 sm:h-16';
+              ? 88
+              : 72;
 
-          const numeralColor = isFirst
-            ? 'text-amber-950/75'
+          const fallbackGradient = isFirst
+            ? 'bg-gradient-to-br from-amber-400 to-amber-600'
             : isSecond
-              ? 'text-emerald-950/70'
-              : 'text-amber-950/70';
+              ? 'bg-gradient-to-br from-[#34D399] to-[#059669]'
+              : 'bg-gradient-to-br from-[#FB923C] to-[#EA580C]';
+
+          const ribbonStyle = isFirst
+            ? 'bg-[#D97706] text-white'
+            : isSecond
+              ? 'bg-[#059669] text-white'
+              : 'bg-[#EA580C] text-white';
+
+          const deckBg = isFirst ? 'bg-[#FEF08A]' : isSecond ? 'bg-[#A7F3D0]' : 'bg-[#FED7AA]';
+
+          const blockFront = isFirst
+            ? 'bg-gradient-to-b from-[#FBBF24] to-[#D97706] border-b-4 border-[#92400E] cc-shimmer-band'
+            : isSecond
+              ? 'bg-gradient-to-b from-[#34D399] to-[#059669] border-b-4 border-[#065F46]'
+              : 'bg-gradient-to-b from-[#FB923C] to-[#EA580C] border-b-4 border-[#9A3412]';
+
+          const pedHeightPx = isCompact
+            ? isFirst
+              ? 88
+              : isSecond
+                ? 60
+                : 42
+            : isFirst
+              ? 146
+              : isSecond
+                ? 100
+                : 68;
 
           const columnContent = (
             <>
-              {/* Floating Winner Card */}
-              <div
-                className={`mb-2 w-full rounded-2xl border-2 text-center transition group-hover:-translate-y-0.5 ${cardBorder} ${
-                  isCompact ? 'p-2.5' : 'p-3.5'
-                }`}
-              >
+              {/* Character Stack above Podium Block (NO giant box) */}
+              <div className="mb-2.5 flex w-full flex-col items-center px-1 text-center">
                 {isFirst ? (
-                  <div className="mb-1 flex justify-center">
-                    <Crown
-                      size={isCompact ? 16 : 20}
-                      className="cc-crown-bob fill-amber-400 text-amber-600"
-                      aria-hidden="true"
-                    />
+                  <div className="cc-crown-bob mb-1">
+                    <CrownSvg size={isCompact ? 26 : 34} />
                   </div>
                 ) : (
-                  <div className="mb-1 flex justify-center">
-                    <Sparkles
-                      size={isCompact ? 12 : 14}
-                      className={isSecond ? 'text-[#2F7D5B]' : 'text-[#B46927]'}
-                      aria-hidden="true"
-                    />
+                  <div className={`font-bold text-amber-500 ${isCompact ? 'h-4 text-xs' : 'h-5 text-sm'}`} aria-hidden="true">
+                    ✦
                   </div>
                 )}
 
-                <div
-                  className={`mx-auto grid place-items-center rounded-2xl font-bold ${avatarSkin} ${
-                    isCompact ? 'h-9 w-9 text-xs' : 'h-11 w-11 text-sm'
-                  }`}
-                >
-                  {getStudentInitials(item.student.first_name, item.student.nickname)}
+                <div className="relative flex flex-col items-center transition group-hover:scale-105">
+                  <PodiumPortraitAvatar
+                    fallbackGradient={fallbackGradient}
+                    sizePx={avatarSizePx}
+                    student={item.student}
+                    workspaceId={workspaceId}
+                  />
+                  {item.badge ? (
+                    <span
+                      className={`relative z-10 -mt-2.5 max-w-[155px] truncate rounded-full px-2.5 py-0.5 text-[11px] font-extrabold shadow-xs ${ribbonStyle}`}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </div>
 
-                <p className={`mt-2 truncate font-bold text-[#1C342B] ${isCompact ? 'text-[13px]' : 'text-sm'}`}>
+                <p className={`mt-1.5 max-w-full truncate font-extrabold text-[#1F2A22] ${isCompact ? 'text-xs' : 'text-sm sm:text-base'}`}>
                   {item.student.first_name} {item.student.last_name}
                 </p>
 
-                {!isCompact && item.student.nickname ? (
-                  <p className="truncate text-[11px] font-medium text-[#5B6A5F]">
-                    น้อง{item.student.nickname} · {item.classroomName}
+                {!isCompact && (item.student.nickname || item.classroomName) ? (
+                  <p className="max-w-full truncate text-[11px] font-medium text-[#5B6A5F]">
+                    {item.student.nickname ? `น้อง${item.student.nickname} · ` : ''}
+                    {item.classroomName}
                   </p>
                 ) : null}
 
-                {item.badge ? (
-                  <span className="mt-1 inline-block max-w-full truncate rounded-full bg-[#E6F4EC] px-2 py-0.5 text-[11px] font-bold text-[#1C573D]">
-                    {item.badge}
-                  </span>
-                ) : null}
-
-                <div className={`flex items-baseline justify-center gap-1 ${isCompact ? 'mt-1.5' : 'mt-2'}`}>
-                  <Star size={isCompact ? 13 : 15} className="fill-[#D98B26] text-[#D98B26] self-center" aria-hidden="true" />
-                  <span
-                    className={`font-display font-extrabold text-[#1C342B] tabular-nums ${
-                      isCompact ? 'text-xl' : 'text-2xl sm:text-3xl'
+                {/* Chunky Game-Style Star Score Pill */}
+                <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+                  <div
+                    className={`inline-flex items-center gap-1 rounded-2xl border-2 border-[#FCD34D] bg-white shadow-2xs ${
+                      isCompact ? 'px-2.5 py-0.5' : 'px-3 py-0.5'
                     }`}
                   >
-                    <AnimatedStarCount triggerKey={combinedAnimKey} value={item.displayScore} />
-                  </span>
-                  <span className="text-[11px] font-semibold text-[#5B6A5F]">ดาว</span>
-                </div>
-
-                <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
+                    <Star size={isCompact ? 12 : 14} className="fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
+                    <span
+                      className={`font-display font-black text-[#1C342B] tabular-nums ${
+                        isCompact ? 'text-base' : 'text-lg sm:text-xl'
+                      }`}
+                    >
+                      <AnimatedStarCount triggerKey={combinedAnimKey} value={item.displayScore} />
+                    </span>
+                    <span className="text-[11px] font-bold text-[#5B6A5F]">ดาว</span>
+                  </div>
                   <PodiumTrendBadge compact={isCompact} delta={item.rankDelta} hasPrev={hasPrevData} />
-                  <span className="text-[11px] font-semibold text-[#5B6A5F] tabular-nums">
-                    {item.entryCount} ครั้ง
-                  </span>
                 </div>
               </div>
 
-              {/* 3D Bevelled Pillar Base */}
-              <div
-                className={`flex w-full flex-col items-center justify-center rounded-t-2xl px-2 ${pillarHeight} ${pillarSkin}`}
-              >
-                <span
-                  className={`font-display font-black leading-none tabular-nums ${numeralColor} ${
-                    isCompact ? 'text-2xl' : 'text-3xl sm:text-4xl'
-                  }`}
+              {/* Joined 3D Stepped Podium Block */}
+              <div className="flex w-full flex-col items-center">
+                <div className={`${isCompact ? 'cc-podium-deck-compact' : 'cc-podium-deck'} ${deckBg}`} />
+                <div
+                  className={`flex w-full flex-col items-center justify-center rounded-b-2xl text-white shadow-md ${blockFront}`}
+                  style={{ height: `${pedHeightPx}px` }}
                 >
-                  {rank}
-                </span>
-                <span className={`mt-0.5 font-bold ${numeralColor} ${isCompact ? 'text-[10.5px]' : 'text-xs'}`}>
-                  {isFirst ? 'แชมป์ประจำช่วง' : `อันดับที่ ${rank}`}
-                </span>
+                  <span
+                    className={`font-display font-black leading-none drop-shadow-xs tabular-nums ${
+                      isCompact ? 'text-2xl sm:text-3xl' : 'text-4xl sm:text-5xl'
+                    }`}
+                  >
+                    {rank}
+                  </span>
+                  {!isCompact ? (
+                    <span className="mt-0.5 text-xs font-extrabold text-white/95">
+                      {isFirst ? 'เก่งที่สุด!' : `อันดับ ${rank}`}
+                    </span>
+                  ) : null}
+                </div>
               </div>
             </>
           );
@@ -421,7 +525,7 @@ export function OlympicPodiumStage({
                 type="button"
                 onClick={() => onSelectStudent(item)}
                 style={{ animationDelay: animDelay }}
-                className={`cc-podium-rise group flex w-full cursor-pointer flex-col items-center text-left focus:outline-none ${orderClass}`}
+                className={`cc-podium-elastic group flex w-full cursor-pointer flex-col items-center text-left focus:outline-none ${orderClass}`}
               >
                 {columnContent}
               </button>
@@ -434,7 +538,7 @@ export function OlympicPodiumStage({
                 key={item.student.id}
                 to={linkTo}
                 style={{ animationDelay: animDelay }}
-                className={`cc-podium-rise group flex w-full flex-col items-center text-left ${orderClass}`}
+                className={`cc-podium-elastic group flex w-full flex-col items-center text-left ${orderClass}`}
               >
                 {columnContent}
               </Link>
@@ -445,7 +549,7 @@ export function OlympicPodiumStage({
             <div
               key={item.student.id}
               style={{ animationDelay: animDelay }}
-              className={`cc-podium-rise flex w-full flex-col items-center ${orderClass}`}
+              className={`cc-podium-elastic flex w-full flex-col items-center ${orderClass}`}
             >
               {columnContent}
             </div>

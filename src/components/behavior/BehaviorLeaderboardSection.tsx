@@ -23,6 +23,7 @@ import {
   buildMonthlyOptions,
   buildWeeklyOptions,
   computeLeaderboardRankings,
+  getStudentAvatarFileId,
   type LeaderboardBehaviorRecord,
   type LeaderboardClassroom,
   type LeaderboardPeriodOption as PeriodOption,
@@ -36,6 +37,7 @@ import { formatThaiDate, formatThaiShortDate, getBangkokDate } from '../../lib/d
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { getClassroomScopeBadge, getTeacherClassroomScope } from '../../lib/teacherClassrooms';
 import type { AppSessionContext } from '../../types/core';
+import { StudentAvatar } from '../shared/StudentAvatar';
 import { OlympicPodiumStage } from './OlympicPodiumStage';
 
 export type { LeaderboardBehaviorRecord, LeaderboardClassroom, LeaderboardStudent };
@@ -474,6 +476,7 @@ export function BehaviorLeaderboardSection({
               scopeTitle={activeScopeTitle}
               topThree={topThree}
               variant="full"
+              workspaceId={session.workspace?.id}
             />
           )}
         </section>
@@ -804,25 +807,34 @@ export function BehaviorLeaderboardSection({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF4E1] px-2.5 py-0.5 text-xs font-bold text-[#8B5312]">
-                    <Award size={12} aria-hidden="true" />
-                    <span>อันดับที่ {selectedRanked.rank}</span>
-                  </span>
-                  {selectedRanked.badge ? (
-                    <span className="rounded-full bg-[#E6F4EC] px-2.5 py-0.5 text-xs font-bold text-[#1C573D]">
-                      {selectedRanked.badge}
+              <div className="flex items-center gap-3">
+                <StudentAvatar
+                  avatarFileId={getStudentAvatarFileId(selectedRanked.student)}
+                  firstName={selectedRanked.student.first_name}
+                  lastName={selectedRanked.student.last_name}
+                  size="md"
+                  workspaceId={session.workspace?.id}
+                />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF4E1] px-2.5 py-0.5 text-xs font-bold text-[#8B5312]">
+                      <Award size={12} aria-hidden="true" />
+                      <span>อันดับที่ {selectedRanked.rank}</span>
                     </span>
-                  ) : null}
+                    {selectedRanked.badge ? (
+                      <span className="rounded-full bg-[#E6F4EC] px-2.5 py-0.5 text-xs font-bold text-[#1C573D]">
+                        {selectedRanked.badge}
+                      </span>
+                    ) : null}
+                  </div>
+                  <h3 className="mt-1 font-display text-xl font-bold text-[#1F2A22]">
+                    {selectedRanked.student.first_name} {selectedRanked.student.last_name}
+                    {selectedRanked.student.nickname ? ` (น้อง${selectedRanked.student.nickname})` : ''}
+                  </h3>
+                  <p className="text-xs font-medium text-[#5B6A5F]">
+                    {selectedRanked.classroomName} · {currentPeriod?.label}
+                  </p>
                 </div>
-                <h3 className="mt-1.5 font-display text-xl font-bold text-[#1F2A22]">
-                  {selectedRanked.student.first_name} {selectedRanked.student.last_name}
-                  {selectedRanked.student.nickname ? ` (น้อง${selectedRanked.student.nickname})` : ''}
-                </h3>
-                <p className="text-xs font-medium text-[#5B6A5F]">
-                  {selectedRanked.classroomName} · {currentPeriod?.label}
-                </p>
               </div>
               <button
                 type="button"

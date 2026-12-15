@@ -8,12 +8,23 @@ export interface LeaderboardClassroom {
 }
 
 export interface LeaderboardStudent {
+  avatar_file_id?: string | null;
   classroom_id: string | null;
   first_name: string;
   id: string;
   last_name: string;
+  metadata?: Record<string, unknown> | null;
   nickname: string | null;
   student_code: string | null;
+}
+
+export function getStudentAvatarFileId(student: LeaderboardStudent | null | undefined): string | null {
+  if (!student) return null;
+  if (typeof student.avatar_file_id === 'string' && student.avatar_file_id.trim()) {
+    return student.avatar_file_id.trim();
+  }
+  const metaId = student.metadata?.avatar_file_id;
+  return typeof metaId === 'string' && metaId.trim() ? metaId.trim() : null;
 }
 
 export interface LeaderboardBehaviorRecord {

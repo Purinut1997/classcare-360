@@ -144,10 +144,10 @@ export function DashboardBehaviorLeaderboardCard({
         return;
       }
 
-      const [{ data: studentRows }, { data: termRows }] = await Promise.all([
+      const [primaryStudentRes, { data: termRows }] = await Promise.all([
         supabase
           .from('students')
-          .select('id,student_code,first_name,last_name,nickname,classroom_id')
+          .select('id,student_code,first_name,last_name,nickname,classroom_id,avatar_file_id,metadata')
           .eq('workspace_id', session.workspace.id)
           .eq('status', 'active')
           .order('student_code', { ascending: true }),
@@ -158,8 +158,23 @@ export function DashboardBehaviorLeaderboardCard({
           .order('start_date', { ascending: false }),
       ]);
 
+      let studentRows = primaryStudentRes.data as LeaderboardStudent[] | null;
+      if (
+        primaryStudentRes.error &&
+        (primaryStudentRes.error.code === '42703' ||
+          (primaryStudentRes.error.message || '').toLowerCase().includes('avatar_file_id'))
+      ) {
+        const fallbackStudentRes = await supabase
+          .from('students')
+          .select('id,student_code,first_name,last_name,nickname,classroom_id,metadata')
+          .eq('workspace_id', session.workspace.id)
+          .eq('status', 'active')
+          .order('student_code', { ascending: true });
+        studentRows = fallbackStudentRes.data as LeaderboardStudent[] | null;
+      }
+
       if (!active) return;
-      if (studentRows) setStudents(studentRows as LeaderboardStudent[]);
+      if (studentRows) setStudents(studentRows);
       if (termRows) setDbTerms(mapAcademicTermRows(termRows as AcademicTermQueryRow[]));
     }
 
@@ -409,7 +424,7 @@ export function DashboardBehaviorLeaderboardCard({
           </div>
         ) : (
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-            {/* Left: Compact Golden Olympic 3D Podium */}
+            {/* Left: Playful Classroom Arcade 3D Podium */}
             <div className="lg:col-span-7">
               <OlympicPodiumStage
                 animationKey={`${currentPeriod?.id || ''}-${scopeToAllCare ? 'all' : selectedClassroomId}`}
@@ -417,6 +432,7 @@ export function DashboardBehaviorLeaderboardCard({
                 linkTo="/app/dashboard?view=behavior&tab=leaderboard"
                 topThree={topThree}
                 variant="compact"
+                workspaceId={session.workspace?.id}
               />
             </div>
 

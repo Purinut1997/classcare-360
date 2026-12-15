@@ -3147,6 +3147,33 @@ body {
   box-shadow: inset 0 4px 0 rgba(255, 255, 255, 0.65), 0 10px 20px -10px rgba(180, 105, 39, 0.35);
 }
 
+@keyframes ccElasticPop {
+  0% { opacity: 0; transform: translateY(42px) scale(0.84); }
+  62% { opacity: 1; transform: translateY(-9px) scale(1.04); }
+  82% { transform: translateY(2px) scale(0.99); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ccFlagWave {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
+.cc-podium-elastic { animation: ccElasticPop 780ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.cc-flag-wave { transform-origin: top center; animation: ccFlagWave 3s ease-in-out infinite; }
+
+.cc-podium-deck {
+  height: 18px;
+  width: 100%;
+  clip-path: polygon(8% 0%, 92% 0%, 100% 100%, 0% 100%);
+}
+
+.cc-podium-deck-compact {
+  height: 12px;
+  width: 100%;
+  clip-path: polygon(8% 0%, 92% 0%, 100% 100%, 0% 100%);
+}
+
 /* Reading preferences and keyboard access work throughout the signed-in app. */
 .cc-skip-link { position: fixed; left: 1rem; top: -8rem; z-index: 9999; padding: .8rem 1rem; background: #fff; color: #102a43; border: 2px solid #0e7490; border-radius: .7rem; }
 .cc-skip-link:focus { top: 1rem; }

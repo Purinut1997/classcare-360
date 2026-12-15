@@ -53,10 +53,12 @@ interface ClassroomRow {
 }
 
 interface StudentRow {
+  avatar_file_id?: string | null;
   classroom_id: string | null;
   first_name: string;
   id: string;
   last_name: string;
+  metadata?: Record<string, unknown> | null;
   nickname: string | null;
   student_code: string | null;
 }
@@ -351,7 +353,7 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
 
       const [
         { data: classroomRows, error: classroomError },
-        { data: studentRows, error: studentError },
+        primaryStudentRes,
         { data: behaviorRows, error: behaviorError },
       ] = await Promise.all([
         supabase
@@ -362,7 +364,7 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
           .order('name', { ascending: true }),
         supabase
           .from('students')
-          .select('id,student_code,first_name,last_name,nickname,classroom_id')
+          .select('id,student_code,first_name,last_name,nickname,classroom_id,avatar_file_id,metadata')
           .eq('workspace_id', session.workspace.id)
           .eq('status', 'active')
           .order('student_code', { ascending: true }),
@@ -373,6 +375,22 @@ export function BehaviorPage({ session }: BehaviorPageProps) {
           .order('created_at', { ascending: false })
           .limit(160),
       ]);
+
+      let studentRows = primaryStudentRes.data as StudentRow[] | null;
+      let studentError = primaryStudentRes.error;
+      if (
+        studentError &&
+        (studentError.code === '42703' || (studentError.message || '').toLowerCase().includes('avatar_file_id'))
+      ) {
+        const fallbackStudentRes = await supabase
+          .from('students')
+          .select('id,student_code,first_name,last_name,nickname,classroom_id,metadata')
+          .eq('workspace_id', session.workspace.id)
+          .eq('status', 'active')
+          .order('student_code', { ascending: true });
+        studentRows = fallbackStudentRes.data as StudentRow[] | null;
+        studentError = fallbackStudentRes.error;
+      }
 
       if (!isMounted) return;
 
