@@ -8,6 +8,7 @@ type Action =
   | 'disconnect'
   | 'upload'
   | 'download'
+  | 'download-batch'
   | 'delete'
   | 'cleanup-duplicates'
   | 'list-backups'
@@ -228,7 +229,23 @@ async function refreshAccessToken(refreshToken: string) {
   return data.access_token;
 }
 
-async function getValidWorkspaceDriveAccess(serviceClient: SupabaseClient, workspaceId: string) {
+const driveAccessCache = new Map<
+  string,
+  { accessToken: string; conn: Record<string, unknown>; expiresAt: number }
+>();
+
+async function getValidWorkspaceDriveAccess(
+  serviceClient: SupabaseClient,
+  workspaceId: string,
+  options?: { forceRefresh?: boolean },
+) {
+  if (!options?.forceRefresh) {
+    const cached = driveAccessCache.get(workspaceId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { accessToken: cached.accessToken, conn: cached.conn };
+    }
+  }
+
   const [{ data: conn, error: connError }, { data: tokenRow, error: tokenError }] = await Promise.all([
     serviceClient.from('workspace_drive_connections').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     serviceClient
@@ -241,14 +258,21 @@ async function getValidWorkspaceDriveAccess(serviceClient: SupabaseClient, works
   if (connError) throw connError;
   if (tokenError) throw tokenError;
   if (!conn || conn.status !== 'connected' || !tokenRow?.encrypted_refresh_token) {
+    driveAccessCache.delete(workspaceId);
     throw new Error('โรงเรียนนี้ยังไม่ได้เชื่อมต่อ Google Drive หรือจำเป็นต้องเชื่อมต่อใหม่');
   }
 
   const refreshToken = await decryptSecret(tokenRow.encrypted_refresh_token);
   try {
     const accessToken = await refreshAccessToken(refreshToken);
+    driveAccessCache.set(workspaceId, {
+      accessToken,
+      conn: conn as Record<string, unknown>,
+      expiresAt: Date.now() + 45 * 60_000,
+    });
     return { accessToken, conn };
   } catch (err) {
+    driveAccessCache.delete(workspaceId);
     const oauthCode = (err as Error & { oauthCode?: string }).oauthCode || '';
     if (oauthCode === 'invalid_grant' || oauthCode === 'unauthorized_client') {
       await serviceClient
@@ -262,6 +286,29 @@ async function getValidWorkspaceDriveAccess(serviceClient: SupabaseClient, works
     }
     throw err;
   }
+}
+
+async function fetchDriveMediaWithRetry(
+  serviceClient: SupabaseClient,
+  workspaceId: string,
+  externalFileId: string,
+): Promise<Response> {
+  const { accessToken } = await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
+  let driveRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(externalFileId)}?alt=media`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+
+  if (driveRes.status === 401) {
+    await driveRes.body?.cancel().catch(() => null);
+    const refreshed = await getValidWorkspaceDriveAccess(serviceClient, workspaceId, { forceRefresh: true });
+    driveRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(externalFileId)}?alt=media`,
+      { headers: { Authorization: `Bearer ${refreshed.accessToken}` } },
+    );
+  }
+
+  return driveRes;
 }
 
 function escapeDriveQueryValue(value: string): string {
@@ -1192,6 +1239,7 @@ Deno.serve(async (request) => {
       'disconnect',
       'upload',
       'download',
+      'download-batch',
       'delete',
       'cleanup-duplicates',
       'list-backups',
@@ -1466,6 +1514,7 @@ Deno.serve(async (request) => {
         { onConflict: 'workspace_id' },
       );
       if (connUpsertError) throw connUpsertError;
+      driveAccessCache.delete(workspaceId);
 
       await serviceClient.from('audit_logs').insert({
         action: 'google_drive_connected',
@@ -1514,6 +1563,7 @@ Deno.serve(async (request) => {
           .eq('workspace_id', workspaceId));
       }
       if (error) throw error;
+      driveAccessCache.delete(workspaceId);
 
       return respond({ ok: true });
     }
@@ -1552,6 +1602,7 @@ Deno.serve(async (request) => {
         })
         .eq('workspace_id', workspaceId);
       if (error) throw error;
+      driveAccessCache.delete(workspaceId);
 
       await serviceClient.from('audit_logs').insert({
         action: 'google_drive_disconnected',
@@ -1754,24 +1805,17 @@ Deno.serve(async (request) => {
         }
       }
 
-      const { accessToken } = await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
-      const driveRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileRow.external_file_id)}?alt=media`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        },
-      );
+      const driveRes = await fetchDriveMediaWithRetry(serviceClient, workspaceId, fileRow.external_file_id);
 
-      if (!driveRes.ok) {
+      if (!driveRes.ok || !driveRes.body) {
         return respond({ error: `ไม่สามารถดึงไฟล์จาก Google Drive (${driveRes.status})` }, driveRes.status === 404 ? 404 : 502);
       }
 
-      const buffer = await driveRes.arrayBuffer();
       const safeName = (fileRow.original_filename || 'file').replace(/["\r\n]/g, '_');
       const normalizedMime = (fileRow.content_type || '').split(';')[0].trim().toLowerCase();
       const isSafeInline = SAFE_INLINE_MIME_TYPES.has(normalizedMime);
 
-      return new Response(buffer, {
+      return new Response(driveRes.body, {
         status: 200,
         headers: {
           ...corsHeaders,
@@ -1782,6 +1826,91 @@ Deno.serve(async (request) => {
           'X-Content-Type-Options': 'nosniff',
         },
       });
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION: DOWNLOAD-BATCH (Parallel thumbnails/avatars for teachers)
+    // ------------------------------------------------------------------
+    if (action === 'download-batch') {
+      const isStaffOrViewer = isTeacher || role === 'viewer';
+      if (!isStaffOrViewer) {
+        return respond({ error: 'โหมดโหลดภาพแบบกลุ่มเปิดให้เฉพาะบุคลากรของโรงเรียนเท่านั้น' }, 403);
+      }
+
+      const rawIds = Array.isArray(body.fileIds) ? body.fileIds : [];
+      const fileIds = Array.from(
+        new Set(rawIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())),
+      ).slice(0, 20);
+
+      if (fileIds.length === 0) {
+        return respond({ files: {} });
+      }
+
+      const { data: fileRows, error: filesError } = await serviceClient
+        .from('app_files')
+        .select('id,folder_category,storage_provider,external_file_id,content_type,deleted_at')
+        .eq('workspace_id', workspaceId)
+        .in('id', fileIds)
+        .is('deleted_at', null);
+
+      if (filesError) throw filesError;
+
+      const batchImageMimes = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+      const candidates = (fileRows || []).filter((row) => {
+        const mime = (row.content_type || '').split(';')[0].trim().toLowerCase();
+        return (
+          row.storage_provider === 'google_drive' &&
+          Boolean(row.external_file_id) &&
+          row.folder_category !== 'workspace_backup' &&
+          batchImageMimes.has(mime)
+        );
+      });
+
+      if (candidates.length === 0) {
+        return respond({ files: {} });
+      }
+
+      // Warm token cache once before parallel Drive media requests
+      await getValidWorkspaceDriveAccess(serviceClient, workspaceId);
+
+      const results = await Promise.all(
+        candidates.map(async (row) => {
+          try {
+            const driveRes = await fetchDriveMediaWithRetry(serviceClient, workspaceId, String(row.external_file_id));
+            if (!driveRes.ok) {
+              await driveRes.body?.cancel().catch(() => null);
+              return null;
+            }
+            const lenHeader = Number(driveRes.headers.get('content-length') || 0);
+            if (lenHeader > 1_500_000) {
+              await driveRes.body?.cancel().catch(() => null);
+              return null;
+            }
+            const buf = await driveRes.arrayBuffer();
+            if (buf.byteLength === 0 || buf.byteLength > 1_500_000) return null;
+            const mime = (row.content_type || '').split(';')[0].trim().toLowerCase() || 'image/webp';
+            return {
+              contentType: mime,
+              dataBase64: toBase64(new Uint8Array(buf)),
+              id: row.id as string,
+            };
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      const files: Record<string, { contentType: string; dataBase64: string }> = {};
+      results.forEach((entry) => {
+        if (entry) {
+          files[entry.id] = {
+            contentType: entry.contentType,
+            dataBase64: entry.dataBase64,
+          };
+        }
+      });
+
+      return respond({ files });
     }
 
     // ------------------------------------------------------------------

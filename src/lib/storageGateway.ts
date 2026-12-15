@@ -176,6 +176,148 @@ const DEFAULT_STATUS: DriveConnectionStatus = {
 
 const statusCache = new Map<string, { expiresAt: number; value: DriveConnectionStatus }>();
 const resolvedUrlCache = new Map<string, { expiresAt: number; isObjectUrl: boolean; url: string }>();
+const inFlightUrlResolves = new Map<string, Promise<string | null>>();
+
+const MEDIA_DISK_CACHE_NAME = 'classcare-drive-media-v1';
+const MEDIA_DISK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MEDIA_MEMORY_TTL_MS = 60 * 60_000;
+const SAFE_INLINE_MEDIA_TYPES = new Set([
+  'image/webp',
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'application/pdf',
+]);
+
+function getMediaCacheKeyUrl(workspaceId: string, fileId: string): string {
+  return `https://classcare-cache.local/media/${encodeURIComponent(workspaceId)}/${encodeURIComponent(fileId)}`;
+}
+
+function normalizeSafeInlineBlob(rawBlob: Blob, preferredContentType?: string | null): Blob {
+  const candidateType = (rawBlob.type || preferredContentType || '').split(';')[0].trim().toLowerCase();
+  if (SAFE_INLINE_MEDIA_TYPES.has(candidateType)) {
+    return rawBlob.type === candidateType ? rawBlob : new Blob([rawBlob], { type: candidateType });
+  }
+  return new Blob([rawBlob], { type: 'application/octet-stream' });
+}
+
+async function readBlobFromDiskCache(workspaceId: string, fileId: string): Promise<Blob | null> {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(MEDIA_DISK_CACHE_NAME);
+    const key = getMediaCacheKeyUrl(workspaceId, fileId);
+    const matched = await cache.match(key);
+    if (!matched) return null;
+
+    const cachedAt = Number(matched.headers.get('x-cc-cached-at') || 0);
+    if (cachedAt && Date.now() - cachedAt > MEDIA_DISK_TTL_MS) {
+      void cache.delete(key);
+      return null;
+    }
+
+    const blob = await matched.blob();
+    if (!blob || blob.size === 0) return null;
+    return blob;
+  } catch {
+    return null;
+  }
+}
+
+async function writeBlobToDiskCache(workspaceId: string, fileId: string, blob: Blob): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window) || !blob || blob.size === 0) return;
+  try {
+    const cache = await window.caches.open(MEDIA_DISK_CACHE_NAME);
+    const key = getMediaCacheKeyUrl(workspaceId, fileId);
+    const headers = new Headers({
+      'Content-Type': blob.type || 'application/octet-stream',
+      'x-cc-cached-at': String(Date.now()),
+    });
+    await cache.put(key, new Response(blob, { headers, status: 200 }));
+  } catch {
+    // Ignore storage quota or sandbox restrictions on Cache Storage
+  }
+}
+
+async function removeBlobFromDiskCache(workspaceId: string, fileId: string): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await window.caches.open(MEDIA_DISK_CACHE_NAME);
+    await cache.delete(getMediaCacheKeyUrl(workspaceId, fileId));
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+function storeBlobInCaches(
+  workspaceId: string,
+  fileId: string,
+  rawBlob: Blob,
+  preferredContentType?: string | null,
+  persistToDisk = true,
+): string {
+  const cacheKey = `${workspaceId}:${fileId}`;
+  const existing = resolvedUrlCache.get(cacheKey);
+  if (existing && existing.expiresAt > Date.now()) {
+    return existing.url;
+  }
+  if (existing?.isObjectUrl && existing.url) {
+    try {
+      URL.revokeObjectURL(existing.url);
+    } catch {
+      // Ignore revoke errors
+    }
+  }
+
+  const safeBlob = normalizeSafeInlineBlob(rawBlob, preferredContentType);
+  const objectUrl = URL.createObjectURL(safeBlob);
+  resolvedUrlCache.set(cacheKey, {
+    expiresAt: Date.now() + MEDIA_MEMORY_TTL_MS,
+    isObjectUrl: true,
+    url: objectUrl,
+  });
+
+  if (persistToDisk) {
+    void writeBlobToDiskCache(workspaceId, fileId, safeBlob);
+  }
+  return objectUrl;
+}
+
+function base64ToBlob(dataBase64: string, contentType: string): Blob {
+  const binary = atob(dataBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return normalizeSafeInlineBlob(new Blob([bytes], { type: contentType }), contentType);
+}
+
+/** Synchronously returns an already-resolved in-memory URL if warm, avoiding monogram flicker. */
+export function getCachedAppFileUrl(
+  workspaceId: string | null | undefined,
+  fileId: string | null | undefined,
+): string | null {
+  if (!workspaceId || !fileId) return null;
+  const cached = resolvedUrlCache.get(`${workspaceId}:${fileId}`);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+  return null;
+}
+
+export function clearResolvedMediaCache(workspaceId?: string) {
+  resolvedUrlCache.forEach((entry, key) => {
+    if (!workspaceId || key.startsWith(`${workspaceId}:`)) {
+      if (entry.isObjectUrl && entry.url) {
+        try {
+          URL.revokeObjectURL(entry.url);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+      resolvedUrlCache.delete(key);
+    }
+  });
+}
 
 function getBridgeEndpoint() {
   return `${appEnv.supabaseUrl.replace(/\/+$/, '')}/functions/v1/google-drive-bridge`;
@@ -653,96 +795,208 @@ export async function resolveAppFileUrl(
 ): Promise<string | null> {
   if (!workspaceId || !fileOrId || !isSupabaseReady || !supabase) return null;
 
-  let record: AppFileLookupRow | null = null;
-  if (typeof fileOrId === 'string') {
-    const cacheKey = `${workspaceId}:${fileOrId}`;
-    const cached = resolvedUrlCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.url;
-    }
+  const targetId = typeof fileOrId === 'string' ? fileOrId : fileOrId.id;
+  if (!targetId) return null;
 
-    let queryRes = await supabase
-      .from('app_files')
-      .select('id,bucket,storage_path,storage_provider,external_file_id,external_web_view_link,original_filename,content_type,size_bytes')
-      .eq('id', fileOrId)
-      .eq('workspace_id', workspaceId)
-      .is('deleted_at', null)
-      .maybeSingle();
-
-    if (queryRes.error && isMissingColumnOrTableError(queryRes.error)) {
-      queryRes = await supabase
-        .from('app_files')
-        .select('id,bucket,storage_path,original_filename,content_type,size_bytes')
-        .eq('id', fileOrId)
-        .eq('workspace_id', workspaceId)
-        .is('deleted_at', null)
-        .maybeSingle();
-    }
-
-    if (queryRes.error || !queryRes.data) return null;
-    record = queryRes.data as AppFileLookupRow;
-  } else {
-    record = fileOrId;
-  }
-
-  const cacheKey = `${workspaceId}:${record.id}`;
+  const cacheKey = `${workspaceId}:${targetId}`;
   const cached = resolvedUrlCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.url;
   }
 
-  if (record.storage_provider === 'google_drive' && record.external_file_id) {
+  const existingInFlight = inFlightUrlResolves.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const work = (async (): Promise<string | null> => {
+    // 1. Check persistent browser disk cache BEFORE touching Supabase DB or Drive bridge
+    const diskBlob = await readBlobFromDiskCache(workspaceId, targetId);
+    if (diskBlob) {
+      return storeBlobInCaches(workspaceId, targetId, diskBlob, diskBlob.type, false);
+    }
+
+    let record: AppFileLookupRow | null = null;
+    if (typeof fileOrId === 'string') {
+      let queryRes = await supabase
+        .from('app_files')
+        .select('id,bucket,storage_path,storage_provider,external_file_id,external_web_view_link,original_filename,content_type,size_bytes')
+        .eq('id', targetId)
+        .eq('workspace_id', workspaceId)
+        .is('deleted_at', null)
+        .maybeSingle();
+
+      if (queryRes.error && isMissingColumnOrTableError(queryRes.error)) {
+        queryRes = await supabase
+          .from('app_files')
+          .select('id,bucket,storage_path,original_filename,content_type,size_bytes')
+          .eq('id', targetId)
+          .eq('workspace_id', workspaceId)
+          .is('deleted_at', null)
+          .maybeSingle();
+      }
+
+      if (queryRes.error || !queryRes.data) return null;
+      record = queryRes.data as AppFileLookupRow;
+    } else {
+      record = fileOrId;
+    }
+
+    if (record.storage_provider === 'google_drive' && record.external_file_id) {
+      try {
+        const headers = await getAuthHeaders();
+        if (!headers) return null;
+
+        const res = await fetch(getBridgeEndpoint(), {
+          body: JSON.stringify({
+            action: 'download',
+            fileId: record.id,
+            workspaceId,
+          }),
+          headers: {
+            ...headers,
+            'Content-Type': 'application/json',
+            'x-silent': 'true',
+          },
+          method: 'POST',
+        });
+
+        if (!res.ok) return null;
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) return null;
+
+        const rawBlob = await res.blob();
+        return storeBlobInCaches(workspaceId, record.id, rawBlob, record.content_type || contentType, true);
+      } catch {
+        return null;
+      }
+    }
+
+    const { data: signed, error: signedError } = await supabase.storage
+      .from(record.bucket)
+      .createSignedUrl(record.storage_path, 60 * 30);
+
+    if (signedError || !signed?.signedUrl) return null;
+    resolvedUrlCache.set(cacheKey, {
+      expiresAt: Date.now() + 20 * 60_000,
+      isObjectUrl: false,
+      url: signed.signedUrl,
+    });
+    return signed.signedUrl;
+  })();
+
+  inFlightUrlResolves.set(cacheKey, work);
+  try {
+    return await work;
+  } finally {
+    inFlightUrlResolves.delete(cacheKey);
+  }
+}
+
+/** Preloads multiple file URLs in one DB + batch Edge call, warming RAM & Disk caches. */
+export async function preloadAppFileUrls(
+  workspaceId: string | null | undefined,
+  fileIds: Array<string | null | undefined>,
+): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  if (!workspaceId || !isSupabaseReady || !supabase) return result;
+
+  const uniqueIds = Array.from(
+    new Set(fileIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())),
+  );
+  if (uniqueIds.length === 0) return result;
+
+  // 1. Check in-memory cache first
+  const needDiskCheck: string[] = [];
+  uniqueIds.forEach((id) => {
+    const ramUrl = getCachedAppFileUrl(workspaceId, id);
+    if (ramUrl) result[id] = ramUrl;
+    else needDiskCheck.push(id);
+  });
+
+  if (needDiskCheck.length === 0) return result;
+
+  // 2. Check persistent browser Cache Storage in parallel
+  const uncachedIds: string[] = [];
+  await Promise.all(
+    needDiskCheck.map(async (id) => {
+      const diskBlob = await readBlobFromDiskCache(workspaceId, id);
+      if (diskBlob) {
+        result[id] = storeBlobInCaches(workspaceId, id, diskBlob, diskBlob.type, false);
+      } else {
+        uncachedIds.push(id);
+      }
+    }),
+  );
+
+  if (uncachedIds.length === 0) return result;
+
+  // 3. Single app_files query for all uncached IDs
+  const primaryRowsRes = await supabase
+    .from('app_files')
+    .select('id,bucket,storage_path,storage_provider,external_file_id,external_web_view_link,original_filename,content_type,size_bytes')
+    .eq('workspace_id', workspaceId)
+    .in('id', uncachedIds)
+    .is('deleted_at', null);
+
+  let records = (primaryRowsRes.data as AppFileLookupRow[] | null) || null;
+  let rowsError = primaryRowsRes.error;
+  if (rowsError && isMissingColumnOrTableError(rowsError)) {
+    const fallbackRowsRes = await supabase
+      .from('app_files')
+      .select('id,bucket,storage_path,original_filename,content_type,size_bytes')
+      .eq('workspace_id', workspaceId)
+      .in('id', uncachedIds)
+      .is('deleted_at', null);
+    records = (fallbackRowsRes.data as AppFileLookupRow[] | null) || null;
+    rowsError = fallbackRowsRes.error;
+  }
+
+  if (rowsError || !records) return result;
+  const driveRecords = records.filter((r) => r.storage_provider === 'google_drive' && Boolean(r.external_file_id));
+  const supabaseRecords = records.filter((r) => !(r.storage_provider === 'google_drive' && Boolean(r.external_file_id)));
+
+  // 4a. Batch-download Google Drive images (chunks of 12)
+  const fallbackDriveRecords: AppFileLookupRow[] = [];
+  for (let i = 0; i < driveRecords.length; i += 12) {
+    const chunk = driveRecords.slice(i, i + 12);
     try {
-      const headers = await getAuthHeaders();
-      if (!headers) return null;
-
-      const res = await fetch(getBridgeEndpoint(), {
-        body: JSON.stringify({
-          action: 'download',
-          fileId: record.id,
+      const res = await invokeBridgeJson<{ files?: Record<string, { contentType: string; dataBase64: string }> }>(
+        {
+          action: 'download-batch',
+          fileIds: chunk.map((r) => r.id),
           workspaceId,
-        }),
-        headers: {
-          ...headers,
-          'Content-Type': 'application/json',
-          'x-silent': 'true',
         },
-        method: 'POST',
+        { silent: true },
+      );
+      const batchMap = res?.files || {};
+      chunk.forEach((rec) => {
+        const entry = batchMap[rec.id];
+        if (entry?.dataBase64) {
+          try {
+            const blob = base64ToBlob(entry.dataBase64, entry.contentType || rec.content_type || 'image/webp');
+            result[rec.id] = storeBlobInCaches(workspaceId, rec.id, blob, entry.contentType, true);
+          } catch {
+            fallbackDriveRecords.push(rec);
+          }
+        } else {
+          fallbackDriveRecords.push(rec);
+        }
       });
-
-      if (!res.ok) return null;
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) return null;
-
-      const rawBlob = await res.blob();
-      const normalizedType = (rawBlob.type || '').split(';')[0].trim().toLowerCase();
-      const safeInlineTypes = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif', 'application/pdf']);
-      const blob = safeInlineTypes.has(normalizedType)
-        ? rawBlob
-        : new Blob([rawBlob], { type: 'application/octet-stream' });
-      const objectUrl = URL.createObjectURL(blob);
-      resolvedUrlCache.set(cacheKey, {
-        expiresAt: Date.now() + 20 * 60_000,
-        isObjectUrl: true,
-        url: objectUrl,
-      });
-      return objectUrl;
     } catch {
-      return null;
+      fallbackDriveRecords.push(...chunk);
     }
   }
 
-  const { data: signed, error: signedError } = await supabase.storage
-    .from(record.bucket)
-    .createSignedUrl(record.storage_path, 60 * 30);
+  // 4b. Resolve Supabase storage + any fallback Drive files concurrently
+  await Promise.all(
+    [...supabaseRecords, ...fallbackDriveRecords].map(async (rec) => {
+      const url = await resolveAppFileUrl(workspaceId, rec);
+      if (url) result[rec.id] = url;
+    }),
+  );
 
-  if (signedError || !signed?.signedUrl) return null;
-  resolvedUrlCache.set(cacheKey, {
-    expiresAt: Date.now() + 20 * 60_000,
-    isObjectUrl: false,
-    url: signed.signedUrl,
-  });
-  return signed.signedUrl;
+  return result;
 }
 
 export async function listStudentEvidence(params: {
@@ -898,7 +1152,10 @@ export async function deleteWorkspaceFile(
     const deletedCount = res.deletedCount || 0;
     const bytesFreed = res.bytesFreed || 0;
     if (deletedCount > 0) {
-      if (fileId) resolvedUrlCache.delete(`${workspaceId}:${fileId}`);
+      if (fileId) {
+        resolvedUrlCache.delete(`${workspaceId}:${fileId}`);
+        void removeBlobFromDiskCache(workspaceId, fileId);
+      }
       invalidateDriveStatusCache(workspaceId);
     }
     return { bytesFreed, deletedCount };
@@ -936,6 +1193,7 @@ export async function deleteWorkspaceFile(
         .eq('id', row.id)
         .eq('workspace_id', workspaceId);
       resolvedUrlCache.delete(`${workspaceId}:${row.id}`);
+      void removeBlobFromDiskCache(workspaceId, row.id);
       invalidateDriveStatusCache(workspaceId);
       return {
         bytesFreed: typeof row.size_bytes === 'number' ? row.size_bytes : 0,

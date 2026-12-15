@@ -14,7 +14,7 @@ import {
   type LeaderboardStudent,
   type RankedStudent,
 } from '../../lib/behaviorLeaderboard';
-import { resolveAppFileUrl } from '../../lib/storageGateway';
+import { getCachedAppFileUrl, preloadAppFileUrls, resolveAppFileUrl } from '../../lib/storageGateway';
 import { ContextLink as Link } from '../navigation/ContextLink';
 
 interface OlympicPodiumStageProps {
@@ -114,22 +114,25 @@ function AnimatedStarCount({ triggerKey, value }: { triggerKey: string; value: n
 
 function PodiumPortraitAvatar({
   fallbackGradient,
+  preloadTick,
   sizePx,
   student,
   workspaceId,
 }: {
   fallbackGradient: string;
+  preloadTick: number;
   sizePx: number;
   student: LeaderboardStudent;
   workspaceId?: string | null;
 }) {
   const avatarFileId = getStudentAvatarFileId(student);
+  const syncUrl = getCachedAppFileUrl(workspaceId, avatarFileId);
   const [resolved, setResolved] = useState<{ fileId: string; url: string | null } | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    if (!workspaceId || !avatarFileId) return;
+    if (!workspaceId || !avatarFileId || getCachedAppFileUrl(workspaceId, avatarFileId)) return;
 
     void resolveAppFileUrl(workspaceId, avatarFileId).then((url) => {
       if (active) setResolved({ fileId: avatarFileId, url });
@@ -138,12 +141,11 @@ function PodiumPortraitAvatar({
     return () => {
       active = false;
     };
-  }, [avatarFileId, workspaceId]);
+  }, [avatarFileId, preloadTick, workspaceId]);
 
-  const imageUrl =
-    avatarFileId && resolved?.fileId === avatarFileId && resolved.url && resolved.url !== failedUrl
-      ? resolved.url
-      : null;
+  const candidateUrl =
+    syncUrl || (avatarFileId && resolved?.fileId === avatarFileId ? resolved.url : null);
+  const imageUrl = candidateUrl && candidateUrl !== failedUrl ? candidateUrl : null;
 
   const fullName = `${student.first_name} ${student.last_name}`.trim();
 
@@ -157,7 +159,8 @@ function PodiumPortraitAvatar({
           src={imageUrl}
           alt={fullName}
           className="h-full w-full object-cover object-top"
-          loading="lazy"
+          decoding="async"
+          loading="eager"
           onError={() => setFailedUrl(imageUrl)}
         />
       ) : (
@@ -240,9 +243,26 @@ export function OlympicPodiumStage({
   const [replayNonce, setReplayNonce] = useState(0);
   const [confettiBurstId, setConfettiBurstId] = useState(0);
   const [showConfetti, setShowConfetti] = useState(false);
+  const [preloadTick, setPreloadTick] = useState(0);
 
   const isCompact = variant === 'compact';
   const combinedAnimKey = `${animationKey}-r${replayNonce}`;
+  const topThreeAvatarKey = topThree.map((item) => getStudentAvatarFileId(item.student) || '').join('|');
+
+  useEffect(() => {
+    let active = true;
+    if (!workspaceId || !topThreeAvatarKey) return;
+    const ids = topThreeAvatarKey.split('|').filter(Boolean);
+    if (ids.length === 0) return;
+
+    void preloadAppFileUrls(workspaceId, ids).then(() => {
+      if (active) setPreloadTick((n) => n + 1);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [topThreeAvatarKey, workspaceId]);
 
   useEffect(() => {
     if (!autoCelebrate || prefersReducedMotion()) return;
@@ -449,6 +469,7 @@ export function OlympicPodiumStage({
                 <div className="relative flex flex-col items-center transition group-hover:scale-105">
                   <PodiumPortraitAvatar
                     fallbackGradient={fallbackGradient}
+                    preloadTick={preloadTick}
                     sizePx={avatarSizePx}
                     student={item.student}
                     workspaceId={workspaceId}

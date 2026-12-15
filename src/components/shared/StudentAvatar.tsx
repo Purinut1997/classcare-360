@@ -1,7 +1,7 @@
 import { type ChangeEvent, useEffect, useState } from 'react';
 import { Camera, Loader2 } from 'lucide-react';
 
-import { resolveAppFileUrl } from '../../lib/storageGateway';
+import { getCachedAppFileUrl, resolveAppFileUrl } from '../../lib/storageGateway';
 
 interface StudentAvatarProps {
   avatarFileId?: string | null;
@@ -34,24 +34,26 @@ export function StudentAvatar({
   size = 'md',
   workspaceId,
 }: StudentAvatarProps) {
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
+  const syncUrl = getCachedAppFileUrl(workspaceId, avatarFileId);
+  const [resolved, setResolved] = useState<{ fileId: string; url: string | null } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   useEffect(() => {
     let active = true;
-    if (!workspaceId || !avatarFileId) {
-      setResolvedUrl(null);
+    if (!workspaceId || !avatarFileId || getCachedAppFileUrl(workspaceId, avatarFileId)) {
       return;
     }
 
     void resolveAppFileUrl(workspaceId, avatarFileId).then((url) => {
-      if (active) setResolvedUrl(url);
+      if (active) setResolved({ fileId: avatarFileId, url });
     });
 
     return () => {
       active = false;
     };
   }, [avatarFileId, workspaceId]);
+
+  const resolvedUrl = syncUrl || (avatarFileId && resolved?.fileId === avatarFileId ? resolved.url : null);
 
   const initials = `${(firstName || '').slice(0, 1)}${(lastName || '').slice(0, 1)}`.trim() || 'นร';
 
