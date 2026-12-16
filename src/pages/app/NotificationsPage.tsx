@@ -16,7 +16,6 @@ import {
   Home,
   RefreshCw,
   Send,
-  Save,
   Settings2,
   ShieldAlert,
   Sparkles,
@@ -25,6 +24,7 @@ import {
 } from 'lucide-react';
 
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
+import { TelegramAutomationPanel } from '../../components/notifications/TelegramAutomationPanel';
 import { useLocation } from 'react-router-dom';
 import { NexusAuroraInline } from '../../components/system/NexusAuroraLoader';
 import { isDemoSession } from '../../lib/auth';
@@ -32,7 +32,14 @@ import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { getTeacherClassroomScope, type ScopedClassroom } from '../../lib/teacherClassrooms';
 import { getBangkokDate } from '../../lib/date';
 import { formatReportDate } from '../../lib/parentReportFormat';
-import { buildSchedulePeriods, loadScheduleSettings, makeScheduleCellKey, type DayName } from '../../lib/scheduleSettings';
+import { buildSchedulePeriods, loadScheduleSettings, makeScheduleCellKey, type DayName, type ScheduleSettings } from '../../lib/scheduleSettings';
+import {
+  defaultNotificationPreferences,
+  mergeNotificationPreferences,
+  type CalendarNoticeItem,
+  type ScheduleLessonSummary,
+  type TeacherNotificationPreferences,
+} from '../../lib/telegramAutomationPreferences';
 import type { AppSessionContext } from '../../types/core';
 import { AutomationCenterPage } from './AutomationCenterPage';
 
@@ -45,50 +52,12 @@ type NotificationFilter = 'all' | 'unread';
 type TelegramConnectionStatus = 'disconnected' | 'pending' | 'connected';
 type NotificationTab = 'tasks' | 'early-warning' | 'inbox' | 'activity' | 'settings';
 
-interface TeacherNotificationPreferences {
-  telegramEnabled: boolean;
-  reportClassroomIds: string[] | null;
-  morningDigest: { enabled: boolean; time: string; includeSchedule: boolean; includeCalendar: boolean; includeTasks: boolean };
-  attendance: { homeroomEnabled: boolean; subjectEnabled: boolean; homeroomClassroomIds: string[]; subjectClassroomIds: string[] };
-  calendar: { enabled: boolean; reminderTime: string };
-  afterSavings: boolean;
-  afterDailyBrief: boolean;
-  eveningDigest: { enabled: boolean; time: string };
-  summaryOnly: boolean;
-}
-
-interface NotificationClassroom extends ScopedClassroom {}
-
-const defaultNotificationPreferences: TeacherNotificationPreferences = {
-  telegramEnabled: false,
-  reportClassroomIds: null,
-  morningDigest: { enabled: false, time: '06:00', includeSchedule: true, includeCalendar: true, includeTasks: false },
-  attendance: { homeroomEnabled: false, subjectEnabled: false, homeroomClassroomIds: [], subjectClassroomIds: [] },
-  calendar: { enabled: false, reminderTime: '06:00' },
-  afterSavings: false,
-  afterDailyBrief: false,
-  eveningDigest: { enabled: false, time: '16:30' },
-  summaryOnly: true,
-};
+type NotificationClassroom = ScopedClassroom;
 
 function isMissingNotificationPreferencesTable(error: { code?: string; message?: string } | null | undefined) {
   return error?.code === '42P01'
     || error?.code === 'PGRST205'
     || /teacher_notification_preferences.*(not found|does not exist|schema cache)/i.test(error?.message || '');
-}
-
-function mergeNotificationPreferences(value: unknown): TeacherNotificationPreferences {
-  if (!value || typeof value !== 'object') return defaultNotificationPreferences;
-  const incoming = value as Partial<TeacherNotificationPreferences>;
-  return {
-    ...defaultNotificationPreferences,
-    ...incoming,
-    reportClassroomIds: Array.isArray(incoming.reportClassroomIds) ? incoming.reportClassroomIds.filter((id): id is string => typeof id === 'string') : null,
-    morningDigest: { ...defaultNotificationPreferences.morningDigest, ...(incoming.morningDigest || {}), enabled: incoming.morningDigest?.enabled === true || incoming.calendar?.enabled === true },
-    attendance: { ...defaultNotificationPreferences.attendance, ...(incoming.attendance || {}) },
-    calendar: { ...defaultNotificationPreferences.calendar, ...(incoming.calendar || {}) },
-    eveningDigest: { ...defaultNotificationPreferences.eveningDigest, ...(incoming.eveningDigest || {}) },
-  };
 }
 
 interface NotificationRow {
@@ -361,24 +330,24 @@ function getPrivacyClass(level: NotificationRow['privacy_level']) {
   return 'bg-cyan-50 text-cyan-700 ring-cyan-100';
 }
 
+function resolveTabFromUrl(search: string, initialTab?: NotificationTab): NotificationTab {
+  const params = new URLSearchParams(search);
+  const tab = params.get('tab');
+  const view = params.get('view');
+  if (tab === 'early-warning' || tab === 'automation' || view === 'automation') return 'early-warning';
+  if (tab === 'settings' || tab === 'activity' || tab === 'inbox' || tab === 'tasks') return tab;
+  return initialTab || 'tasks';
+}
+
 export function NotificationsPage({ initialTab, session }: NotificationsPageProps) {
   const location = useLocation();
   const demoMode = isDemoSession(session);
   const workspaceId = session.workspace?.id || '';
 
-  const resolveTabFromUrl = (search: string): NotificationTab => {
-    const params = new URLSearchParams(search);
-    const tab = params.get('tab');
-    const view = params.get('view');
-    if (tab === 'early-warning' || tab === 'automation' || view === 'automation') return 'early-warning';
-    if (tab === 'settings' || tab === 'activity' || tab === 'inbox' || tab === 'tasks') return tab;
-    return initialTab || 'tasks';
-  };
-
   // Tabs: งานค้าง | เด็กเสี่ยง & อนุมัติส่ง | ความเคลื่อนไหว | กล่องแจ้งเตือน | ตั้งค่ารายงาน
-  const [activeTab, setActiveTab] = useState<NotificationTab>(() => resolveTabFromUrl(location.search));
+  const [activeTab, setActiveTab] = useState<NotificationTab>(() => resolveTabFromUrl(location.search, initialTab));
   useEffect(() => {
-    setActiveTab(resolveTabFromUrl(location.search));
+    setActiveTab(resolveTabFromUrl(location.search, initialTab));
   }, [initialTab, location.search]);
   const [filter, setFilter] = useState<NotificationFilter>('all');
   const [isLoading, setIsLoading] = useState(Boolean(supabase && session.workspace));
@@ -399,6 +368,8 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
   const [telegramCode, setTelegramCode] = useState('');
   const [telegramBotUrl, setTelegramBotUrl] = useState<string | null>(null);
   const [telegramBusy, setTelegramBusy] = useState(false);
+  const [cloudScheduleSettings, setCloudScheduleSettings] = useState<ScheduleSettings | null>(null);
+  const [upcomingCalendarItems, setUpcomingCalendarItems] = useState<CalendarNoticeItem[]>([]);
 
   // Live Task States
   const [attendanceCheckedToday, setAttendanceCheckedToday] = useState<boolean>(true);
@@ -443,8 +414,103 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     return () => { isMounted = false; };
   }, [demoMode, session, workspaceId]);
 
+  useEffect(() => {
+    let active = true;
+    if (activeTab !== 'settings' || demoMode || !supabase || !workspaceId) return;
+    const todayStr = getBangkokDate();
+    const endDt = new Date(`${todayStr}T12:00:00+07:00`);
+    endDt.setUTCDate(endDt.getUTCDate() + 14);
+    const endDateStr = endDt.toISOString().slice(0, 10);
+
+    void Promise.all([
+      supabase.from('workspace_schedule_settings').select('settings').eq('workspace_id', workspaceId).maybeSingle(),
+      supabase
+        .from('school_calendar_days')
+        .select('calendar_date,title,day_type,metadata')
+        .eq('workspace_id', workspaceId)
+        .gte('calendar_date', todayStr)
+        .lte('calendar_date', endDateStr)
+        .order('calendar_date', { ascending: true }),
+    ]).then(([scheduleRes, calendarRes]) => {
+      if (!active) return;
+      if (!scheduleRes.error && scheduleRes.data?.settings && typeof scheduleRes.data.settings === 'object') {
+        const localFallback = loadScheduleSettings(session.workspace?.classroomName, workspaceId);
+        const cloud = scheduleRes.data.settings as Partial<ScheduleSettings>;
+        setCloudScheduleSettings({
+          ...localFallback,
+          ...cloud,
+          activeDays: Array.isArray(cloud.activeDays) && cloud.activeDays.length ? cloud.activeDays : localFallback.activeDays,
+          cells: cloud.cells && typeof cloud.cells === 'object' ? cloud.cells : localFallback.cells,
+        });
+      }
+      if (!calendarRes.error && Array.isArray(calendarRes.data)) {
+        setUpcomingCalendarItems(calendarRes.data as CalendarNoticeItem[]);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab, demoMode, session.workspace?.classroomName, workspaceId]);
+
+  const todayDateStr = useMemo(() => getBangkokDate(), []);
+  const todayLessonsForPreview = useMemo<ScheduleLessonSummary[]>(() => {
+    const schedule = cloudScheduleSettings || loadScheduleSettings(session.workspace?.classroomName, workspaceId);
+    const weekdayByIndex: Record<number, DayName> = {
+      0: 'อาทิตย์',
+      1: 'จันทร์',
+      2: 'อังคาร',
+      3: 'พุธ',
+      4: 'พฤหัสบดี',
+      5: 'ศุกร์',
+      6: 'เสาร์',
+    };
+    const weekday = weekdayByIndex[new Date(`${todayDateStr}T12:00:00+07:00`).getUTCDay()];
+    if (!schedule.activeDays.includes(weekday)) return [];
+    const periods = buildSchedulePeriods(schedule);
+    const teacherName = (session.profile.displayName || '').trim().toLowerCase();
+    return periods
+      .map((period) => ({ period, cell: schedule.cells[makeScheduleCellKey(weekday, period.index)] }))
+      .filter(({ cell }) => {
+        if (!cell?.subject) return false;
+        if (
+          preferences.reportClassroomIds !== null
+          && cell.classroom
+          && !reportClassrooms.some((room) => room.name === cell.classroom || room.name.split('/')[0] === cell.classroom)
+        ) {
+          return false;
+        }
+        if (preferences.classReminder.onlyMyTeacherName && teacherName) {
+          const cellTeacher = (cell.teacherName || '').trim().toLowerCase();
+          if (cellTeacher && !cellTeacher.includes(teacherName) && !teacherName.includes(cellTeacher)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .map(({ period, cell }) => ({
+        label: period.label,
+        start: period.start,
+        end: period.end,
+        subject: cell.subject,
+        subjectCode: cell.subjectCode,
+        classroom: cell.classroom,
+        teacherName: cell.teacherName,
+        substituteTeacherName: preferences.classReminder.includeSubstitute ? cell.substituteTeacherName : undefined,
+      }));
+  }, [
+    cloudScheduleSettings,
+    preferences.classReminder.includeSubstitute,
+    preferences.classReminder.onlyMyTeacherName,
+    preferences.reportClassroomIds,
+    reportClassrooms,
+    session.profile.displayName,
+    session.workspace?.classroomName,
+    todayDateStr,
+    workspaceId,
+  ]);
+
   async function savePreferences(nextPreferences = preferences) {
-    nextPreferences = { ...nextPreferences, calendar: { ...nextPreferences.calendar, enabled: nextPreferences.morningDigest.enabled && nextPreferences.calendar.enabled, reminderTime: nextPreferences.morningDigest.time } };
     setIsSavingPreferences(true);
     setNotice(null);
     if (demoMode || !supabase || !workspaceId) {
@@ -2074,53 +2140,24 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
               <p className="mt-1 text-xs text-slate-500">กิจกรรมปฏิทินส่วนกลางยังเป็นข้อมูลระดับโรงเรียน กดบันทึกการตั้งค่าด้านล่างเพื่อใช้กับรายงานอัตโนมัติ</p>
             </article>
 
-            <div className="grid gap-4 xl:grid-cols-2">
-              <article className="nexus-card p-5">
-                <div className="flex items-start gap-3">
-                  <span className="grid h-10 w-10 place-items-center rounded-2xl bg-amber-100 text-amber-700"><Clock3 size={20} /></span>
-                  <div className="flex-1"><h3 className="font-black text-slate-950">รายงานก่อนเริ่มวัน</h3><p className="mt-1 text-xs font-bold leading-5 text-slate-500">สรุปตารางสอน กิจกรรม และงานก่อนเริ่มวัน</p></div>
-                  <input aria-label="เปิดรายงานก่อนเริ่มวัน" checked={preferences.morningDigest.enabled} className="mt-1 h-5 w-5 accent-cyan-600" onChange={(event) => updatePreferences((current) => ({ ...current, morningDigest: { ...current.morningDigest, enabled: event.target.checked } }))} type="checkbox" />
-                </div>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  <label className="text-xs font-black text-slate-600">เวลาแจ้ง<input className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-900" onChange={(event) => updatePreferences((current) => ({ ...current, morningDigest: { ...current.morningDigest, time: event.target.value } }))} type="time" value={preferences.morningDigest.time} /></label>
-                  <div className="space-y-2 pt-1">{([['includeSchedule', 'ตารางสอนวันนี้'], ['includeCalendar', 'กิจกรรมวันนี้'], ['includeTasks', 'งานที่ต้องติดตาม']] as const).map(([key, label]) => <label className="flex items-center gap-2 text-xs font-bold text-slate-700" key={key}><input checked={preferences.morningDigest[key]} className="h-4 w-4 accent-cyan-600" onChange={(event) => updatePreferences((current) => ({ ...current, morningDigest: { ...current.morningDigest, [key]: event.target.checked } }))} type="checkbox" />{label}</label>)}</div>
-                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 sm:col-start-2"><input checked={preferences.calendar.enabled} className="h-4 w-4 accent-cyan-600" onChange={(event) => updatePreferences((current) => ({ ...current, calendar: { ...current.calendar, enabled: event.target.checked } }))} type="checkbox" />เตือนกิจกรรมวันพรุ่งนี้</label>
-                  <p className="text-xs text-slate-500 sm:col-span-2">รวมข้อมูลที่เลือกเป็นรายงานเดียว ใช้เวลาแจ้งเดียวกัน</p>
-                </div>
-              </article>
-
-              <article className="nexus-card p-5">
-                <div className="flex items-start gap-3"><span className="grid h-10 w-10 place-items-center rounded-2xl bg-teal-100 text-teal-700"><CalendarCheck size={20} /></span><div><h3 className="font-black text-slate-950">หลังบันทึกเวลาเรียน</h3><p className="mt-1 text-xs font-bold leading-5 text-slate-500">แยกรายงานตามบทบาท ไม่รวมเช็คชื่อประจำชั้นกับรายคาบ</p></div></div>
-                <div className="mt-4 space-y-3">
-                  <label className="flex items-start gap-3 rounded-2xl border border-sky-100 bg-sky-50/60 p-3"><input checked={preferences.attendance.homeroomEnabled} className="mt-0.5 h-4 w-4 accent-sky-600" onChange={(event) => updatePreferences((current) => ({ ...current, attendance: { ...current.attendance, homeroomEnabled: event.target.checked } }))} type="checkbox" /><span className="flex-1"><span className="block text-sm font-black text-slate-900">เช็คชื่อครูประจำชั้น</span><span className="block text-xs font-bold text-slate-500">รายงานของห้องที่คุณเป็นครูประจำชั้น{preferenceClassroomScope.homeroomClassrooms.length ? `: ${preferenceClassroomScope.homeroomClassrooms.map((room) => room.name).join(', ')}` : ' (ยังไม่มีห้องที่กำหนด)'}</span></span></label>
-                  <label className="flex items-start gap-3 rounded-2xl border border-violet-100 bg-violet-50/50 p-3"><input checked={preferences.attendance.subjectEnabled} className="mt-0.5 h-4 w-4 accent-violet-600" onChange={(event) => updatePreferences((current) => ({ ...current, attendance: { ...current.attendance, subjectEnabled: event.target.checked } }))} type="checkbox" /><span className="flex-1"><span className="block text-sm font-black text-slate-900">เช็คชื่อครูประจำวิชา (แยกตามคาบ)</span><span className="block text-xs font-bold text-slate-500">ยึดวิชา ห้อง และคาบตามตารางสอน{preferenceClassroomScope.teachingClassrooms.length ? `: ${preferenceClassroomScope.teachingClassrooms.map((room) => room.name).join(', ')}` : ''}</span></span></label>
-                </div>
-              </article>
-
-
-
-              <article className="nexus-card p-5">
-                <div className="flex items-start gap-3"><span className="grid h-10 w-10 place-items-center rounded-2xl bg-emerald-100 text-emerald-700"><CheckCircle2 size={20} /></span><div><h3 className="font-black text-slate-950">หลังบันทึกและสรุปวัน</h3><p className="mt-1 text-xs font-bold text-slate-500">เลือกเหตุการณ์ที่ต้องการรับสรุป</p></div></div>
-                <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                  <div className="flex flex-col items-start gap-3 rounded-xl bg-emerald-50/70 p-3 sm:flex-row sm:items-center sm:justify-between">
-                    <span className="text-xs font-bold leading-5 text-slate-700">ส่งสรุปยอดออมวันนี้ครั้งเดียว ลดข้อความซ้ำจากการบันทึกหลายคน</span>
-                    <button className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 text-xs font-black text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50" disabled={telegramBusy || telegramStatus !== 'connected' || !preferences.telegramEnabled} onClick={() => void sendTodaySavingsSummary()} type="button"><Banknote size={15} />แจ้งเตือนการออมวันนี้</button>
-                  </div>
-                  <label className="flex items-center gap-2 rounded-xl bg-cyan-50/70 p-3 text-xs font-bold text-slate-700"><input checked={preferences.afterDailyBrief} className="h-4 w-4 accent-cyan-600" onChange={(event) => updatePreferences((current) => ({ ...current, afterDailyBrief: event.target.checked }))} type="checkbox" />หลังบันทึกสรุปประจำวัน</label>
-                  <label className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50/70 p-3 text-xs font-bold text-slate-700 sm:col-span-2"><input checked={preferences.eveningDigest.enabled} className="h-4 w-4 accent-amber-600" onChange={(event) => updatePreferences((current) => ({ ...current, eveningDigest: { ...current.eveningDigest, enabled: event.target.checked } }))} type="checkbox" />สรุปงานช่วงท้ายวัน เวลา<input aria-label="เวลาสรุปช่วงท้ายวัน" className="h-9 rounded-lg border border-slate-200 bg-white px-2 font-bold" onChange={(event) => updatePreferences((current) => ({ ...current, eveningDigest: { ...current.eveningDigest, time: event.target.value } }))} type="time" value={preferences.eveningDigest.time} /></label>
-                </div>
-              </article>
-            </div>
-
-            <div className="nexus-card flex flex-col gap-4 border border-amber-200 bg-amber-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <label className="flex items-start gap-3 text-xs font-bold text-amber-900"><ShieldAlert className="mt-0.5 shrink-0 text-amber-700" size={19} /><span><span className="block text-sm font-black text-amber-950">ความเป็นส่วนตัว</span><span className="mt-1 flex items-center gap-2"><input checked={preferences.summaryOnly} className="h-4 w-4 accent-amber-700" onChange={(event) => updatePreferences((current) => ({ ...current, summaryOnly: event.target.checked }))} type="checkbox" />ส่งเฉพาะจำนวนและสรุป ไม่ส่งชื่อนักเรียนผ่าน Telegram</span></span></label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-black text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50" disabled={telegramBusy || telegramStatus !== 'connected' || !preferences.telegramEnabled} onClick={() => void sendTodayActualReport()} type="button"><Activity size={16} />ส่งรายงานข้อมูลจริงวันนี้</button>
-                <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-cyan-200 bg-white px-4 text-sm font-black text-cyan-900 transition-colors hover:bg-cyan-50 disabled:cursor-not-allowed disabled:opacity-50" disabled={telegramBusy || telegramStatus !== 'connected' || !preferences.telegramEnabled} onClick={() => void sendTodayReportTest()} type="button"><Send size={16} />ทดสอบรายงานวันนี้</button>
-                <button className="blue-action inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-black disabled:opacity-60" disabled={isSavingPreferences} onClick={() => void savePreferences()} type="button"><Save size={17} />{isSavingPreferences ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า'}</button>
-              </div>
-            </div>
-            <p className="rounded-2xl border border-slate-200 bg-white p-3 text-xs font-bold leading-5 text-slate-600">ค่าตั้งค่าแยกตามบัญชีครูและโรงเรียนที่เลือก การส่งตามเวลาเริ่มทำงานเมื่อระบบตั้งเวลาส่งของโรงเรียนถูกเปิดใช้งาน</p>
+            <TelegramAutomationPanel
+              homeroomClassroomNames={preferenceClassroomScope.homeroomClassrooms.map((room) => room.name)}
+              isSaving={isSavingPreferences}
+              onSave={() => savePreferences()}
+              onSendPreviewMessage={(title, body) => sendPersonalReport('daily_report_test', title, body)}
+              onSendTodayActualReport={sendTodayActualReport}
+              onSendTodayReportTest={sendTodayReportTest}
+              onSendTodaySavingsSummary={sendTodaySavingsSummary}
+              onUpdate={updatePreferences}
+              preferences={preferences}
+              schoolName={session.workspace?.schoolName || session.workspace?.name || 'ClassCare 360'}
+              teachingClassroomNames={preferenceClassroomScope.teachingClassrooms.map((room) => room.name)}
+              telegramBusy={telegramBusy}
+              telegramConnected={telegramStatus === 'connected'}
+              todayDateStr={todayDateStr}
+              todayLessons={todayLessonsForPreview}
+              upcomingCalendarItems={upcomingCalendarItems}
+            />
           </section>
         </section>
       ) : null}

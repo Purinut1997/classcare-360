@@ -2,18 +2,19 @@ name: Scheduled 24/7 Early Warning & Daily Digest Cron
 
 on:
   schedule:
-    # 06:00 Asia/Bangkok (23:00 UTC previous day) — Morning Digest & Early Warning scan
-    - cron: '0 23 * * *'
-    # 16:30 Asia/Bangkok (09:30 UTC) — Evening Digest & Early Warning scan
-    - cron: '30 9 * * *'
+    # 05:00–06:45 Asia/Bangkok (22:00–23:45 UTC previous day)
+    - cron: '*/15 22-23 * * *'
+    # 07:00–21:45 Asia/Bangkok (00:00–14:45 UTC)
+    - cron: '*/15 0-14 * * *'
   workflow_dispatch:
     inputs:
       job:
         description: 'Automation cron job to execute'
         required: true
-        default: 'all'
+        default: 'tick'
         type: choice
         options:
+          - tick
           - all
           - early_warning
           - morning_digest
@@ -28,18 +29,26 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Determine scheduled job type
+      - name: Determine scheduled job mode
         id: resolve_job
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "0 23 * * *" ]; then
-            echo "job=morning_digest" >> "$GITHUB_OUTPUT"
+            echo "run_early_warning=false" >> "$GITHUB_OUTPUT"
+            if [ "${{ inputs.job }}" = "all" ] || [ "${{ inputs.job }}" = "morning_digest" ] || [ "${{ inputs.job }}" = "evening_digest" ] || [ "${{ inputs.job }}" = "early_warning" ]; then
+              echo "run_early_warning=true" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "job=evening_digest" >> "$GITHUB_OUTPUT"
+            echo "job=tick" >> "$GITHUB_OUTPUT"
+            utc_hhmm="$((10#$(date -u +%H%M)))"
+            if { [ "$utc_hhmm" -ge 2300 ] && [ "$utc_hhmm" -le 2314 ]; } || { [ "$utc_hhmm" -ge 930 ] && [ "$utc_hhmm" -le 944 ]; }; then
+              echo "run_early_warning=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run_early_warning=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
-      - name: Run early warning & digest cron
+      - name: Run early warning & Telegram scheduler cron
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
@@ -49,14 +58,15 @@ jobs:
           : "${CRON_SECRET:?Add the CRON_SECRET repository secret}"
 
           endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/scheduled-automation-cron"
-          # First evaluate early warning rules across all active workspaces
-          curl --fail-with-body -sS -X POST "$endpoint" \
-            -H "Content-Type: application/json" \
-            -H "x-cron-secret: ${CRON_SECRET}" \
-            -d '{"job":"early_warning"}'
-          echo ""
 
-          # Next run selected digest (or both on manual 'all')
+          if [ "${{ steps.resolve_job.outputs.run_early_warning }}" = "true" ]; then
+            curl --fail-with-body -sS -X POST "$endpoint" \
+              -H "Content-Type: application/json" \
+              -H "x-cron-secret: ${CRON_SECRET}" \
+              -d '{"job":"early_warning"}'
+            echo ""
+          fi
+
           selected_job="${{ steps.resolve_job.outputs.job }}"
           if [ "$selected_job" != "early_warning" ]; then
             curl --fail-with-body -sS -X POST "$endpoint" \
