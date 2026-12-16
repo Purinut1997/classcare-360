@@ -25,6 +25,7 @@ import {
   buildMorningDigestMessage,
   buildWeeklyLeaderboardMessage,
   formatWeekdayShortList,
+  groupConsecutiveCalendarItems,
   type CalendarNoticeItem,
   type CustomTelegramReminder,
   type ScheduleLessonSummary,
@@ -127,6 +128,11 @@ export function TelegramAutomationPanel({
       { calendar_date: plus3, day_type: 'holiday', title: 'วันหยุดพิเศษ (ตัวอย่าง)' },
     ];
   }, [todayDateStr, upcomingCalendarItems]);
+
+  const groupedUpcomingCalendarCount = useMemo(
+    () => groupConsecutiveCalendarItems(upcomingCalendarItems).length,
+    [upcomingCalendarItems],
+  );
 
   const previewText = useMemo(() => {
     const design = preferences.messageDesign;
@@ -619,7 +625,7 @@ export function TelegramAutomationPanel({
 
           <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
             <span className="text-[11px] font-semibold text-slate-500">
-              กิจกรรม 14 วันข้างหน้า: {upcomingCalendarItems.length} รายการ
+              กิจกรรม 14 วันข้างหน้า: {groupedUpcomingCalendarCount} กิจกรรม
             </span>
             <button
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-50 px-3 text-xs font-black text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100 disabled:opacity-50"

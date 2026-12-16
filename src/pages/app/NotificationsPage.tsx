@@ -35,6 +35,11 @@ import { formatReportDate } from '../../lib/parentReportFormat';
 import { buildSchedulePeriods, loadScheduleSettings, makeScheduleCellKey, type DayName, type ScheduleSettings } from '../../lib/scheduleSettings';
 import {
   defaultNotificationPreferences,
+  diffDaysIso,
+  formatShortThaiDate,
+  formatThaiDayRange,
+  getCalendarTypeLabel,
+  groupConsecutiveCalendarItems,
   mergeNotificationPreferences,
   type CalendarNoticeItem,
   type ScheduleLessonSummary,
@@ -496,7 +501,12 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
         subjectCode: cell.subjectCode,
         classroom: cell.classroom,
         teacherName: cell.teacherName,
-        substituteTeacherName: preferences.classReminder.includeSubstitute ? cell.substituteTeacherName : undefined,
+        substituteTeacherName:
+          preferences.classReminder.includeSubstitute
+          && cell.substituteTeacherName?.trim()
+          && (!cell.substituteDate || cell.substituteDate === todayDateStr)
+            ? cell.substituteTeacherName.trim()
+            : undefined,
       }));
   }, [
     cloudScheduleSettings,
@@ -814,71 +824,103 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
       setNotice('กรุณาเชื่อม Telegram และเปิดรับรายงานก่อน');
       return;
     }
-    if (reportClassrooms.length === 0) { setNotice('กรุณาเลือกห้องเรียนที่ต้องการรับรายงานก่อน'); return; }
+    if (reportClassrooms.length === 0) {
+      setNotice('กรุณาเลือกห้องเรียนที่ต้องการรับรายงานก่อน');
+      return;
+    }
     const today = getBangkokDate();
-    const sections: string[] = [session.workspace?.schoolName || 'รายงานชั้นเรียน', `ห้องเรียนที่รายงาน: ${reportClassrooms.map((room) => room.name).join(', ')}`, `ประจำวันที่ ${formatReportDate(today)}`, 'สรุปข้อมูลประจำวัน', '', 'เรียน ผู้ปกครองนักเรียน'];
+    const design = preferences.messageDesign;
+    const ico = (emoji: string, fallback = '•') => (design.showEmoji ? emoji : fallback);
     const rooms = reportClassrooms;
     const roomNameById = new Map(rooms.map((room) => [room.id, room.name]));
-    const money = (value: number) => new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(value);
+    const money = (value: number) => new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(value);
+    const lines: string[] = [];
 
     setTelegramBusy(true);
     setNotice(null);
     try {
-      const scheduleSelected = preferences.morningDigest.includeSchedule;
-      const calendarSelected = preferences.morningDigest.includeCalendar;
-      if (scheduleSelected) {
-        const schedule = loadScheduleSettings(session.workspace?.classroomName, workspaceId);
-        const weekdayByIndex: Record<number, DayName> = { 0: 'อาทิตย์', 1: 'จันทร์', 2: 'อังคาร', 3: 'พุธ', 4: 'พฤหัสบดี', 5: 'ศุกร์', 6: 'เสาร์' };
-        const weekday = weekdayByIndex[new Date(`${today}T12:00:00+07:00`).getUTCDay()];
-        const periods = buildSchedulePeriods(schedule);
-        const scheduledLessons = schedule.activeDays.includes(weekday)
-          ? periods.map((period) => ({ ...period, cell: schedule.cells[makeScheduleCellKey(weekday, period.index)] })).filter((period) => period.cell?.subject && (preferences.reportClassroomIds === null || rooms.some((room) => room.name === period.cell.classroom || room.name.split('/')[0] === period.cell.classroom)))
-          : [];
-        sections.push('\n1. ตารางเรียนประจำวัน');
-        sections.push(scheduledLessons.length
-          ? scheduledLessons.map((lesson) => `• ${lesson.label} ${lesson.start}-${lesson.end} · ${lesson.cell.classroom || 'ไม่ระบุห้อง'} · ${lesson.cell.subject}`).join('\n')
-          : schedule.activeDays.includes(weekday) ? 'ไม่พบคาบสอนที่บันทึกไว้ในตารางวันนี้' : 'วันนี้ไม่มีสอนตามวันที่กำหนดในตาราง');
+      if (preferences.morningDigest.includeSchedule) {
+        if (todayLessonsForPreview.length > 0) {
+          lines.push(`${ico('📚')} ตารางสอนวันนี้ (${todayLessonsForPreview.length} คาบ):`);
+          const maxLessons = design.density === 'compact' ? 5 : 10;
+          todayLessonsForPreview.slice(0, maxLessons).forEach((lesson) => {
+            lines.push(`  · ${lesson.start} ${lesson.subject} (${lesson.classroom || '-'})`);
+          });
+          if (todayLessonsForPreview.length > maxLessons) {
+            lines.push(`  · และอีก ${todayLessonsForPreview.length - maxLessons} คาบ`);
+          }
+        } else {
+          lines.push(`${ico('📚')} ตารางสอนวันนี้: ไม่มีคาบสอน`);
+        }
       }
 
-      if (calendarSelected) {
-        const { data, error } = await supabase.from('school_calendar_days').select('title,day_type').eq('workspace_id', workspaceId).eq('calendar_date', today).order('title');
-        if (error) throw new Error(`อ่านปฏิทินวันนี้ไม่สำเร็จ: ${error.message}`);
-        sections.push('\n2. กิจกรรมและปฏิทิน');
-        sections.push(data?.length ? data.map((item) => `• ${item.title}`).join('\n') : 'วันนี้ไม่มีรายการในปฏิทินโรงเรียน');
+      if (preferences.morningDigest.includeCalendar || preferences.calendar.enabled) {
+        const maxAdvDays = Math.max(14, ...(preferences.calendar.advanceDays.length ? preferences.calendar.advanceDays : [1]));
+        const endDate = new Date(`${today}T12:00:00+07:00`);
+        endDate.setUTCDate(endDate.getUTCDate() + maxAdvDays);
+        const { data: calRows, error: calError } = await supabase
+          .from('school_calendar_days')
+          .select('calendar_date,title,day_type,metadata')
+          .eq('workspace_id', workspaceId)
+          .gte('calendar_date', today)
+          .lte('calendar_date', endDate.toISOString().slice(0, 10))
+          .order('calendar_date', { ascending: true });
+        if (calError) throw new Error(`อ่านปฏิทินไม่สำเร็จ: ${calError.message}`);
+        const grouped = groupConsecutiveCalendarItems((calRows || []) as CalendarNoticeItem[]);
+        const todayEvs = grouped.filter((g) => today >= g.startDate && today <= g.endDate);
+        lines.push(`${ico('📅')} ปฏิทินวันนี้: ${todayEvs.length ? todayEvs.map((e) => e.title).join(', ') : 'เรียนตามปกติ'}`);
+
+        if (preferences.calendar.enabled && preferences.calendar.advanceDays.length > 0) {
+          const advSet = new Set(preferences.calendar.advanceDays);
+          const upcomingEvs = grouped
+            .map((item) => ({ item, diff: diffDaysIso(item.startDate, today) }))
+            .filter(({ diff }) => diff > 0 && advSet.has(diff))
+            .sort((a, b) => a.diff - b.diff);
+          upcomingEvs.forEach(({ item, diff }) => {
+            const when = diff === 1 ? 'พรุ่งนี้' : `อีก ${diff} วัน`;
+            lines.push(`  · ${when} (${formatThaiDayRange(item.startDate, item.endDate)}): ${item.title} [${getCalendarTypeLabel(item.dayType)}]`);
+          });
+        }
       }
 
-      if (preferences.calendar.enabled) {
-        const tomorrowDate = new Date(`${today}T12:00:00+07:00`);
-        tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
-        const tomorrow = tomorrowDate.toISOString().slice(0, 10);
-        const { data, error } = await supabase.from('school_calendar_days').select('title').eq('workspace_id', workspaceId).eq('calendar_date', tomorrow).order('title');
-        if (error) throw new Error(`อ่านปฏิทินวันพรุ่งนี้ไม่สำเร็จ: ${error.message}`);
-        sections.push(`\n2. กิจกรรมวันพรุ่งนี้ (${formatReportDate(tomorrow)})`);
-        sections.push(data?.length ? data.map((item) => `• ${item.title}`).join('\n') : 'ไม่มีรายการกิจกรรมวันพรุ่งนี้');
-      }
-
-      const attendanceScopes: Array<{ enabled: boolean; label: string; ids: string[]; subject: boolean }> = [
-        { enabled: preferences.attendance.homeroomEnabled, label: 'เช็คชื่อครูประจำชั้น', ids: (preferences.attendance.homeroomClassroomIds.length ? preferenceClassroomScope.homeroomClassrooms.filter((room) => preferences.attendance.homeroomClassroomIds.includes(room.id)) : preferenceClassroomScope.homeroomClassrooms).map((room) => room.id), subject: false },
-        { enabled: preferences.attendance.subjectEnabled, label: 'เช็คชื่อครูประจำวิชา (แยกตามคาบ)', ids: (preferences.attendance.subjectClassroomIds.length ? preferenceClassroomScope.teachingClassrooms.filter((room) => preferences.attendance.subjectClassroomIds.includes(room.id)) : preferenceClassroomScope.teachingClassrooms).map((room) => room.id), subject: true },
+      const attendanceScopes: Array<{ enabled: boolean; ids: string[]; subject: boolean }> = [
+        {
+          enabled: preferences.attendance.homeroomEnabled,
+          ids: (preferences.attendance.homeroomClassroomIds.length
+            ? preferenceClassroomScope.homeroomClassrooms.filter((room) => preferences.attendance.homeroomClassroomIds.includes(room.id))
+            : preferenceClassroomScope.homeroomClassrooms
+          ).map((room) => room.id),
+          subject: false,
+        },
+        {
+          enabled: preferences.attendance.subjectEnabled,
+          ids: (preferences.attendance.subjectClassroomIds.length
+            ? preferenceClassroomScope.teachingClassrooms.filter((room) => preferences.attendance.subjectClassroomIds.includes(room.id))
+            : preferenceClassroomScope.teachingClassrooms
+          ).map((room) => room.id),
+          subject: true,
+        },
       ];
       const enabledScopes = attendanceScopes.filter((scope) => scope.enabled);
       if (enabledScopes.length) {
         const allowedClassroomIds = [...new Set(enabledScopes.flatMap((scope) => scope.ids))].filter((id) => rooms.some((room) => room.id === id));
-        sections.push('\n3. ผลการมาเรียน');
-        if (!allowedClassroomIds.length) {
-          sections.push('ยังไม่มีห้องเรียนที่บัญชีนี้ได้รับสิทธิ์สำหรับรายงาน');
-        } else {
-          const { data: sessions, error: sessionError } = await supabase.from('attendance_sessions')
+        if (allowedClassroomIds.length > 0) {
+          const { data: sessions, error: sessionError } = await supabase
+            .from('attendance_sessions')
             .select('id,classroom_id,period_label,subject_name')
-            .eq('workspace_id', workspaceId).eq('attendance_date', today).in('classroom_id', allowedClassroomIds)
+            .eq('workspace_id', workspaceId)
+            .eq('attendance_date', today)
+            .in('classroom_id', allowedClassroomIds)
             .neq('status', 'archived');
-          if (sessionError) throw new Error(`อ่านผลเช็คชื่อวันนี้ไม่สำเร็จ: ${sessionError.message}`);
-          const relevantSessions = (sessions || []).filter((row) => enabledScopes.some((scope) => rooms.some((room) => room.id === row.classroom_id) && scope.ids.includes(row.classroom_id) && (scope.subject ? Boolean(row.subject_name) : !row.subject_name)));
+          if (sessionError) throw new Error(`อ่านผลเช็กชื่อวันนี้ไม่สำเร็จ: ${sessionError.message}`);
+          const relevantSessions = (sessions || []).filter((row) =>
+            enabledScopes.some((scope) => scope.ids.includes(row.classroom_id) && (scope.subject ? Boolean(row.subject_name) : !row.subject_name)),
+          );
           const sessionIds = relevantSessions.map((row) => row.id as string);
           const { data: records, error: recordsError } = sessionIds.length
             ? await supabase.from('attendance_records').select('session_id,student_id,status').eq('workspace_id', workspaceId).in('session_id', sessionIds)
             : { data: [], error: null };
-          if (recordsError) throw new Error(`อ่านรายละเอียดเช็คชื่อวันนี้ไม่สำเร็จ: ${recordsError.message}`);
+          if (recordsError) throw new Error(`อ่านรายละเอียดเช็กชื่อวันนี้ไม่สำเร็จ: ${recordsError.message}`);
           const countsBySession = new Map<string, Record<string, number>>();
           for (const record of records || []) {
             const counts = countsBySession.get(record.session_id) || {};
@@ -886,77 +928,102 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
             countsBySession.set(record.session_id, counts);
           }
           const studentNames = new Map<string, string>();
-          if (!preferences.summaryOnly && (records || []).length) {
+          if (!preferences.summaryOnly && (records || []).length > 0) {
             const studentIds = [...new Set((records || []).map((record) => record.student_id as string))];
-            const { data: students, error: studentsError } = await supabase.from('students').select('id,first_name,last_name').eq('workspace_id', workspaceId).in('id', studentIds);
-            if (studentsError) throw new Error(`อ่านรายชื่อนักเรียนสำหรับรายงานไม่สำเร็จ: ${studentsError.message}`);
+            const { data: students } = await supabase.from('students').select('id,first_name,last_name').eq('workspace_id', workspaceId).in('id', studentIds);
             for (const student of students || []) studentNames.set(student.id, `${student.first_name || ''} ${student.last_name || ''}`.trim());
           }
           const recordedSessions = relevantSessions.filter((row) => countsBySession.has(row.id));
-          sections.push(recordedSessions.length ? recordedSessions.map((row) => {
-            const counts = countsBySession.get(row.id) || {};
-            const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-            const bits = [`มา ${counts.present || 0}`, `สาย ${counts.late || 0}`, `ขาด ${counts.absent || 0}`, `ลา ${counts.leave || 0}`, `ป่วย ${counts.sick || 0}`];
-            const followUpNames = !preferences.summaryOnly ? (records || []).filter((record) => record.session_id === row.id && ['present', 'absent', 'late', 'leave', 'sick'].includes(record.status)).map((record) => `${({ present: 'มาเรียน', absent: 'ขาดเรียน', late: 'มาสาย', leave: 'ลา', sick: 'ลาป่วย' } as Record<string, string>)[record.status]}: ${studentNames.get(record.student_id) || 'ไม่ระบุชื่อ'}`).filter(Boolean) : [];
-            return `• ${roomNameById.get(row.classroom_id) || 'ห้องเรียน'} · ${row.subject_name ? `${row.subject_name} · ` : ''}${row.period_label}: ${total} คน (${bits.join(' · ')})${followUpNames.length ? `\n${followUpNames.map((name, index) => `  ${index + 1}. ${name}`).join('\n')}` : ''}`;
-          }).join('\n') : 'ยังไม่มีผลเช็คชื่อที่บันทึกไว้ในห้องที่เลือกสำหรับวันนี้');
-        }
-      }
-
-      if (preferences.morningDigest.includeTasks) {
-        const allowedStudentIds = rooms.length
-          ? await supabase.from('students').select('id').eq('workspace_id', workspaceId).in('classroom_id', rooms.map((room) => room.id))
-          : { data: [], error: null };
-        if (allowedStudentIds.error) throw new Error(`อ่านรายชื่อนักเรียนสำหรับงานติดตามไม่สำเร็จ: ${allowedStudentIds.error.message}`);
-        const studentIds = (allowedStudentIds.data || []).map((student) => student.id as string);
-        const [casesResult, warningsResult, visitsResult] = studentIds.length ? await Promise.all([
-          supabase.from('student_care_cases').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId).in('student_id', studentIds).in('status', ['open', 'monitoring']),
-          supabase.from('early_warning_signals').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId).in('student_id', studentIds).eq('status', 'open'),
-          supabase.from('student_home_visits').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId).in('student_id', studentIds).in('status', ['draft', 'ready']),
-        ]) : [{ count: 0, error: null }, { count: 0, error: null }, { count: 0, error: null }];
-        const taskError = casesResult.error || warningsResult.error || visitsResult.error;
-        if (taskError) throw new Error(`อ่านงานที่ต้องติดตามไม่สำเร็จ: ${taskError.message}`);
-        sections.push('\n4. งานที่ต้องติดตาม');
-        sections.push(`มี ${casesResult.count || 0} เคสดูแล, ${warningsResult.count || 0} สัญญาณเตือน และ ${visitsResult.count || 0} งานเยี่ยมบ้านที่ยังเปิดอยู่ในห้องที่คุณเข้าถึงได้`);
-      }
-
-      if (preferences.afterDailyBrief) {
-        const { data, error } = await supabase.from('daily_school_briefs').select('title,summary,status').eq('workspace_id', workspaceId).eq('created_by', session.profile.id).eq('brief_date', today).in('classroom_id', rooms.map((room) => room.id)).order('created_at', { ascending: false });
-        if (error) throw new Error(`อ่านสรุปประจำวันไม่สำเร็จ: ${error.message}`);
-        sections.push('\n5. บันทึกสรุปประจำวัน');
-        sections.push(data?.length ? data.map((brief) => `• ${brief.title} — ${brief.summary || 'ไม่มีรายละเอียด'} (${brief.status})`).join('\n') : 'วันนี้ยังไม่มีบันทึกสรุปประจำวัน');
-      }
-
-      const classroomIds = rooms.map((room) => room.id);
-      if (classroomIds.length) {
-        const { data: studentRows, error: studentError } = await supabase.from('students').select('id,first_name,last_name').eq('workspace_id', workspaceId).in('classroom_id', classroomIds);
-        if (studentError) throw new Error(`อ่านจำนวนนักเรียนไม่สำเร็จ: ${studentError.message}`);
-        const studentIds = (studentRows || []).map((student) => student.id as string);
-        if (studentIds.length) {
-          const { data: transactions, error: savingsError } = await supabase.from('savings_transactions').select('student_id,transaction_type,amount').eq('workspace_id', workspaceId).eq('transaction_date', today).in('student_id', studentIds);
-          if (savingsError) throw new Error(`อ่านรายการออมวันนี้ไม่สำเร็จ: ${savingsError.message}`);
-          const deposits = (transactions || []).filter((row) => row.transaction_type === 'deposit');
-          const withdrawals = (transactions || []).filter((row) => row.transaction_type === 'withdrawal');
-          const depositTotal = deposits.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-          const withdrawalTotal = withdrawals.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-          sections.push('\n6. สรุปเงินออมประจำวัน');
-          sections.push(`ออม ${new Set(deposits.map((row) => row.student_id)).size} คน · ฝาก ${money(depositTotal)} บาท (${deposits.length} รายการ) · ถอน ${money(withdrawalTotal)} บาท (${withdrawals.length} รายการ)`);
-          if (!preferences.summaryOnly) {
-            const participants = (studentRows || []).filter((student) => (transactions || []).some((row) => row.student_id === student.id));
-            sections.push(...participants.map((student, index) => {
-              const saved = deposits.filter((row) => row.student_id === student.id).reduce((sum, row) => sum + Number(row.amount || 0), 0);
-              const withdrawn = withdrawals.filter((row) => row.student_id === student.id).reduce((sum, row) => sum + Number(row.amount || 0), 0);
-              return `${index + 1}. ${student.first_name} ${student.last_name} — ฝาก ${money(saved)} บาท / ถอน ${money(withdrawn)} บาท`;
-            }));
+          if (recordedSessions.length > 0) {
+            lines.push(`${ico('✅')} เช็กชื่อวันนี้ (${recordedSessions.length} รอบ):`);
+            recordedSessions.forEach((row) => {
+              const counts = countsBySession.get(row.id) || {};
+              const bits = [`มา ${counts.present || 0}`, `สาย ${counts.late || 0}`, `ขาด ${counts.absent || 0}`, `ลา ${counts.leave || 0}`, `ป่วย ${counts.sick || 0}`];
+              lines.push(`  · ${roomNameById.get(row.classroom_id) || 'ห้องเรียน'}${row.subject_name ? ` (${row.subject_name})` : ''}: ${bits.join(' · ')}`);
+              if (!preferences.summaryOnly) {
+                const followUps = (records || [])
+                  .filter((rec) => rec.session_id === row.id && ['absent', 'late', 'leave', 'sick'].includes(rec.status))
+                  .map((rec) => `${({ absent: 'ขาด', late: 'สาย', leave: 'ลา', sick: 'ป่วย' } as Record<string, string>)[rec.status]}: ${studentNames.get(rec.student_id) || 'นักเรียน'}`);
+                if (followUps.length > 0) {
+                  lines.push(`    (${followUps.slice(0, 6).join(', ')}${followUps.length > 6 ? ' …' : ''})`);
+                }
+              }
+            });
+          } else {
+            lines.push(`${ico('✅')} เช็กชื่อวันนี้: ยังไม่มีบันทึก`);
           }
         }
       }
 
-      sections.push('', 'จึงเรียนมาเพื่อทราบ', 'ครูผู้บันทึกข้อมูล');
-      let sectionNumber = 0;
-      const reportBody = sections.map((section) => section.replace(/^\n\d+\. /, () => `\n${++sectionNumber}. `)).join('\n');
-      const safeBody = reportBody.length > 3800 ? `${reportBody.slice(0, 3760)}\n… (ตัดส่วนที่เหลือเพื่อให้ Telegram รับข้อความได้)` : reportBody;
-      await sendPersonalReport('daily_report_today', 'รายงานประจำวัน', safeBody);
+      const classroomIds = rooms.map((room) => room.id);
+      const { data: studentRows, error: studentError } = await supabase
+        .from('students')
+        .select('id,first_name,last_name')
+        .eq('workspace_id', workspaceId)
+        .in('classroom_id', classroomIds);
+      if (studentError) throw new Error(`อ่านรายชื่อนักเรียนไม่สำเร็จ: ${studentError.message}`);
+      const studentIds = (studentRows || []).map((student) => student.id as string);
+
+      if (preferences.morningDigest.includeTasks) {
+        const [casesResult, warningsResult, visitsResult] = studentIds.length
+          ? await Promise.all([
+              supabase.from('student_care_cases').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId).in('student_id', studentIds).in('status', ['open', 'monitoring']),
+              supabase.from('early_warning_signals').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId).in('student_id', studentIds).eq('status', 'open'),
+              supabase.from('student_home_visits').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId).in('student_id', studentIds).in('status', ['draft', 'ready']),
+            ])
+          : [{ count: 0, error: null }, { count: 0, error: null }, { count: 0, error: null }];
+        const taskError = casesResult.error || warningsResult.error || visitsResult.error;
+        if (taskError) throw new Error(`อ่านงานที่ต้องติดตามไม่สำเร็จ: ${taskError.message}`);
+        lines.push(`${ico('⚠️')} งานติดตาม: เคส ${casesResult.count || 0} · เด็กเสี่ยง ${warningsResult.count || 0} · เยี่ยมบ้าน ${visitsResult.count || 0}`);
+      }
+
+      if (preferences.afterDailyBrief) {
+        const { data: briefRows, error: briefError } = await supabase
+          .from('daily_school_briefs')
+          .select('title,summary')
+          .eq('workspace_id', workspaceId)
+          .eq('created_by', session.profile.id)
+          .eq('brief_date', today)
+          .in('classroom_id', classroomIds)
+          .order('created_at', { ascending: false })
+          .limit(3);
+        if (briefError) throw new Error(`อ่านสรุปประจำวันไม่สำเร็จ: ${briefError.message}`);
+        if (briefRows?.length) {
+          lines.push(`${ico('📝')} สรุปประจำวัน: ${briefRows.map((b) => b.title).join(', ')}`);
+        }
+      }
+
+      if (studentIds.length > 0 && preferences.eveningDigest.includeSavings) {
+        const { data: transactions, error: savingsError } = await supabase
+          .from('savings_transactions')
+          .select('student_id,transaction_type,amount')
+          .eq('workspace_id', workspaceId)
+          .eq('transaction_date', today)
+          .in('student_id', studentIds);
+        if (savingsError) throw new Error(`อ่านรายการออมวันนี้ไม่สำเร็จ: ${savingsError.message}`);
+        const deposits = (transactions || []).filter((row) => row.transaction_type === 'deposit');
+        const withdrawals = (transactions || []).filter((row) => row.transaction_type === 'withdrawal');
+        const depositTotal = deposits.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        const withdrawalTotal = withdrawals.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        lines.push(
+          `${ico('💰')} เงินออม: ออม ${new Set(deposits.map((row) => row.student_id)).size} คน · ฝาก ${money(depositTotal)} บ.${withdrawalTotal > 0 ? ` · ถอน ${money(withdrawalTotal)} บ.` : ''}`,
+        );
+      }
+
+      const schoolName = session.workspace?.schoolName || session.workspace?.name || '';
+      const schoolBadge = design.showSchoolName && schoolName.trim() ? `[${schoolName.trim()}] ` : '';
+      const header = `${ico('📊', '[สรุป]')} สรุปข้อมูลจริงวันนี้ · ${formatShortThaiDate(today)} (${rooms.map((r) => r.name).join(', ')})`;
+      const prefix = design.headerPrefix.trim();
+      const footer = design.footerText.trim();
+      const fullLines = [
+        ...(prefix ? [prefix] : []),
+        `${schoolBadge}${header}`,
+        ...(lines.length ? lines : ['ยังไม่มีรายการเปิดไว้สำหรับรายงานวันนี้']),
+        ...(footer ? [footer] : []),
+      ];
+      const reportBody = fullLines.join('\n');
+      const safeBody = reportBody.length > 3800 ? `${reportBody.slice(0, 3760)}\n…` : reportBody;
+      await sendPersonalReport('daily_report_today', `${schoolBadge}รายงานประจำวัน`.trim(), safeBody);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'สร้างรายงานข้อมูลจริงวันนี้ไม่สำเร็จ');
     } finally {

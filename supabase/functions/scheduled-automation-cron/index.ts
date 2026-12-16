@@ -71,6 +71,7 @@ interface ScheduleCell {
   classroom?: string;
   subject?: string;
   subjectCode?: string;
+  substituteDate?: string;
   substituteTeacherName?: string;
   teacherName?: string;
 }
@@ -117,7 +118,8 @@ interface WorkspaceRuntimeCache {
   classrooms: Array<{ id: string; name: string }>;
   coreLoaded: boolean;
   dutyLoaded: boolean;
-  dutySummaryLines: string[];
+  dutyTasks: Array<{ classroom_id: string | null; id: string; name: string }>;
+  dutyAssignments: Array<{ duty_task_id: string }>;
   openSignals: Array<{ id: string; severity: string; student_id: string | null }>;
   savingsLoaded: boolean;
   savingsRows: Array<{ amount: number; student_id: string; transaction_type: string }>;
@@ -478,7 +480,8 @@ async function getWorkspaceCache(
     savingsLoaded: false,
     savingsRows: [],
     dutyLoaded: false,
-    dutySummaryLines: [],
+    dutyTasks: [],
+    dutyAssignments: [],
     behaviorLoaded: false,
     behaviorRows: [],
   };
@@ -560,23 +563,20 @@ async function ensureDutyLoaded(
   cache.dutyLoaded = true;
   try {
     const [{ data: tasks }, { data: assignments }] = await Promise.all([
-      serviceClient.from('duty_tasks').select('id,name').eq('workspace_id', workspaceId),
+      serviceClient.from('duty_tasks').select('id,name,classroom_id').eq('workspace_id', workspaceId),
       serviceClient.from('duty_assignments').select('duty_task_id').eq('workspace_id', workspaceId).eq('duty_date', dateStr),
     ]);
-    const taskNameMap = new Map<string, string>();
-    for (const task of tasks || []) {
-      taskNameMap.set(String(task.id), String(task.name || 'เวร'));
-    }
-    const counts = new Map<string, number>();
-    for (const row of assignments || []) {
-      const name = taskNameMap.get(String(row.duty_task_id)) || 'เวรห้อง';
-      counts.set(name, (counts.get(name) || 0) + 1);
-    }
-    cache.dutySummaryLines = Array.from(counts.entries())
-      .slice(0, 4)
-      .map(([name, count]) => `${name} (${count} คน)`);
+    cache.dutyTasks = ((tasks || []) as Array<{ classroom_id: string | null; id: string; name: string | null }>).map((t) => ({
+      id: String(t.id),
+      name: String(t.name || 'เวร'),
+      classroom_id: t.classroom_id ? String(t.classroom_id) : null,
+    }));
+    cache.dutyAssignments = ((assignments || []) as Array<{ duty_task_id: string }>).map((a) => ({
+      duty_task_id: String(a.duty_task_id),
+    }));
   } catch {
-    cache.dutySummaryLines = [];
+    cache.dutyTasks = [];
+    cache.dutyAssignments = [];
   }
 }
 
@@ -924,6 +924,7 @@ Deno.serve(async (request) => {
         );
         const matchesRoom = (classroomLabel?: string) => {
           if (selectedRooms === null) return true;
+          if (selectedRooms.length === 0) return false;
           if (!classroomLabel) return true;
           return Array.from(allowedRoomNames).some(
             (name) => name === classroomLabel || name.split('/')[0] === classroomLabel,
@@ -1012,14 +1013,16 @@ Deno.serve(async (request) => {
                   continue;
                 }
 
-                const head = `${icon(design, '⏰', '[เตือน]')} อีก ${prefs.classReminder.leadMinutes} นาทีมีสอน · ${period.label} (${period.start}–${period.end})`;
+                const remainingMinutes = Math.max(1, parseTimeToMinutes(period.start) - clock.minutesOfDay);
+                const head = `${icon(design, '⏰', '[เตือน]')} อีก ${remainingMinutes} นาทีมีสอน · ${period.label} (${period.start}–${period.end})`;
                 const subjectText = cell.subjectCode ? `${cell.subject} (${cell.subjectCode})` : cell.subject;
                 const lines = [
                   `${icon(design, '📘')} วิชา: ${subjectText}`,
                   `${icon(design, '🏫')} ห้อง: ${cell.classroom || 'ไม่ระบุห้อง'}`,
                 ];
-                if (prefs.classReminder.includeSubstitute && cell.substituteTeacherName) {
-                  lines.push(`${icon(design, '🔁')} สอนแทน: ${cell.substituteTeacherName}`);
+                const subDateOk = !cell.substituteDate || cell.substituteDate === clock.dateStr;
+                if (prefs.classReminder.includeSubstitute && cell.substituteTeacherName?.trim() && subDateOk) {
+                  lines.push(`${icon(design, '🔁')} สอนแทน: ${cell.substituteTeacherName.trim()}`);
                 }
                 if (design.density === 'standard') {
                   lines.push(`${icon(design, '📅')} ${formatShortThaiDate(clock.dateStr)}`);
@@ -1115,8 +1118,24 @@ Deno.serve(async (request) => {
 
           if (prefs.morningDigest.includeDuty) {
             await ensureDutyLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
-            if (ws.dutySummaryLines.length > 0) {
-              lines.push(`${icon(design, '🧹')} เวรวันนี้: ${ws.dutySummaryLines.join(' · ')}`);
+            const allowedTaskById = new Map<string, string>();
+            for (const task of ws.dutyTasks) {
+              if (selectedRooms !== null && (!task.classroom_id || !selectedRooms.includes(task.classroom_id))) {
+                continue;
+              }
+              allowedTaskById.set(task.id, task.name);
+            }
+            const dutyCounts = new Map<string, number>();
+            for (const item of ws.dutyAssignments) {
+              const taskName = allowedTaskById.get(item.duty_task_id);
+              if (!taskName) continue;
+              dutyCounts.set(taskName, (dutyCounts.get(taskName) || 0) + 1);
+            }
+            const dutySummaryLines = Array.from(dutyCounts.entries())
+              .slice(0, 4)
+              .map(([name, count]) => `${name} (${count} คน)`);
+            if (dutySummaryLines.length > 0) {
+              lines.push(`${icon(design, '🧹')} เวรวันนี้: ${dutySummaryLines.join(' · ')}`);
             }
           }
 
