@@ -52,26 +52,42 @@ jobs:
         env:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          TELEGRAM_CONNECTION_ENCRYPTION_KEY: ${{ secrets.TELEGRAM_CONNECTION_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
           : "${SUPABASE_PROJECT_REF:?Add the SUPABASE_PROJECT_REF repository variable}"
-          : "${CRON_SECRET:?Add the CRON_SECRET repository secret}"
+          if [ -z "${CRON_SECRET:-}" ] && [ -z "${TELEGRAM_CONNECTION_ENCRYPTION_KEY:-}" ]; then
+            echo "Missing CRON_SECRET and TELEGRAM_CONNECTION_ENCRYPTION_KEY" >&2
+            exit 1
+          fi
 
           endpoint="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/scheduled-automation-cron"
 
-          if [ "${{ steps.resolve_job.outputs.run_early_warning }}" = "true" ]; then
-            curl --fail-with-body -sS -X POST "$endpoint" \
-              -H "Content-Type: application/json" \
-              -H "x-cron-secret: ${CRON_SECRET}" \
-              -d '{"job":"early_warning"}'
+          invoke_cron() {
+            local payload="$1"
+            if [ -n "${CRON_SECRET:-}" ]; then
+              curl --fail-with-body -sS -X POST "$endpoint" \
+                -H "Content-Type: application/json" \
+                -H "x-cron-secret: ${CRON_SECRET}" \
+                -d "$payload"
+            else
+              local cron_ts cron_sig
+              cron_ts="$(python3 -c 'import time; print(int(time.time()))')"
+              cron_sig="$(python3 -c 'import hashlib, hmac, os, sys; s = os.environ["TELEGRAM_CONNECTION_ENCRYPTION_KEY"].strip().encode(); msg = f"cc360-automation-cron:{sys.argv[1]}".encode(); print(hmac.new(s, msg, hashlib.sha256).hexdigest())' "$cron_ts")"
+              curl --fail-with-body -sS -X POST "$endpoint" \
+                -H "Content-Type: application/json" \
+                -H "x-cron-ts: ${cron_ts}" \
+                -H "x-cron-sig: ${cron_sig}" \
+                -d "$payload"
+            fi
             echo ""
+          }
+
+          if [ "${{ steps.resolve_job.outputs.run_early_warning }}" = "true" ]; then
+            invoke_cron '{"job":"early_warning"}'
           fi
 
           selected_job="${{ steps.resolve_job.outputs.job }}"
           if [ "$selected_job" != "early_warning" ]; then
-            curl --fail-with-body -sS -X POST "$endpoint" \
-              -H "Content-Type: application/json" \
-              -H "x-cron-secret: ${CRON_SECRET}" \
-              -d "{\"job\":\"${selected_job}\"}"
-            echo ""
+            invoke_cron "{\"job\":\"${selected_job}\"}"
           fi

@@ -129,7 +129,7 @@ interface WorkspaceRuntimeCache {
 }
 
 const corsHeaders = {
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret, x-cron-ts, x-cron-sig',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Origin': '*',
 };
@@ -683,6 +683,33 @@ async function dispatchWithLog(
   }
 }
 
+async function verifyCronHmac(tsHeader: string | null, sigHeader: string | null): Promise<boolean> {
+  const keyText = Deno.env.get('TELEGRAM_CONNECTION_ENCRYPTION_KEY')?.trim();
+  if (!keyText || !tsHeader || !sigHeader) return false;
+  const ts = Number(tsHeader.trim());
+  if (!Number.isFinite(ts)) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - ts) > 300) return false;
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(keyText),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(`cc360-automation-cron:${Math.trunc(ts)}`));
+  const expected = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const provided = sigHeader.trim().toLowerCase();
+  if (expected.length !== provided.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i += 1) {
+    diff |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -701,8 +728,10 @@ Deno.serve(async (request) => {
     const headerSecret = request.headers.get('x-cron-secret')?.trim();
     const authHeader = request.headers.get('Authorization')?.trim() || '';
     const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const hasHmacAuth = await verifyCronHmac(request.headers.get('x-cron-ts'), request.headers.get('x-cron-sig'));
     const isCronAuthorized = Boolean(
-      cronSecret && ((headerSecret && headerSecret === cronSecret) || (bearerToken && bearerToken === cronSecret)),
+      hasHmacAuth
+      || (cronSecret && ((headerSecret && headerSecret === cronSecret) || (bearerToken && bearerToken === cronSecret))),
     );
 
     const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
