@@ -88,3 +88,84 @@ jobs:
           supabase functions deploy dispatch-notification --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
           supabase functions deploy scheduled-automation-cron --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
           supabase functions deploy ai-gemini-proxy --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
+
+      - name: Configure pg_cron Vault credentials and smoke-test scheduler
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          TELEGRAM_CONNECTION_ENCRYPTION_KEY: ${{ secrets.TELEGRAM_CONNECTION_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client >/dev/null
+          fi
+
+          database_url="$(python3 - <<'PY'
+          import os
+          from urllib.parse import quote
+
+          project_ref = os.environ["SUPABASE_PROJECT_REF"]
+          password = quote(os.environ["SUPABASE_DB_PASSWORD"], safe="")
+          pooler_host = "aws-1-ap-southeast-1.pooler.supabase.com"
+          print(f"postgresql://postgres.{project_ref}:{password}@{pooler_host}:5432/postgres")
+          PY
+          )"
+
+          supabase_url="https://${SUPABASE_PROJECT_REF}.supabase.co"
+          psql "$database_url" -X -q -v ON_ERROR_STOP=1 \
+            -v supabase_url="$supabase_url" \
+            -v hmac_key="$TELEGRAM_CONNECTION_ENCRYPTION_KEY" <<'SQL'
+          select private.upsert_cron_vault_secret(
+            'cc360_supabase_url',
+            :'supabase_url',
+            'Supabase project URL for pg_cron Edge Function triggers'
+          );
+          select private.upsert_cron_vault_secret(
+            'cc360_automation_hmac_key',
+            :'hmac_key',
+            'HMAC key matching TELEGRAM_CONNECTION_ENCRYPTION_KEY for pg_cron triggers'
+          );
+          SQL
+
+          psql "$database_url" -X -v ON_ERROR_STOP=1 -c \
+            "SELECT jobid, jobname, schedule, active FROM cron.job WHERE jobname LIKE 'cc360-%' ORDER BY jobname;"
+
+          req_id="$(psql "$database_url" -X -t -A -v ON_ERROR_STOP=1 -c \
+            "SELECT private.invoke_scheduled_automation_cron('tick');")"
+          echo "Dispatched pg_net request id: ${req_id}"
+          if [ -z "$req_id" ]; then
+            echo "pg_net request id was empty (Vault secrets missing?)" >&2
+            exit 1
+          fi
+
+          response_line=""
+          for _ in $(seq 1 15); do
+            response_line="$(psql "$database_url" -X -t -A -F $'\t' -v ON_ERROR_STOP=1 -v req_id="$req_id" -c \
+              "SELECT status_code, coalesce(content, ''), coalesce(error_msg, '') FROM net._http_response WHERE id = :req_id LIMIT 1;")"
+            if [ -n "$response_line" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+          if [ -z "$response_line" ]; then
+            echo "Timed out waiting for pg_net response for request ${req_id}" >&2
+            exit 1
+          fi
+
+          python3 - "$response_line" <<'PY'
+          import json
+          import sys
+
+          parts = sys.argv[1].split("\t", 2)
+          status_code = int(parts[0]) if parts[0] else 0
+          content = parts[1] if len(parts) > 1 else ""
+          err_msg = parts[2] if len(parts) > 2 else ""
+          print(f"pg_net status_code={status_code} body={content} err={err_msg}")
+          if status_code != 200:
+              sys.exit(1)
+          parsed = json.loads(content)
+          if parsed.get("ok") is not True:
+              sys.exit(1)
+          PY

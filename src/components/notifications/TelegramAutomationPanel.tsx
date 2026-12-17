@@ -317,7 +317,7 @@ export function TelegramAutomationPanel({
               </span>
             </div>
             <p className="mt-0.5 text-xs font-semibold text-slate-600">
-              ทำงานอัตโนมัติทุกวันช่วง 05:00–21:45 น. แยกการตั้งค่าตามบัญชีคุณ · ข้อความสั้นกระชับ อ่านจบใน 5 วินาที
+              ทำงานอัตโนมัติทุก 5 นาที (05:00–21:55 น.) แยกการตั้งค่าตามบัญชีคุณ · ข้อความสั้นกระชับ อ่านจบใน 5 วินาที
             </p>
           </div>
         </div>
@@ -1305,7 +1305,7 @@ export function TelegramAutomationPanel({
       {/* Bottom Action Bar */}
       <div className="nexus-card flex flex-col gap-3 border border-cyan-100 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs font-semibold text-slate-600">
-          ระบบตรวจสอบตารางเวลาทุก 15 นาที (05:00–21:45 น.) และป้องกันการส่งซ้ำในวันเดียวกันอัตโนมัติ
+          ระบบตรวจสอบตารางเวลาทุก 5 นาที (05:00–21:55 น.) และป้องกันการส่งซ้ำในวันเดียวกันอัตโนมัติ
         </p>
         <div className="flex flex-wrap gap-2">
           <button

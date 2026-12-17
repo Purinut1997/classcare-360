@@ -224,7 +224,7 @@ function toTimeString(totalMinutes: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function isTimeSlotDue(nowMinutes: number, targetHhmm: string, windowMinutes = 25): boolean {
+function isTimeSlotDue(nowMinutes: number, targetHhmm: string, windowMinutes = 120): boolean {
   const target = parseTimeToMinutes(targetHhmm, -1);
   if (target < 0) return false;
   return nowMinutes >= target && nowMinutes <= target + windowMinutes;
@@ -233,9 +233,8 @@ function isTimeSlotDue(nowMinutes: number, targetHhmm: string, windowMinutes = 2
 function isClassLeadDue(nowMinutes: number, classStartHhmm: string, leadMinutes: number): boolean {
   const classStart = parseTimeToMinutes(classStartHhmm, -1);
   if (classStart <= 0) return false;
-  const triggerAt = classStart - leadMinutes;
-  if (triggerAt < 0) return false;
-  return nowMinutes >= triggerAt && nowMinutes < classStart && nowMinutes <= triggerAt + 30;
+  const triggerAt = Math.max(0, classStart - leadMinutes);
+  return nowMinutes >= triggerAt && nowMinutes < classStart;
 }
 
 function buildSchedulePeriods(settings: ScheduleSettingsJson): SchedulePeriod[] {
@@ -834,18 +833,37 @@ Deno.serve(async (request) => {
         .from('teacher_telegram_connections')
         .select('workspace_id,profile_id,encrypted_bot_token,encrypted_chat_id')
         .eq('status', 'connected');
+      let logQuery = serviceClient
+        .from('teacher_notification_delivery_log')
+        .select('workspace_id,profile_id,delivery_key')
+        .gte('created_at', `${addDaysIso(clock.dateStr, -1)}T00:00:00Z`);
 
       if (targetWorkspaceId) {
         prefQuery = prefQuery.eq('workspace_id', targetWorkspaceId);
         connQuery = connQuery.eq('workspace_id', targetWorkspaceId);
+        logQuery = logQuery.eq('workspace_id', targetWorkspaceId);
       }
 
-      const [{ data: prefRows, error: prefError }, { data: connRows, error: connError }] = await Promise.all([
+      const [
+        { data: prefRows, error: prefError },
+        { data: connRows, error: connError },
+        { data: logRows },
+      ] = await Promise.all([
         prefQuery,
         connQuery,
+        logQuery,
       ]);
       if (prefError) throw prefError;
       if (connError) throw connError;
+
+      const deliveredKeys = new Set<string>();
+      for (const item of (logRows || []) as Array<{
+        delivery_key: string;
+        profile_id: string;
+        workspace_id: string;
+      }>) {
+        deliveredKeys.add(`${item.workspace_id}:${item.profile_id}:${item.delivery_key}`);
+      }
 
       const connMap = new Map<string, { encrypted_bot_token: string; encrypted_chat_id: string }>();
       for (const conn of (connRows || []) as Array<{
@@ -880,16 +898,21 @@ Deno.serve(async (request) => {
 
         const design = prefs.messageDesign;
         const selectedRooms = prefs.reportClassroomIds;
+        const hasDelivered = (deliveryKey: string) =>
+          deliveredKeys.has(`${row.workspace_id}:${row.profile_id}:${deliveryKey}`);
 
-        // Determine which tasks are due for this teacher BEFORE fetching optional tables or decrypting credentials
+        // Determine which tasks are due and not yet logged BEFORE fetching optional tables or decrypting credentials
         const dueMorning =
           prefs.morningDigest.enabled
+          && !hasDelivered(`morning_digest:${clock.dateStr}`)
           && (job === 'morning_digest' || job === 'all' || (job === 'tick' && isTimeSlotDue(clock.minutesOfDay, prefs.morningDigest.time)));
         const dueEvening =
           prefs.eveningDigest.enabled
+          && !hasDelivered(`evening_digest:${clock.dateStr}`)
           && (job === 'evening_digest' || job === 'all' || (job === 'tick' && isTimeSlotDue(clock.minutesOfDay, prefs.eveningDigest.time)));
         const dueCalendar =
           prefs.calendar.enabled
+          && !hasDelivered(`calendar_reminder:${clock.dateStr}`)
           && (job === 'tick' || job === 'all')
           && isTimeSlotDue(clock.minutesOfDay, prefs.calendar.reminderTime);
         const dueClass =
@@ -898,6 +921,7 @@ Deno.serve(async (request) => {
           && prefs.classReminder.activeDays.includes(clock.thaiDayName);
         const dueLeaderboard =
           prefs.weeklyLeaderboard.enabled
+          && !hasDelivered(`weekly_leaderboard:${clock.dateStr}`)
           && (job === 'tick' || job === 'all')
           && clock.isoWeekday === prefs.weeklyLeaderboard.dayOfWeek
           && isTimeSlotDue(clock.minutesOfDay, prefs.weeklyLeaderboard.time);
@@ -906,6 +930,7 @@ Deno.serve(async (request) => {
             ? prefs.customReminders.filter(
                 (rule) =>
                   rule.enabled
+                  && !hasDelivered(`custom_reminder:${rule.id}:${clock.dateStr}`)
                   && rule.weekdays.includes(clock.isoWeekday)
                   && isTimeSlotDue(clock.minutesOfDay, rule.time),
               )
@@ -1010,6 +1035,10 @@ Deno.serve(async (request) => {
                   }
                 }
                 if (!isClassLeadDue(clock.minutesOfDay, period.start, prefs.classReminder.leadMinutes)) {
+                  continue;
+                }
+                const classDeliveryKey = `class_reminder:${clock.dateStr}:p${period.index}`;
+                if (hasDelivered(classDeliveryKey)) {
                   continue;
                 }
 
