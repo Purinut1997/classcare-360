@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, Eye, FileSpreadsheet,
-  MessageSquareText, Play, Send, ShieldCheck, Sparkles, XCircle,
-  Sliders, Settings2, Bell, Clock, Search, Filter, RefreshCw,
-  ChevronRight, User, ShieldAlert, ArrowRight, Activity, Zap,
-  ExternalLink, Calendar, Check, X, BookOpen, HeartPulse,
+  MessageSquareText, Send, ShieldCheck, Sparkles, XCircle,
+  Sliders, Settings2, Bell, Clock, Search, RefreshCw,
+  ChevronRight, User, ShieldAlert, ArrowRight, Zap,
+  Check, X, BookOpen, HeartPulse,
 } from 'lucide-react';
 import { ContextLink as Link } from '../../components/navigation/ContextLink';
 
@@ -19,6 +19,7 @@ import type { AppSessionContext } from '../../types/core';
 
 interface AutomationCenterPageProps {
   embedded?: boolean;
+  onSignalsChanged?: () => void;
   session: AppSessionContext;
 }
 interface RuleRow {
@@ -74,7 +75,7 @@ function getRuleThresholdDisplay(rule: RuleRow): string {
   return `เกณฑ์ ≥ ${rule.threshold} (ย้อนหลัง ${rule.window_days} วัน)`;
 }
 
-export function AutomationCenterPage({ embedded = false, session }: AutomationCenterPageProps) {
+export function AutomationCenterPage({ embedded = false, onSignalsChanged, session }: AutomationCenterPageProps) {
   const feedback = useSystemFeedback();
   const workspaceId = session.workspace?.id ?? '';
   const demoMode = isDemoSession(session);
@@ -125,6 +126,14 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
   const studentMap = useMemo(() => new Map(students.map((row) => [row.id, row])), [students]);
   
   const openSignals = useMemo(() => signals.filter((row) => row.status === 'open'), [signals]);
+  const uniqueAtRiskStudentCount = useMemo(() => new Set(openSignals.map((row) => row.student_id)).size, [openSignals]);
+  const signalCountsByType = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const sig of openSignals) {
+      counts[sig.signal_type] = (counts[sig.signal_type] || 0) + 1;
+    }
+    return counts;
+  }, [openSignals]);
   const pendingMessages = useMemo(() => queue.filter((row) => row.status === 'pending'), [queue]);
   const sentCount = useMemo(() => queue.filter((row) => row.status === 'sent').length, [queue]);
   const activeRulesCount = useMemo(() => rules.filter((r) => r.is_active).length, [rules]);
@@ -195,6 +204,7 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
       });
     }
     await load();
+    onSignalsChanged?.();
   }
 
   async function toggleRule(rule: RuleRow) {
@@ -203,11 +213,22 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
     const { error } = await supabase.from('automation_rules').update({ is_active: nextState }).eq('id', rule.id).eq('workspace_id', workspaceId);
     if (error) feedback.error({ title: 'เปลี่ยนสถานะกฎไม่สำเร็จ', message: error.message });
     else {
+      if (!nextState) {
+        await supabase
+          .from('early_warning_signals')
+          .update({ status: 'resolved' })
+          .eq('workspace_id', workspaceId)
+          .eq('signal_type', rule.trigger_type)
+          .eq('status', 'open');
+      } else {
+        await supabase.rpc('evaluate_early_warning_signals', { target_workspace_id: workspaceId });
+      }
       feedback.success({
         title: nextState ? 'เปิดใช้งานกฎแล้ว' : 'ปิดใช้งานกฎแล้ว',
-        message: rule.name,
+        message: nextState ? `${rule.name} (อัปเดตผลการตรวจจับล่าสุดแล้ว)` : `${rule.name} (ปิดสัญญาณค้างของกฎนี้แล้ว)`,
       });
       await load();
+      onSignalsChanged?.();
     }
   }
 
@@ -226,12 +247,18 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
       const { error } = await supabase.from('automation_rules').update({
         config: { ...editingRule.config, deadline: editDeadline.trim() || null },
       }).eq('id', editingRule.id).eq('workspace_id', workspaceId);
-      setIsSavingRule(false);
-      if (error) feedback.error({ title: 'บันทึกกำหนดส่งไม่สำเร็จ', message: error.message });
-      else {
+      if (error) {
+        setIsSavingRule(false);
+        feedback.error({ title: 'บันทึกกำหนดส่งไม่สำเร็จ', message: error.message });
+      } else {
+        if (editingRule.is_active) {
+          await supabase.rpc('evaluate_early_warning_signals', { target_workspace_id: workspaceId });
+        }
+        setIsSavingRule(false);
         feedback.success({ title: 'บันทึกสำเร็จ', message: `กำหนดส่งแบบเยี่ยมบ้าน: ${editDeadline ? formatThaiShortDate(editDeadline) : 'ไม่ระบุ'}` });
         setEditingRule(null);
         await load();
+        onSignalsChanged?.();
       }
       return;
     }
@@ -246,13 +273,34 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
       threshold: editThreshold,
       window_days: editWindowDays,
     }).eq('id', editingRule.id).eq('workspace_id', workspaceId);
-    setIsSavingRule(false);
-    if (error) feedback.error({ title: 'บันทึกกฎไม่สำเร็จ', message: error.message });
-    else {
-      feedback.success({ title: 'บันทึกกฎสำเร็จ', message: `${editingRule.name} อัปเดตแล้ว` });
+    if (error) {
+      setIsSavingRule(false);
+      feedback.error({ title: 'บันทึกกฎไม่สำเร็จ', message: error.message });
+    } else {
+      if (editingRule.is_active) {
+        await supabase.rpc('evaluate_early_warning_signals', { target_workspace_id: workspaceId });
+      }
+      setIsSavingRule(false);
+      feedback.success({ title: 'บันทึกกฎสำเร็จ', message: `${editingRule.name} อัปเดตและประเมินใหม่แล้ว` });
       setEditingRule(null);
       await load();
+      onSignalsChanged?.();
     }
+  }
+
+  async function dismissSignal(signal: SignalRow) {
+    if (!supabase || !canManageRules || isDemoSession(session)) return;
+    const { error } = await supabase
+      .from('early_warning_signals')
+      .update({ status: 'dismissed' })
+      .eq('id', signal.id)
+      .eq('workspace_id', workspaceId);
+    if (error) {
+      feedback.error({ title: 'ปิดสัญญาณไม่สำเร็จ', message: error.message });
+      return;
+    }
+    setSignals((prev) => prev.map((row) => (row.id === signal.id ? { ...row, status: 'dismissed' } : row)));
+    onSignalsChanged?.();
   }
 
   async function reviewMessage(item: QueueRow, status: 'approved' | 'rejected') {
@@ -318,7 +366,7 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
         <div className="automation-header-info">
           <div className="automation-status-badge">
             <span className="live-radar-dot"></span>
-            <span>ระบบเฝ้าระวังอัตโนมัติ (Early Warning Engine) • Cron 06:00 / 16:30 น. + LINE OA Push</span>
+            <span>ระบบเฝ้าระวังอัตโนมัติ (Early Warning Engine) • ประเมินอัตโนมัติ 06:00 / 16:30 น.</span>
             <span className="automation-badge-sep">•</span>
             <span className="automation-school-tag">{session.workspace?.name ?? 'ClassCare 360'}</span>
           </div>
@@ -385,11 +433,15 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
             </span>
           </div>
           <div className="auto-kpi-body">
-            <div className="auto-kpi-value">{openSignals.length} <small>คน</small></div>
-            <div className="auto-kpi-label">สัญญาณความเสี่ยงที่พบ</div>
+            <div className="auto-kpi-value">{uniqueAtRiskStudentCount} <small>คน</small></div>
+            <div className="auto-kpi-label">นักเรียนที่พบความเสี่ยง</div>
           </div>
           <div className="auto-kpi-footer">
-            {openSignals.length > 0 ? 'ควรดำเนินการช่วยเหลือทันที' : 'ไม่พบนักเรียนกลุ่มเสี่ยงวิกฤต'}
+            {openSignals.length > uniqueAtRiskStudentCount
+              ? `${openSignals.length} สัญญาณที่ต้องติดตาม`
+              : openSignals.length > 0
+                ? 'ควรดำเนินการช่วยเหลือทันที'
+                : 'ไม่พบนักเรียนกลุ่มเสี่ยงวิกฤต'}
           </div>
         </article>
 
@@ -414,7 +466,7 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
             <div className="auto-kpi-value">{sentCount} <small>รายการ</small></div>
             <div className="auto-kpi-label">ส่งแจ้งเตือนสำเร็จ</div>
           </div>
-          <div className="auto-kpi-footer">จัดส่งผ่าน Portal, SMS และ LINE</div>
+          <div className="auto-kpi-footer">จัดส่งผ่าน Parent Portal และ LINE OA (เมื่อเชื่อมไว้)</div>
         </article>
       </section>
 
@@ -426,7 +478,9 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
             <div>
               <div className="card-title-group">
                 <h2><Eye size={20} className="text-cyan-500" /> นักเรียนที่ต้องดูแลเชิงรุก</h2>
-                <span className="count-pill danger">{openSignals.length} คน</span>
+                <span className="count-pill danger">
+                  {uniqueAtRiskStudentCount} คน{openSignals.length !== uniqueAtRiskStudentCount ? ` · ${openSignals.length} สัญญาณ` : ''}
+                </span>
               </div>
               <p className="card-subtitle">เรียงลำดับตามความเร่งด่วน พร้อมวิเคราะห์สาเหตุและหลักฐานอ้างอิง</p>
             </div>
@@ -445,25 +499,31 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
                 className={`filter-pill-btn ${signalFilter === 'attendance_absence' ? 'active' : ''}`}
                 onClick={() => setSignalFilter('attendance_absence')}
               >
-                เวลาเรียน
+                เวลาเรียน{signalCountsByType.attendance_absence ? ` (${signalCountsByType.attendance_absence})` : ''}
               </button>
               <button
                 className={`filter-pill-btn ${signalFilter === 'low_score' ? 'active' : ''}`}
                 onClick={() => setSignalFilter('low_score')}
               >
-                คะแนนสอบ
+                คะแนนสอบ{signalCountsByType.low_score ? ` (${signalCountsByType.low_score})` : ''}
               </button>
               <button
                 className={`filter-pill-btn ${signalFilter === 'negative_behavior' ? 'active' : ''}`}
                 onClick={() => setSignalFilter('negative_behavior')}
               >
-                พฤติกรรม
+                พฤติกรรม{signalCountsByType.negative_behavior ? ` (${signalCountsByType.negative_behavior})` : ''}
+              </button>
+              <button
+                className={`filter-pill-btn ${signalFilter === 'savings_anomaly' ? 'active' : ''}`}
+                onClick={() => setSignalFilter('savings_anomaly')}
+              >
+                เงินออม{signalCountsByType.savings_anomaly ? ` (${signalCountsByType.savings_anomaly})` : ''}
               </button>
               <button
                 className={`filter-pill-btn ${signalFilter === 'home_visit_incomplete' ? 'active' : ''}`}
                 onClick={() => setSignalFilter('home_visit_incomplete')}
               >
-                เยี่ยมบ้าน
+                เยี่ยมบ้าน{signalCountsByType.home_visit_incomplete ? ` (${signalCountsByType.home_visit_incomplete})` : ''}
               </button>
             </div>
 
@@ -539,13 +599,26 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
                           <p title={signal.reason}>{signal.reason}</p>
                         </td>
                         <td>
-                          <Link
-                            to="/app/dashboard?view=students&studentView=care"
-                            className="signal-action-btn"
-                          >
-                            <span>ดูแล</span>
-                            <ChevronRight size={14} />
-                          </Link>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link
+                              to={`/app/dashboard?view=students&studentView=care&studentId=${signal.student_id}`}
+                              className="signal-action-btn"
+                            >
+                              <span>ดูแล</span>
+                              <ChevronRight size={14} />
+                            </Link>
+                            {canManageRules && !demoMode ? (
+                              <button
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-600 transition hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-700"
+                                onClick={() => void dismissSignal(signal)}
+                                title="รับทราบและปิดสัญญาณนี้ออกจากรายการ"
+                                type="button"
+                              >
+                                <Check size={12} />
+                                <span>รับทราบ/ปิด</span>
+                              </button>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -905,13 +978,15 @@ export function AutomationCenterPage({ embedded = false, session }: AutomationCe
                         ? 'เกณฑ์คะแนนเฉลี่ยขั้นต่ำ (%)'
                         : editingRule.trigger_type === 'negative_behavior'
                         ? 'เกณฑ์คะแนนพฤติกรรมสะสม (คะแนน)'
+                        : editingRule.trigger_type === 'savings_anomaly'
+                        ? 'เกณฑ์ยอดเงินออมผิดปกติ (บาท)'
                         : 'เกณฑ์จำนวนครั้ง (Threshold)'}
                     </label>
                     <input
                       type="number"
                       className="modal-input"
                       min="0"
-                      max="1000"
+                      max={editingRule.trigger_type === 'savings_anomaly' ? '1000000' : '1000'}
                       value={editThreshold}
                       onChange={(e) => setEditThreshold(Number(e.target.value))}
                     />

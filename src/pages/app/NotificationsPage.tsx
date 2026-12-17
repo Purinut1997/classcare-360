@@ -387,6 +387,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
   const [lateStudentsToday, setLateStudentsToday] = useState<number>(demoMode ? 1 : 0);
   const [careCases, setCareCases] = useState<CareCaseItem[]>(demoMode ? demoCareCases : []);
   const [earlyWarnings, setEarlyWarnings] = useState<EarlyWarningItem[]>(demoMode ? demoEarlyWarnings : []);
+  const [earlyWarningTotalCount, setEarlyWarningTotalCount] = useState<number>(demoMode ? demoEarlyWarnings.length : 0);
   const [pendingHomeVisits, setPendingHomeVisits] = useState<HomeVisitItem[]>(demoMode ? demoHomeVisits : []);
   const [totalStudentsCount, setTotalStudentsCount] = useState<number>(demoMode ? 35 : 0);
   const [isLoadingTasks, setIsLoadingTasks] = useState<boolean>(false);
@@ -1089,7 +1090,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
           .limit(10),
         supabase
           .from('early_warning_signals')
-          .select('id,student_id,signal_type,severity,risk_score,reason,status,student:students(id,first_name,last_name)')
+          .select('id,student_id,signal_type,severity,risk_score,reason,status,student:students(id,first_name,last_name)', { count: 'exact' })
           .eq('workspace_id', workspaceId)
           .eq('status', 'open')
           .order('risk_score', { ascending: false })
@@ -1180,6 +1181,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
           };
         });
         setEarlyWarnings(mappedSignals);
+        setEarlyWarningTotalCount(signalsRes.count ?? mappedSignals.length);
       }
 
       // 4. Process Home Visits
@@ -1283,7 +1285,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
   const totalTasksCount =
     (!attendanceCheckedToday ? 1 : 0) +
     careCases.length +
-    earlyWarnings.length +
+    earlyWarningTotalCount +
     (absentStudentsToday > 0 ? 1 : 0) +
     pendingHomeVisits.length;
 
@@ -1499,9 +1501,9 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
           >
             <ShieldAlert size={15} />
             เด็กเสี่ยง & อนุมัติส่ง
-            {earlyWarnings.length > 0 ? (
+            {earlyWarningTotalCount > 0 ? (
               <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black text-white">
-                {earlyWarnings.length}
+                {earlyWarningTotalCount}
               </span>
             ) : null}
           </button>
@@ -1751,7 +1753,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <ShieldAlert className="text-amber-600" size={19} />
-                      <h3 className="font-black text-slate-950">สัญญาณเตือนนักเรียน (Early Warning) ({earlyWarnings.length})</h3>
+                      <h3 className="font-black text-slate-950">สัญญาณเตือนนักเรียน (Early Warning) ({earlyWarningTotalCount})</h3>
                     </div>
                     <button
                       className="text-xs font-black text-blue-600 hover:underline"
@@ -1878,7 +1880,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
 
       {/* TAB: ระบบติดตามเด็กเสี่ยง & คิวอนุมัติส่งผู้ปกครอง (Early Warning / Automation) */}
       {activeTab === 'early-warning' ? (
-        <AutomationCenterPage embedded session={session} />
+        <AutomationCenterPage embedded onSignalsChanged={() => void loadData()} session={session} />
       ) : null}
 
       {/* TAB: ประวัติความเคลื่อนไหวของผู้ใช้ใน Workspace นี้ */}
