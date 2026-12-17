@@ -7,6 +7,8 @@ import {
   Bell,
   CalendarDays,
   CalendarCheck,
+  ChevronDown,
+  ChevronUp,
   KeyRound,
   CheckCircle2,
   Clock3,
@@ -364,7 +366,9 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
   const [activityEntries, setActivityEntries] = useState<ActivityFeedEntry[]>([]);
   const [isLoadingActivity, setIsLoadingActivity] = useState(false);
   const [preferences, setPreferences] = useState<TeacherNotificationPreferences>(defaultNotificationPreferences);
+  const [savedPreferencesSnapshot, setSavedPreferencesSnapshot] = useState<string>(() => JSON.stringify(defaultNotificationPreferences));
   const [preferenceClassrooms, setPreferenceClassrooms] = useState<NotificationClassroom[]>([]);
+  const [isClassroomPickerExpanded, setIsClassroomPickerExpanded] = useState(false);
   const [isSavingPreferences, setIsSavingPreferences] = useState(false);
   const [telegramStatus, setTelegramStatus] = useState<TelegramConnectionStatus>('disconnected');
   const [telegramBotUsername, setTelegramBotUsername] = useState<string | null>(null);
@@ -389,6 +393,10 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
   const preferenceClassroomScope = getTeacherClassroomScope(session, preferenceClassrooms);
   const reportClassrooms = preferenceClassroomScope.allClassrooms.filter((room) => preferences.reportClassroomIds === null || preferences.reportClassroomIds.includes(room.id));
   const reportGrades = [...new Set(preferenceClassroomScope.allClassrooms.map((room) => room.name.split('/')[0]))];
+  const hasUnsavedChanges = useMemo(
+    () => JSON.stringify(preferences) !== savedPreferencesSnapshot,
+    [preferences, savedPreferencesSnapshot],
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -396,7 +404,11 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
       if (demoMode || !supabase || !workspaceId) {
         try {
           const raw = window.localStorage.getItem(`classcare:notification-preferences:${workspaceId}:${session.profile.id}`);
-          if (isMounted && raw) setPreferences(mergeNotificationPreferences(JSON.parse(raw)));
+          if (isMounted && raw) {
+            const merged = mergeNotificationPreferences(JSON.parse(raw));
+            setPreferences(merged);
+            setSavedPreferencesSnapshot(JSON.stringify(merged));
+          }
         } catch { /* Use defaults if local demo settings are unavailable. */ }
         return;
       }
@@ -406,7 +418,9 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
       ]);
       if (!isMounted) return;
       if (!error && data?.preferences) {
-        setPreferences(mergeNotificationPreferences(data.preferences));
+        const merged = mergeNotificationPreferences(data.preferences);
+        setPreferences(merged);
+        setSavedPreferencesSnapshot(JSON.stringify(merged));
       } else if (isMissingNotificationPreferencesTable(error)) {
         if (isMounted) setNotice('ยังโหลดการตั้งค่ารายงานไม่ได้ กรุณาอัปเดตฐานข้อมูลโรงเรียนก่อน แล้วลองใหม่');
       }
@@ -526,6 +540,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     if (demoMode || !supabase || !workspaceId) {
       try {
         window.localStorage.setItem(`classcare:notification-preferences:${workspaceId}:${session.profile.id}`, JSON.stringify(nextPreferences));
+        setSavedPreferencesSnapshot(JSON.stringify(nextPreferences));
         setNotice('บันทึกการตั้งค่าในเครื่องนี้แล้ว (โหมดตัวอย่าง)');
       } catch {
         setNotice('บันทึกการตั้งค่าไม่สำเร็จ กรุณาลองอีกครั้ง');
@@ -542,8 +557,11 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
       }, { onConflict: 'workspace_id,profile_id' });
       if (isMissingNotificationPreferencesTable(error)) {
         setNotice('ยังบันทึกการตั้งค่าไม่ได้ กรุณาอัปเดตฐานข้อมูลโรงเรียนก่อน แล้วลองใหม่');
+      } else if (error) {
+        setNotice(`บันทึกไม่สำเร็จ: ${error.message}`);
       } else {
-        setNotice(error ? `บันทึกไม่สำเร็จ: ${error.message}` : 'บันทึกตัวเลือกการรายงานของคุณครูแล้ว');
+        setSavedPreferencesSnapshot(JSON.stringify(nextPreferences));
+        setNotice('บันทึกตัวเลือกการรายงานของคุณครูแล้ว');
       }
     } catch (error) {
       setNotice(`บันทึกไม่สำเร็จ: ${error instanceof Error ? error.message : 'กรุณาลองอีกครั้ง'}`);
@@ -791,28 +809,6 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     } finally {
       setTelegramBusy(false);
     }
-  }
-
-  async function sendTodayReportTest() {
-    const today = getBangkokDate();
-    const selected = [
-      preferences.morningDigest.includeSchedule ? 'ตารางสอน' : null,
-      preferences.morningDigest.includeCalendar ? 'กิจกรรมและปฏิทิน' : null,
-      preferences.morningDigest.includeTasks ? 'งานติดตาม' : null,
-      preferences.attendance.homeroomEnabled ? 'เช็คชื่อประจำชั้น' : null,
-      preferences.attendance.subjectEnabled ? 'เช็คชื่อรายคาบ' : null,
-      preferences.afterDailyBrief ? 'สรุปประจำวัน' : null,
-      preferences.eveningDigest.enabled ? 'สรุปท้ายวัน' : null,
-    ].filter(Boolean);
-    const dateLabel = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeZone: 'Asia/Bangkok' }).format(new Date(`${today}T12:00:00+07:00`));
-    const body = [
-      `วันที่ ${dateLabel}`,
-      'ข้อความนี้ใช้ตรวจรูปแบบรายงานและการเชื่อมต่อ Telegram',
-      `หัวข้อที่เลือกไว้: ${selected.length ? selected.join(' · ') : 'ยังไม่ได้เลือกหัวข้อรายงาน'}`,
-      `รายงานตอนเช้า ${preferences.morningDigest.enabled ? `เปิด ${preferences.morningDigest.time} น.` : 'ปิด'} · รายงานท้ายวัน ${preferences.eveningDigest.enabled ? `เปิด ${preferences.eveningDigest.time} น.` : 'ปิด'}`,
-      'ข้อมูลนักเรียนจะแสดงเป็นจำนวนรวมตามการตั้งค่าความเป็นส่วนตัว',
-    ].join('\n');
-    await sendPersonalReport('daily_report_test', 'ทดสอบรายงานวันนี้', body);
   }
 
   async function sendTodayActualReport() {
@@ -2082,138 +2078,261 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
 
       {activeTab === 'settings' ? (
         <section className="mt-4 space-y-4">
-          <article className="nexus-card overflow-hidden border border-cyan-100">
-            <div className="flex flex-col gap-4 border-b border-cyan-100 bg-cyan-50/70 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3">
-                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-600 text-white"><Send size={20} /></span>
-                <div>
-                  <p className="text-xs font-black text-cyan-800">ตั้งค่าสำหรับบัญชีของคุณ</p>
-                  <h2 className="mt-1 text-xl font-black text-slate-950">เชื่อม Telegram เพื่อรับรายงาน</h2>
-                  <p className="mt-1 text-sm font-bold text-slate-600">ครูแต่ละคนเชื่อมบอตของตนเอง การเชื่อมนี้ไม่กระทบบัญชีครูคนอื่น</p>
+          {telegramStatus === 'connected' ? (
+            <article className="nexus-card overflow-hidden border border-emerald-200 bg-gradient-to-r from-emerald-50/70 via-white to-cyan-50/40 p-4 sm:p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-emerald-600 text-white">
+                    <Send size={20} />
+                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-black text-slate-950 sm:text-lg">
+                        เชื่อม Telegram แล้ว · @{telegramBotUsername || 'Telegram Bot'}
+                      </h2>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-black text-emerald-800">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                        พร้อมใช้งาน
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs font-semibold text-slate-600">
+                      แยกการตั้งค่าตามบัญชีคุณในโรงเรียนนี้ · Token ถูกเข้ารหัสและยืนยันปลายทางแล้ว
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    aria-checked={preferences.telegramEnabled}
+                    className={`inline-flex h-10 items-center gap-2.5 rounded-xl px-3.5 text-xs font-black ring-1 transition ${
+                      preferences.telegramEnabled
+                        ? 'bg-emerald-600 text-white ring-emerald-700'
+                        : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'
+                    }`}
+                    onClick={() => {
+                      const nextPreferences = { ...preferences, telegramEnabled: !preferences.telegramEnabled };
+                      setPreferences(nextPreferences);
+                      void savePreferences(nextPreferences);
+                    }}
+                    role="switch"
+                    type="button"
+                  >
+                    <span className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition ${preferences.telegramEnabled ? 'bg-white/30 justify-end' : 'bg-slate-200 justify-start'}`}>
+                      <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+                    </span>
+                    {preferences.telegramEnabled ? 'เปิดรับแจ้งเตือน Telegram อยู่' : 'ปิดรับแจ้งเตือน Telegram อยู่'}
+                  </button>
+                  <button
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-black text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-50 disabled:opacity-50"
+                    disabled={telegramBusy}
+                    onClick={() => void sendTelegramTest()}
+                    type="button"
+                  >
+                    <Send size={14} />
+                    ทดสอบเชื่อมต่อ
+                  </button>
+                  <button
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-black text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-50 disabled:opacity-50"
+                    disabled={telegramBusy}
+                    onClick={() => void disconnectTelegram()}
+                    type="button"
+                  >
+                    <AlertTriangle size={14} />
+                    ยกเลิกการเชื่อม
+                  </button>
                 </div>
               </div>
-              <span className={`inline-flex items-center gap-2 self-start rounded-full px-3 py-2 text-xs font-black ${telegramStatus === 'connected' ? 'bg-emerald-100 text-emerald-800' : telegramStatus === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-white text-slate-600 ring-1 ring-slate-200'}`}>
-                <span className="h-2 w-2 rounded-full bg-current" />
-                {telegramStatus === 'connected' ? 'เชื่อมแล้ว' : telegramStatus === 'pending' ? 'รอยืนยันรหัส' : 'ยังไม่ได้เชื่อม'}
-              </span>
-            </div>
-
-            <div className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
-              <div className="space-y-4">
-                {telegramStatus !== 'connected' ? (
-                  <>
-                    <label className="block text-sm font-black text-slate-800">
-                      Telegram Bot Token
-                      <input
-                        autoComplete="off"
-                        className="mt-2 h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100"
-                        onChange={(event) => setTelegramToken(event.target.value)}
-                        placeholder="วาง token ที่ได้จาก BotFather"
-                        spellCheck={false}
-                        type="password"
-                        value={telegramToken}
-                      />
-                      <span className="mt-1 block text-xs font-medium leading-5 text-slate-500">วาง Token จาก BotFather แล้วกดปุ่มบันทึกด้านล่าง ระบบจะเข้ารหัสให้</span>
-                    </label>
-                    <label className="block text-sm font-black text-slate-800">
-                      Telegram Chat ID
-                      <input autoComplete="off" className="mt-2 h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100" inputMode="numeric" onChange={(event) => setTelegramChatId(event.target.value.replace(/[^\d-]/g, ''))} placeholder="ตัวเลข Chat ID ของคุณ" spellCheck={false} value={telegramChatId} />
-                      <span className="mt-1 block text-xs font-medium leading-5 text-slate-500">เปิดบอตของคุณแล้วกด Start จากนั้นหา ID ได้จาก @userinfobot · อย่าส่ง Token ให้ผู้อื่น</span>
-                    </label>
-                    {telegramBotUrl ? (
-                      <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4">
-                        <p className="text-sm font-black text-sky-950">เริ่มคุยกับบอตก่อน</p>
-                        <p className="mt-1 text-xs leading-5 text-slate-600">กดเปิด Telegram แล้วกด Start จากนั้นกลับมากรอก Token และ Chat ID</p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <a className="inline-flex h-10 items-center gap-2 rounded-xl bg-sky-700 px-4 text-xs font-black text-white" href={telegramBotUrl} rel="noreferrer" target="_blank"><ExternalLink size={14} />เปิด Telegram</a>
-                          <button className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-xs font-black text-sky-800 ring-1 ring-sky-200 disabled:opacity-50" disabled={telegramBusy || !telegramToken.trim()} onClick={() => void startTelegramConnection()} type="button"><RefreshCw size={14} />ส่งรหัสยืนยัน</button>
-                        </div>
-                      </div>
-                    ) : null}
-                    {telegramStatus === 'pending' ? (
-                      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-                        <label className="block text-sm font-black text-amber-950">ขั้นสุดท้าย: กรอกรหัส 6 หลักจาก Telegram
-                          <input autoComplete="one-time-code" className="mt-2 h-12 w-full rounded-xl border border-amber-200 bg-white px-4 text-center font-mono text-xl font-black tracking-[0.35em]" inputMode="numeric" maxLength={6} onChange={(event) => setTelegramCode(event.target.value.replace(/\D/g, '').slice(0, 6))} value={telegramCode} />
-                        </label>
-                        <button className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 text-sm font-black text-white disabled:opacity-50" disabled={telegramBusy || telegramCode.length !== 6} onClick={() => void confirmTelegramConnection()} type="button"><CheckCircle2 size={16} />{telegramBusy ? 'กำลังบันทึก…' : 'ยืนยันรหัสและบันทึกการเชื่อมต่อ'}</button>
-                      </div>
-                    ) : null}
-                    {!telegramBotUrl && telegramStatus !== 'pending' ? (
-                      <button className="blue-action inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-black disabled:opacity-50" disabled={telegramBusy || !telegramToken.trim() || !telegramChatId.trim()} onClick={() => void connectTelegramWithChatId()} type="button"><KeyRound size={16} />{telegramBusy ? 'กำลังตรวจสอบและบันทึก…' : 'บันทึก Token และส่งรหัสยืนยัน'}</button>
-                    ) : null}
-                  </>
-                ) : (
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-                    <p className="text-sm font-black text-emerald-950">เชื่อมกับ @{telegramBotUsername || 'Telegram Bot'} แล้ว</p>
-                    <p className="mt-1 text-xs leading-5 text-emerald-800">token ถูกเก็บแบบเข้ารหัส และปลายทางถูกยืนยันจากบัญชี Telegram ที่รับรหัส</p>
-                    <label className="mt-4 flex items-start gap-3 rounded-xl bg-white p-3 text-sm font-bold text-slate-800 ring-1 ring-emerald-200">
-                      <input checked={preferences.telegramEnabled} className="mt-0.5 h-4 w-4 accent-emerald-600" onChange={(event) => {
-                        const nextPreferences = { ...preferences, telegramEnabled: event.target.checked };
-                        setPreferences(nextPreferences);
-                        void savePreferences(nextPreferences);
-                      }} type="checkbox" />
-                      <span>อนุญาตให้ส่งรายงานมาที่ Telegram นี้</span>
-                    </label>
-                    <button className="mt-3 inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-black text-white disabled:opacity-50" disabled={telegramBusy} onClick={() => void sendTelegramTest()} type="button"><Send size={14} />ส่งข้อความทดสอบ</button>
-                    <button className="ml-2 mt-3 inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-xs font-black text-rose-700 ring-1 ring-rose-200 disabled:opacity-50" disabled={telegramBusy} onClick={() => void disconnectTelegram()} type="button"><AlertTriangle size={14} />ยกเลิกการเชื่อม</button>
+            </article>
+          ) : (
+            <article className="nexus-card overflow-hidden border border-cyan-100">
+              <div className="flex flex-col gap-4 border-b border-cyan-100 bg-cyan-50/70 p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-600 text-white"><Send size={20} /></span>
+                  <div>
+                    <p className="text-xs font-black text-cyan-800">ตั้งค่าสำหรับบัญชีของคุณ</p>
+                    <h2 className="mt-1 text-xl font-black text-slate-950">เชื่อม Telegram เพื่อรับรายงาน</h2>
+                    <p className="mt-1 text-sm font-bold text-slate-600">ครูแต่ละคนเชื่อมบอตของตนเอง การเชื่อมนี้ไม่กระทบบัญชีครูคนอื่น</p>
                   </div>
-                )}
+                </div>
+                <span className={`inline-flex items-center gap-2 self-start rounded-full px-3 py-2 text-xs font-black ${telegramStatus === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-white text-slate-600 ring-1 ring-slate-200'}`}>
+                  <span className="h-2 w-2 rounded-full bg-current" />
+                  {telegramStatus === 'pending' ? 'รอยืนยันรหัส' : 'ยังไม่ได้เชื่อม'}
+                </span>
               </div>
 
-              <aside className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <h3 className="font-black text-slate-900">วิธีเชื่อมแบบสั้น ๆ</h3>
-                <ol className="mt-3 space-y-3 text-xs font-semibold leading-5 text-slate-600">
-                  <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-cyan-800 ring-1 ring-slate-200">1</span><span>สร้างบอตกับ <b>BotFather</b> แล้วเปิดแชตบอต กด <b>Start</b></span></li>
-                  <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-cyan-800 ring-1 ring-slate-200">2</span><span>วาง <b>Bot Token</b> และ <b>Chat ID</b> ของคุณในช่องด้านซ้าย</span></li>
-                  <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-cyan-800 ring-1 ring-slate-200">3</span><span>กดส่งรหัส แล้วกรอกรหัส 6 หลักเพื่อยืนยันปลายทาง</span></li>
-                </ol>
-                <p className="mt-4 rounded-xl bg-white p-3 text-[11px] font-semibold leading-5 text-slate-500 ring-1 ring-slate-200">ระบบเข้ารหัส Token และแยกการเชื่อมตามบัญชีครู ห้ามส่ง Token ในแชตหรือให้ผู้อื่น</p>
-              </aside>
-            </div>
-          </article>
+              <div className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
+                <div className="space-y-4">
+                  <label className="block text-sm font-black text-slate-800">
+                    Telegram Bot Token
+                    <input
+                      autoComplete="off"
+                      className="mt-2 h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100"
+                      onChange={(event) => setTelegramToken(event.target.value)}
+                      placeholder="วาง token ที่ได้จาก BotFather"
+                      spellCheck={false}
+                      type="password"
+                      value={telegramToken}
+                    />
+                    <span className="mt-1 block text-xs font-medium leading-5 text-slate-500">วาง Token จาก BotFather แล้วกดปุ่มบันทึกด้านล่าง ระบบจะเข้ารหัสให้</span>
+                  </label>
+                  <label className="block text-sm font-black text-slate-800">
+                    Telegram Chat ID
+                    <input autoComplete="off" className="mt-2 h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 font-mono text-sm font-semibold text-slate-900 outline-none focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100" inputMode="numeric" onChange={(event) => setTelegramChatId(event.target.value.replace(/[^\d-]/g, ''))} placeholder="ตัวเลข Chat ID ของคุณ" spellCheck={false} value={telegramChatId} />
+                    <span className="mt-1 block text-xs font-medium leading-5 text-slate-500">เปิดบอตของคุณแล้วกด Start จากนั้นหา ID ได้จาก @userinfobot · อย่าส่ง Token ให้ผู้อื่น</span>
+                  </label>
+                  {telegramBotUrl ? (
+                    <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4">
+                      <p className="text-sm font-black text-sky-950">เริ่มคุยกับบอตก่อน</p>
+                      <p className="mt-1 text-xs leading-5 text-slate-600">กดเปิด Telegram แล้วกด Start จากนั้นกลับมากรอก Token และ Chat ID</p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <a className="inline-flex h-10 items-center gap-2 rounded-xl bg-sky-700 px-4 text-xs font-black text-white" href={telegramBotUrl} rel="noreferrer" target="_blank"><ExternalLink size={14} />เปิด Telegram</a>
+                        <button className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-xs font-black text-sky-800 ring-1 ring-sky-200 disabled:opacity-50" disabled={telegramBusy || !telegramToken.trim()} onClick={() => void startTelegramConnection()} type="button"><RefreshCw size={14} />ส่งรหัสยืนยัน</button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {telegramStatus === 'pending' ? (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                      <label className="block text-sm font-black text-amber-950">ขั้นสุดท้าย: กรอกรหัส 6 หลักจาก Telegram
+                        <input autoComplete="one-time-code" className="mt-2 h-12 w-full rounded-xl border border-amber-200 bg-white px-4 text-center font-mono text-xl font-black tracking-[0.35em]" inputMode="numeric" maxLength={6} onChange={(event) => setTelegramCode(event.target.value.replace(/\D/g, '').slice(0, 6))} value={telegramCode} />
+                      </label>
+                      <button className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 text-sm font-black text-white disabled:opacity-50" disabled={telegramBusy || telegramCode.length !== 6} onClick={() => void confirmTelegramConnection()} type="button"><CheckCircle2 size={16} />{telegramBusy ? 'กำลังบันทึก…' : 'ยืนยันรหัสและบันทึกการเชื่อมต่อ'}</button>
+                    </div>
+                  ) : null}
+                  {!telegramBotUrl && telegramStatus !== 'pending' ? (
+                    <button className="blue-action inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-black disabled:opacity-50" disabled={telegramBusy || !telegramToken.trim() || !telegramChatId.trim()} onClick={() => void connectTelegramWithChatId()} type="button"><KeyRound size={16} />{telegramBusy ? 'กำลังตรวจสอบและบันทึก…' : 'บันทึก Token และส่งรหัสยืนยัน'}</button>
+                  ) : null}
+                </div>
+
+                <aside className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                  <h3 className="font-black text-slate-900">วิธีเชื่อมแบบสั้น ๆ</h3>
+                  <ol className="mt-3 space-y-3 text-xs font-semibold leading-5 text-slate-600">
+                    <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-cyan-800 ring-1 ring-slate-200">1</span><span>สร้างบอตกับ <b>BotFather</b> แล้วเปิดแชตบอต กด <b>Start</b></span></li>
+                    <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-cyan-800 ring-1 ring-slate-200">2</span><span>วาง <b>Bot Token</b> และ <b>Chat ID</b> ของคุณในช่องด้านซ้าย</span></li>
+                    <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white text-cyan-800 ring-1 ring-slate-200">3</span><span>กดส่งรหัส แล้วกรอกรหัส 6 หลักเพื่อยืนยันปลายทาง</span></li>
+                  </ol>
+                  <p className="mt-4 rounded-xl bg-white p-3 text-[11px] font-semibold leading-5 text-slate-500 ring-1 ring-slate-200">ระบบเข้ารหัส Token และแยกการเชื่อมตามบัญชีครู ห้ามส่ง Token ในแชตหรือให้ผู้อื่น</p>
+                </aside>
+              </div>
+            </article>
+          )}
 
           <section className="space-y-4">
-            <div className="nexus-card flex flex-col gap-4 border border-cyan-100 bg-cyan-50/50 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-xs font-black text-cyan-800">ตั้งค่ารายงานส่วนตัว</p>
-                <h2 className="mt-1 text-xl font-black text-slate-950">เลือกเรื่องที่อยากให้แจ้งและเวลาที่สะดวก</h2>
-                <p className="mt-1 text-sm font-bold text-slate-600">การตั้งค่านี้เป็นของบัญชีคุณในโรงเรียนที่เลือก ครูคนอื่นมีค่าของตนเอง</p>
-              </div>
-              <label className="flex items-center gap-3 rounded-2xl bg-white px-4 py-3 ring-1 ring-slate-200">
-                <input checked={preferences.telegramEnabled} className="h-5 w-5 accent-cyan-600" onChange={(event) => updatePreferences((current) => ({ ...current, telegramEnabled: event.target.checked }))} type="checkbox" />
-                <span><span className="block text-sm font-black text-slate-900">รับรายงานผ่าน Telegram</span><span className="block text-xs font-bold text-slate-500">ต้องเชื่อม Telegram ด้านบนก่อน</span></span>
-              </label>
-            </div>
+            <article className="nexus-card border border-sky-100 p-4 sm:p-5">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-black text-slate-950">ขอบเขตห้องเรียนที่รับรายงาน</h3>
+                    <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-black text-sky-900">
+                      {reportClassrooms.length > 0
+                        ? `${reportClassrooms.length} ห้อง: ${reportClassrooms.map((room) => room.name).join(', ')}`
+                        : 'ยังไม่ได้เลือกห้อง'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs font-semibold text-slate-500">
+                    ใช้กับตารางสอน ผลเช็กชื่อ เงินออม และสรุปประจำวัน (ปฏิทินโรงเรียนเป็นข้อมูลระดับโรงเรียน)
+                  </p>
+                </div>
 
-            <article className="nexus-card border border-sky-100 p-5">
-              <h3 className="font-black text-slate-950">เลือกชั้นและห้องที่ต้องการรับรายงาน</h3>
-              <p className="mt-1 text-sm text-slate-600">ใช้กับผลเช็คชื่อ รายงานเงินออม และสรุปประจำวัน แยกตามบัญชีของคุณ</p>
-              <div className="mt-4 flex flex-wrap gap-3">
-                <label className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"><input type="radio" name="report-room-scope" checked={preferences.reportClassroomIds === null} onChange={() => updatePreferences((current) => ({ ...current, reportClassroomIds: null }))} />ทุกห้องที่ฉันมีสิทธิ์</label>
-                <label className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-bold"><input type="radio" name="report-room-scope" checked={preferences.reportClassroomIds !== null} onChange={() => updatePreferences((current) => ({ ...current, reportClassroomIds: reportClassrooms.map((room) => room.id) }))} />เลือกเฉพาะห้อง</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-black transition ${preferences.reportClassroomIds === null ? 'border-sky-500 bg-sky-50 text-sky-950' : 'border-slate-200 bg-white text-slate-700'}`}>
+                    <input
+                      checked={preferences.reportClassroomIds === null}
+                      className="accent-sky-600"
+                      name="report-room-scope"
+                      onChange={() => {
+                        setIsClassroomPickerExpanded(false);
+                        updatePreferences((current) => ({ ...current, reportClassroomIds: null }));
+                      }}
+                      type="radio"
+                    />
+                    ทุกห้องที่ฉันมีสิทธิ์
+                  </label>
+                  <label className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-black transition ${preferences.reportClassroomIds !== null ? 'border-sky-500 bg-sky-50 text-sky-950' : 'border-slate-200 bg-white text-slate-700'}`}>
+                    <input
+                      checked={preferences.reportClassroomIds !== null}
+                      className="accent-sky-600"
+                      name="report-room-scope"
+                      onChange={() => {
+                        setIsClassroomPickerExpanded(true);
+                        updatePreferences((current) => ({
+                          ...current,
+                          reportClassroomIds: current.reportClassroomIds ?? reportClassrooms.map((room) => room.id),
+                        }));
+                      }}
+                      type="radio"
+                    />
+                    เลือกเฉพาะห้อง
+                  </label>
+                  {preferences.reportClassroomIds !== null ? (
+                    <button
+                      className="inline-flex h-9 items-center gap-1 rounded-xl bg-slate-100 px-3 text-xs font-black text-slate-700 transition hover:bg-slate-200"
+                      onClick={() => setIsClassroomPickerExpanded((prev) => !prev)}
+                      type="button"
+                    >
+                      {isClassroomPickerExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      {isClassroomPickerExpanded ? 'ซ่อนรายการห้อง' : 'แก้ไขห้องที่เลือก'}
+                    </button>
+                  ) : null}
+                </div>
               </div>
-              {preferences.reportClassroomIds !== null && <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {reportGrades.map((grade) => {
-                  const rooms = preferenceClassroomScope.allClassrooms.filter((room) => room.name.split('/')[0] === grade);
-                  const allChecked = rooms.every((room) => preferences.reportClassroomIds?.includes(room.id));
-                  return <fieldset key={grade} className="rounded-2xl border border-sky-100 bg-sky-50/40 p-3">
-                    <legend className="px-1 text-sm font-black text-sky-900">ชั้น {grade}</legend>
-                    <label className="flex items-center gap-2 border-b border-sky-100 pb-2 text-sm font-bold"><input type="checkbox" checked={allChecked} onChange={(event) => updatePreferences((current) => ({ ...current, reportClassroomIds: event.target.checked ? [...new Set([...(current.reportClassroomIds || []), ...rooms.map((room) => room.id)])] : (current.reportClassroomIds || []).filter((id) => !rooms.some((room) => room.id === id)) }))} />เลือกทุกห้องในชั้นนี้</label>
-                    {rooms.map((room) => <label key={room.id} className="mt-2 flex items-center gap-2 rounded-lg bg-white p-2 text-sm"><input type="checkbox" checked={preferences.reportClassroomIds?.includes(room.id) || false} onChange={(event) => updatePreferences((current) => ({ ...current, reportClassroomIds: event.target.checked ? [...new Set([...(current.reportClassroomIds || []), room.id])] : (current.reportClassroomIds || []).filter((id) => id !== room.id) }))} />{room.name}</label>)}
-                  </fieldset>;
-                })}
-              </div>}
-              <p className="mt-3 text-sm font-bold text-sky-800">เลือกแล้ว {reportClassrooms.length} ห้อง{reportClassrooms.length ? `: ${reportClassrooms.map((room) => room.name).join(', ')}` : ' — จะไม่ส่งรายงานห้องเรียนจนกว่าจะเลือกห้อง'}</p>
-              <p className="mt-1 text-xs text-slate-500">กิจกรรมปฏิทินส่วนกลางยังเป็นข้อมูลระดับโรงเรียน กดบันทึกการตั้งค่าด้านล่างเพื่อใช้กับรายงานอัตโนมัติ</p>
+
+              {preferences.reportClassroomIds !== null && isClassroomPickerExpanded ? (
+                <div className="mt-4 grid gap-3 border-t border-sky-100 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {reportGrades.map((grade) => {
+                    const rooms = preferenceClassroomScope.allClassrooms.filter((room) => room.name.split('/')[0] === grade);
+                    const allChecked = rooms.every((room) => preferences.reportClassroomIds?.includes(room.id));
+                    return (
+                      <fieldset className="rounded-2xl border border-sky-100 bg-sky-50/40 p-3" key={grade}>
+                        <legend className="px-1 text-xs font-black text-sky-900">ชั้น {grade}</legend>
+                        <label className="flex items-center gap-2 border-b border-sky-100 pb-2 text-xs font-bold text-slate-800">
+                          <input
+                            checked={allChecked}
+                            className="accent-sky-600"
+                            onChange={(event) => updatePreferences((current) => ({
+                              ...current,
+                              reportClassroomIds: event.target.checked
+                                ? [...new Set([...(current.reportClassroomIds || []), ...rooms.map((room) => room.id)])]
+                                : (current.reportClassroomIds || []).filter((id) => !rooms.some((room) => room.id === id)),
+                            }))}
+                            type="checkbox"
+                          />
+                          เลือกทุกห้องในชั้นนี้
+                        </label>
+                        {rooms.map((room) => (
+                          <label className="mt-2 flex items-center gap-2 rounded-lg bg-white p-2 text-xs font-bold text-slate-800" key={room.id}>
+                            <input
+                              checked={preferences.reportClassroomIds?.includes(room.id) || false}
+                              className="accent-sky-600"
+                              onChange={(event) => updatePreferences((current) => ({
+                                ...current,
+                                reportClassroomIds: event.target.checked
+                                  ? [...new Set([...(current.reportClassroomIds || []), room.id])]
+                                  : (current.reportClassroomIds || []).filter((id) => id !== room.id),
+                              }))}
+                              type="checkbox"
+                            />
+                            {room.name}
+                          </label>
+                        ))}
+                      </fieldset>
+                    );
+                  })}
+                </div>
+              ) : null}
+              {preferences.reportClassroomIds !== null && reportClassrooms.length === 0 ? (
+                <p className="mt-2 text-xs font-bold text-amber-700">
+                  ยังไม่ได้เลือกห้องเรียน — ระบบจะไม่ส่งรายงานเฉพาะห้องจนกว่าจะเลือกอย่างน้อย 1 ห้อง
+                </p>
+              ) : null}
             </article>
 
             <TelegramAutomationPanel
+              hasUnsavedChanges={hasUnsavedChanges}
               homeroomClassroomNames={preferenceClassroomScope.homeroomClassrooms.map((room) => room.name)}
               isSaving={isSavingPreferences}
               onSave={() => savePreferences()}
               onSendPreviewMessage={(title, body) => sendPersonalReport('daily_report_test', title, body)}
               onSendTodayActualReport={sendTodayActualReport}
-              onSendTodayReportTest={sendTodayReportTest}
               onSendTodaySavingsSummary={sendTodaySavingsSummary}
               onUpdate={updatePreferences}
               preferences={preferences}
