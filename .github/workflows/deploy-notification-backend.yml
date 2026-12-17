@@ -141,8 +141,8 @@ jobs:
 
           response_line=""
           for _ in $(seq 1 15); do
-            response_line="$(psql "$database_url" -X -t -A -F $'\t' -v ON_ERROR_STOP=1 -v req_id="$req_id" -c \
-              "SELECT status_code, coalesce(content, ''), coalesce(error_msg, '') FROM net._http_response WHERE id = :req_id LIMIT 1;")"
+            response_line="$(printf "SELECT status_code, coalesce(content, ''), coalesce(error_msg, '') FROM net._http_response WHERE id = :req_id LIMIT 1;\n" \
+              | psql "$database_url" -X -t -A -F $'\t' -v ON_ERROR_STOP=1 -v req_id="$req_id")"
             if [ -n "$response_line" ]; then
               break
             fi
