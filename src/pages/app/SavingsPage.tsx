@@ -34,6 +34,7 @@ import { getBangkokDate } from '../../lib/date';
 import { formatThaiOfficialDate, buildOfficialReportCss, escapeOfficialHtml } from '../../lib/officialReport';
 import { isSupabaseReady, supabase } from '../../lib/supabaseClient';
 import { getClassroomScopeBadge, getTeacherClassroomScope } from '../../lib/teacherClassrooms';
+import { sendTeacherSavingsAlert } from '../../lib/teacherNotificationReports';
 import type { AppSessionContext } from '../../types/core';
 
 interface SavingsPageProps {
@@ -705,6 +706,22 @@ export function SavingsPage({ session }: SavingsPageProps) {
       source: 'savings_center',
     });
     setTransactions((current) => [transaction, ...current]);
+    const classroomName = classrooms.find((c) => c.id === classroomId)?.name || session.workspace.classroomName || 'ห้องเรียน';
+    const studentName = `${selectedStudent.first_name || ''} ${selectedStudent.last_name || ''}`.trim();
+    void sendTeacherSavingsAlert({
+      classroomId,
+      classroomName,
+      dateStr: transaction.transaction_date,
+      depositCount: transaction.transaction_type === 'deposit' ? 1 : 0,
+      depositTotal: transaction.transaction_type === 'deposit' ? Number(transaction.amount || 0) : 0,
+      eventId: transaction.id,
+      isBatch: false,
+      maxSingleAmount: Number(transaction.amount || 0),
+      session,
+      studentName,
+      withdrawalCount: transaction.transaction_type === 'withdrawal' ? 1 : 0,
+      withdrawalTotal: transaction.transaction_type === 'withdrawal' ? Number(transaction.amount || 0) : 0,
+    });
     savingsDraft.clear();
     setNotice('บันทึกเงินออมแล้ว');
     setIsSubmitting(false);
@@ -960,7 +977,22 @@ export function SavingsPage({ session }: SavingsPageProps) {
 
       setTransactions((current) => [...newTransactions, ...current]);
       setDraftDeposits({});
-        savingsDraft.clear();
+      savingsDraft.clear();
+      const maxSingleAmount = newTransactions.reduce((maxVal, tx) => Math.max(maxVal, Number(tx.amount || 0)), 0);
+      const classroomName = classrooms.find((c) => c.id === classroomId)?.name || session.workspace.classroomName || 'ห้องเรียน';
+      void sendTeacherSavingsAlert({
+        classroomId,
+        classroomName,
+        dateStr: today,
+        depositCount: studentIdsToSave.length,
+        depositTotal: totalDeposited,
+        eventId: `batch:${today}:${Date.now()}`,
+        isBatch: true,
+        maxSingleAmount,
+        session,
+        withdrawalCount: 0,
+        withdrawalTotal: 0,
+      });
       setNotice(`บันทึกเงินออมประจำวันสำเร็จ (${studentIdsToSave.length} คน รวม ${formatBaht(totalDeposited)} ฿)`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

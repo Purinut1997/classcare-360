@@ -28,16 +28,20 @@ interface ParsedPreferences {
   calendar: {
     advanceDays: number[];
     enabled: boolean;
+    eventTypes: string[];
+    fridayPreviewForMonday: boolean;
     includeNotes: boolean;
     includeToday: boolean;
     reminderTime: string;
   };
   classReminder: {
     activeDays: string[];
+    detailLevel: 'minimal' | 'standard';
     enabled: boolean;
     includeSubstitute: boolean;
     leadMinutes: number;
     onlyMyTeacherName: boolean;
+    scheduleScope: 'my_timetable' | 'selected_rooms';
     skipHolidays: boolean;
   };
   customReminders: CustomReminderRule[];
@@ -48,6 +52,14 @@ interface ParsedPreferences {
     includeSavings: boolean;
     time: string;
   };
+  instantAlerts: {
+    earlyWarningPush: {
+      enabled: boolean;
+      includeStudentNames: boolean;
+      minSeverity: 'high' | 'medium';
+      onlyNewToday: boolean;
+    };
+  };
   messageDesign: MessageDesign;
   morningDigest: {
     enabled: boolean;
@@ -55,9 +67,19 @@ interface ParsedPreferences {
     includeDuty: boolean;
     includeSchedule: boolean;
     includeTasks: boolean;
+    scheduleScope: 'my_timetable' | 'selected_rooms';
+    skipHolidays: boolean;
     time: string;
+    weekdays: number[];
   };
   reportClassroomIds: string[] | null;
+  smartNudge: {
+    uncheckedAttendance: {
+      enabled: boolean;
+      skipHolidays: boolean;
+      time: string;
+    };
+  };
   summaryOnly: boolean;
   telegramEnabled: boolean;
   weeklyLeaderboard: {
@@ -120,7 +142,7 @@ interface WorkspaceRuntimeCache {
   dutyLoaded: boolean;
   dutyTasks: Array<{ classroom_id: string | null; id: string; name: string }>;
   dutyAssignments: Array<{ duty_task_id: string }>;
-  openSignals: Array<{ id: string; severity: string; student_id: string | null }>;
+  openSignals: Array<{ evaluation_date: string | null; id: string; reason: string; severity: string; signal_type: string; student_id: string | null }>;
   savingsLoaded: boolean;
   savingsRows: Array<{ amount: number; student_id: string; transaction_type: string }>;
   scheduleSettings: ScheduleSettingsJson | null;
@@ -272,15 +294,28 @@ function parsePreferences(raw: unknown): ParsedPreferences {
   const rawClass = (obj.classReminder && typeof obj.classReminder === 'object' ? obj.classReminder : {}) as Record<string, unknown>;
   const rawLb = (obj.weeklyLeaderboard && typeof obj.weeklyLeaderboard === 'object' ? obj.weeklyLeaderboard : {}) as Record<string, unknown>;
   const rawDesign = (obj.messageDesign && typeof obj.messageDesign === 'object' ? obj.messageDesign : {}) as Record<string, unknown>;
+  const rawInstant = (obj.instantAlerts && typeof obj.instantAlerts === 'object' ? obj.instantAlerts : {}) as Record<string, unknown>;
+  const rawEw = (rawInstant.earlyWarningPush && typeof rawInstant.earlyWarningPush === 'object' ? rawInstant.earlyWarningPush : {}) as Record<string, unknown>;
+  const rawNudge = (obj.smartNudge && typeof obj.smartNudge === 'object' ? obj.smartNudge : {}) as Record<string, unknown>;
+  const rawNudgeAtt = (rawNudge.uncheckedAttendance && typeof rawNudge.uncheckedAttendance === 'object' ? rawNudge.uncheckedAttendance : {}) as Record<string, unknown>;
 
   const sanitizeTime = (v: unknown, fb: string) =>
     typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : fb;
 
+  const sanitizeWeekdays = (v: unknown, fb: number[]) => {
+    if (!Array.isArray(v)) return fb;
+    const clean = Array.from(new Set(v.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 7))).sort((a, b) => a - b);
+    return clean.length > 0 ? clean : fb;
+  };
+
   const advanceDays = Array.isArray(rawCal.advanceDays)
     ? Array.from(new Set(rawCal.advanceDays.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 30))).sort((a, b) => a - b)
-    : rawCal.enabled === true
-      ? [1]
-      : [1, 3];
+    : [1];
+
+  const validEventTypes = new Set(['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline']);
+  const eventTypes = Array.isArray(rawCal.eventTypes)
+    ? Array.from(new Set(rawCal.eventTypes.filter((t): t is string => typeof t === 'string' && validEventTypes.has(t))))
+    : ['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline'];
 
   const leadMinutesRaw = Number(rawClass.leadMinutes);
   const leadMinutes = Number.isFinite(leadMinutesRaw)
@@ -319,6 +354,9 @@ function parsePreferences(raw: unknown): ParsedPreferences {
     morningDigest: {
       enabled: rawMorning.enabled === true,
       time: sanitizeTime(rawMorning.time, '06:30'),
+      weekdays: sanitizeWeekdays(rawMorning.weekdays, [1, 2, 3, 4, 5]),
+      skipHolidays: rawMorning.skipHolidays !== false,
+      scheduleScope: rawMorning.scheduleScope === 'selected_rooms' ? 'selected_rooms' : 'my_timetable',
       includeSchedule: rawMorning.includeSchedule !== false,
       includeCalendar: rawMorning.includeCalendar !== false,
       includeTasks: rawMorning.includeTasks === true,
@@ -326,10 +364,12 @@ function parsePreferences(raw: unknown): ParsedPreferences {
     },
     calendar: {
       enabled: rawCal.enabled === true,
-      reminderTime: sanitizeTime(rawCal.reminderTime, '07:00'),
-      includeToday: rawCal.includeToday !== false,
+      reminderTime: sanitizeTime(rawCal.reminderTime, '17:30'),
+      includeToday: rawCal.includeToday === true,
       advanceDays,
-      includeNotes: rawCal.includeNotes === true,
+      includeNotes: rawCal.includeNotes !== false,
+      fridayPreviewForMonday: rawCal.fridayPreviewForMonday !== false,
+      eventTypes: eventTypes.length > 0 ? eventTypes : ['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline'],
     },
     classReminder: {
       enabled: rawClass.enabled === true,
@@ -338,6 +378,23 @@ function parsePreferences(raw: unknown): ParsedPreferences {
       includeSubstitute: rawClass.includeSubstitute !== false,
       onlyMyTeacherName: rawClass.onlyMyTeacherName === true,
       activeDays,
+      scheduleScope: rawClass.scheduleScope === 'selected_rooms' ? 'selected_rooms' : 'my_timetable',
+      detailLevel: rawClass.detailLevel === 'standard' ? 'standard' : 'minimal',
+    },
+    instantAlerts: {
+      earlyWarningPush: {
+        enabled: rawEw.enabled === true,
+        minSeverity: rawEw.minSeverity === 'medium' ? 'medium' : 'high',
+        onlyNewToday: rawEw.onlyNewToday !== false,
+        includeStudentNames: rawEw.includeStudentNames === true,
+      },
+    },
+    smartNudge: {
+      uncheckedAttendance: {
+        enabled: rawNudgeAtt.enabled === true,
+        time: sanitizeTime(rawNudgeAtt.time, '09:30'),
+        skipHolidays: rawNudgeAtt.skipHolidays !== false,
+      },
     },
     eveningDigest: {
       enabled: rawEvening.enabled === true,
@@ -405,6 +462,7 @@ function getCalendarTypeLabel(dayType: string): string {
   if (dayType === 'activity') return 'กิจกรรม';
   if (dayType === 'makeup') return 'เรียนชดเชย';
   if (dayType === 'closed') return 'ปิดเรียน';
+  if (dayType === 'home_visit_deadline') return 'กำหนดส่งเยี่ยมบ้าน';
   return 'กำหนดการ';
 }
 
@@ -460,7 +518,7 @@ async function getWorkspaceCache(
       serviceClient.from('workspaces').select('name').eq('id', workspaceId).maybeSingle(),
       serviceClient.from('classrooms').select('id,name').eq('workspace_id', workspaceId).eq('status', 'active').order('name'),
       serviceClient.from('students').select('id,classroom_id,first_name,last_name').eq('workspace_id', workspaceId).eq('status', 'active'),
-      serviceClient.from('early_warning_signals').select('id,severity,student_id').eq('workspace_id', workspaceId).eq('status', 'open'),
+      serviceClient.from('early_warning_signals').select('id,severity,student_id,evaluation_date,signal_type,reason').eq('workspace_id', workspaceId).eq('status', 'open'),
       serviceClient.from('workspace_schedule_settings').select('settings').eq('workspace_id', workspaceId).maybeSingle(),
     ]);
 
@@ -468,7 +526,7 @@ async function getWorkspaceCache(
     workspaceName: String(wsRow?.name || 'ClassCare 360'),
     classrooms: (roomRows || []) as Array<{ id: string; name: string }>,
     students: (studentRows || []) as Array<{ classroom_id: string | null; first_name: string | null; id: string; last_name: string | null }>,
-    openSignals: (signalRows || []) as Array<{ id: string; severity: string; student_id: string | null }>,
+    openSignals: (signalRows || []) as Array<{ evaluation_date: string | null; id: string; reason: string; severity: string; signal_type: string; student_id: string | null }>,
     scheduleSettings: schedRow?.settings && typeof schedRow.settings === 'object' ? (schedRow.settings as ScheduleSettingsJson) : null,
     coreLoaded: true,
     calendarLoaded: false,
@@ -497,14 +555,35 @@ async function ensureCalendarLoaded(
   if (cache.calendarLoaded) return;
   cache.calendarLoaded = true;
   const endDate = addDaysIso(dateStr, 15);
-  const { data } = await serviceClient
-    .from('school_calendar_days')
-    .select('calendar_date,title,day_type,metadata')
-    .eq('workspace_id', workspaceId)
-    .gte('calendar_date', dateStr)
-    .lte('calendar_date', endDate)
-    .order('calendar_date', { ascending: true });
-  cache.calendarRows = (data || []) as CalendarRow[];
+  const [{ data }, { data: hvRule }] = await Promise.all([
+    serviceClient
+      .from('school_calendar_days')
+      .select('calendar_date,title,day_type,metadata')
+      .eq('workspace_id', workspaceId)
+      .gte('calendar_date', dateStr)
+      .lte('calendar_date', endDate)
+      .order('calendar_date', { ascending: true }),
+    serviceClient
+      .from('automation_rules')
+      .select('config')
+      .eq('workspace_id', workspaceId)
+      .eq('trigger_type', 'home_visit_incomplete')
+      .eq('is_active', true)
+      .maybeSingle(),
+  ]);
+  const rows = ((data || []) as CalendarRow[]).slice();
+  const hvDeadline = typeof (hvRule?.config as Record<string, unknown> | null)?.deadline === 'string'
+    ? String((hvRule?.config as Record<string, unknown>).deadline).trim()
+    : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(hvDeadline) && hvDeadline >= dateStr && hvDeadline <= endDate) {
+    rows.push({
+      calendar_date: hvDeadline,
+      day_type: 'home_visit_deadline',
+      title: 'ครบกำหนดส่งแบบเยี่ยมบ้าน',
+      metadata: null,
+    });
+  }
+  cache.calendarRows = rows;
 }
 
 async function ensureAttendanceLoaded(
@@ -615,11 +694,13 @@ async function dispatchWithLog(
   },
 ): Promise<'sent' | 'skipped' | 'failed'> {
   const { botToken, chatId, deliveryKey, deliveryKind, profileId, text, workspaceId } = params;
+  const summaryPreview = text.split('\n').slice(0, 2).join(' · ').slice(0, 160);
   const { error: markerError } = await serviceClient.from('teacher_notification_delivery_log').insert({
     workspace_id: workspaceId,
     profile_id: profileId,
     delivery_key: deliveryKey,
     delivery_kind: deliveryKind,
+    summary_preview: summaryPreview,
   });
 
   if (markerError?.code === '23505') return 'skipped';
@@ -823,7 +904,7 @@ Deno.serve(async (request) => {
 
     // 2. Dispatch scheduled Telegram notifications
     const shouldProcessTelegram =
-      job === 'tick' || job === 'morning_digest' || job === 'evening_digest' || job === 'all';
+      job === 'tick' || job === 'morning_digest' || job === 'evening_digest' || job === 'early_warning' || job === 'all';
 
     if (shouldProcessTelegram && Deno.env.get('TELEGRAM_CONNECTION_ENCRYPTION_KEY')) {
       let prefQuery = serviceClient
@@ -837,24 +918,39 @@ Deno.serve(async (request) => {
         .from('teacher_notification_delivery_log')
         .select('workspace_id,profile_id,delivery_key')
         .gte('created_at', `${addDaysIso(clock.dateStr, -1)}T00:00:00Z`);
+      let schedQuery = serviceClient
+        .from('teacher_schedule_settings')
+        .select('workspace_id,profile_id,settings');
 
       if (targetWorkspaceId) {
         prefQuery = prefQuery.eq('workspace_id', targetWorkspaceId);
         connQuery = connQuery.eq('workspace_id', targetWorkspaceId);
         logQuery = logQuery.eq('workspace_id', targetWorkspaceId);
+        schedQuery = schedQuery.eq('workspace_id', targetWorkspaceId);
       }
 
       const [
         { data: prefRows, error: prefError },
         { data: connRows, error: connError },
         { data: logRows },
+        schedRes,
       ] = await Promise.all([
         prefQuery,
         connQuery,
         logQuery,
+        schedQuery,
       ]);
       if (prefError) throw prefError;
       if (connError) throw connError;
+
+      const teacherScheduleMap = new Map<string, ScheduleSettingsJson>();
+      if (!schedRes.error && Array.isArray(schedRes.data)) {
+        for (const sRow of schedRes.data as Array<{ profile_id: string; settings: unknown; workspace_id: string }>) {
+          if (sRow.settings && typeof sRow.settings === 'object') {
+            teacherScheduleMap.set(`${sRow.workspace_id}:${sRow.profile_id}`, sRow.settings as ScheduleSettingsJson);
+          }
+        }
+      }
 
       const deliveredKeys = new Set<string>();
       for (const item of (logRows || []) as Array<{
@@ -905,7 +1001,11 @@ Deno.serve(async (request) => {
         const dueMorning =
           prefs.morningDigest.enabled
           && !hasDelivered(`morning_digest:${clock.dateStr}`)
-          && (job === 'morning_digest' || job === 'all' || (job === 'tick' && isTimeSlotDue(clock.minutesOfDay, prefs.morningDigest.time)));
+          && (job === 'morning_digest' || job === 'all' || (
+            job === 'tick'
+            && prefs.morningDigest.weekdays.includes(clock.isoWeekday)
+            && isTimeSlotDue(clock.minutesOfDay, prefs.morningDigest.time)
+          ));
         const dueEvening =
           prefs.eveningDigest.enabled
           && !hasDelivered(`evening_digest:${clock.dateStr}`)
@@ -919,6 +1019,16 @@ Deno.serve(async (request) => {
           prefs.classReminder.enabled
           && (job === 'tick' || job === 'all')
           && prefs.classReminder.activeDays.includes(clock.thaiDayName);
+        const dueEarlyWarningPush =
+          prefs.instantAlerts.earlyWarningPush.enabled
+          && !hasDelivered(`early_warning_push:${clock.dateStr}`)
+          && (job === 'early_warning' || job === 'tick' || job === 'all');
+        const dueNudgeAttendance =
+          prefs.smartNudge.uncheckedAttendance.enabled
+          && !hasDelivered(`nudge_attendance:${clock.dateStr}`)
+          && clock.isoWeekday <= 5
+          && (job === 'tick' || job === 'all')
+          && isTimeSlotDue(clock.minutesOfDay, prefs.smartNudge.uncheckedAttendance.time);
         const dueLeaderboard =
           prefs.weeklyLeaderboard.enabled
           && !hasDelivered(`weekly_leaderboard:${clock.dateStr}`)
@@ -936,11 +1046,21 @@ Deno.serve(async (request) => {
               )
             : [];
 
-        if (!dueMorning && !dueEvening && !dueCalendar && !dueClass && !dueLeaderboard && dueCustomRules.length === 0) {
+        if (
+          !dueMorning
+          && !dueEvening
+          && !dueCalendar
+          && !dueClass
+          && !dueEarlyWarningPush
+          && !dueNudgeAttendance
+          && !dueLeaderboard
+          && dueCustomRules.length === 0
+        ) {
           continue;
         }
 
         const ws = await getWorkspaceCache(serviceClient, workspaceCaches, row.workspace_id);
+        const teacherSchedule = teacherScheduleMap.get(connKey) || ws.scheduleSettings;
         const allowedRoomNames = new Set(
           (selectedRooms === null
             ? ws.classrooms
@@ -993,11 +1113,11 @@ Deno.serve(async (request) => {
           selectedRooms === null
             ? ws.openSignals
             : ws.openSignals.filter((s) => !s.student_id || filteredStudentIds.has(s.student_id));
-        const highSignals = filteredSignals.filter((s) => s.severity === 'high').length;
+        const highSignals = filteredSignals.filter((s) => s.severity === 'high' || s.severity === 'critical').length;
 
-        // A. Class Schedule Lead-Time Reminders
-        if (dueClass && ws.scheduleSettings) {
-          const sched = ws.scheduleSettings;
+        // A. Class Schedule Lead-Time Reminders (uses personal timetable; respects scheduleScope)
+        if (dueClass && teacherSchedule) {
+          const sched = teacherSchedule;
           const schedActiveDays = Array.isArray(sched.activeDays) ? sched.activeDays : [];
           if (schedActiveDays.includes(clock.thaiDayName)) {
             await ensureCalendarLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
@@ -1027,7 +1147,7 @@ Deno.serve(async (request) => {
               for (const period of periods) {
                 const cell = sched.cells?.[`${clock.thaiDayName}-${period.index}`];
                 if (!cell?.subject?.trim()) continue;
-                if (!matchesRoom(cell.classroom)) continue;
+                if (prefs.classReminder.scheduleScope === 'selected_rooms' && !matchesRoom(cell.classroom)) continue;
                 if (prefs.classReminder.onlyMyTeacherName && teacherNameLower) {
                   const cellTeacher = (cell.teacherName || '').trim().toLowerCase();
                   if (cellTeacher && !cellTeacher.includes(teacherNameLower) && !teacherNameLower.includes(cellTeacher)) {
@@ -1044,16 +1164,23 @@ Deno.serve(async (request) => {
 
                 const remainingMinutes = Math.max(1, parseTimeToMinutes(period.start) - clock.minutesOfDay);
                 const head = `${icon(design, '⏰', '[เตือน]')} อีก ${remainingMinutes} นาทีมีสอน · ${period.label} (${period.start}–${period.end})`;
-                const subjectText = cell.subjectCode ? `${cell.subject} (${cell.subjectCode})` : cell.subject;
-                const lines = [
-                  `${icon(design, '📘')} วิชา: ${subjectText}`,
-                  `${icon(design, '🏫')} ห้อง: ${cell.classroom || 'ไม่ระบุห้อง'}`,
-                ];
+                const subjectText =
+                  prefs.classReminder.detailLevel === 'standard' && cell.subjectCode
+                    ? `${cell.subject} (${cell.subjectCode})`
+                    : cell.subject;
+                const lines = prefs.classReminder.detailLevel === 'minimal'
+                  ? [
+                      `${icon(design, '📘')} ${subjectText} · ${icon(design, '🏫')} ห้อง ${cell.classroom || 'ไม่ระบุห้อง'}`,
+                    ]
+                  : [
+                      `${icon(design, '📘')} วิชา: ${subjectText}`,
+                      `${icon(design, '🏫')} ห้อง: ${cell.classroom || 'ไม่ระบุห้อง'}`,
+                    ];
                 const subDateOk = !cell.substituteDate || cell.substituteDate === clock.dateStr;
                 if (prefs.classReminder.includeSubstitute && cell.substituteTeacherName?.trim() && subDateOk) {
                   lines.push(`${icon(design, '🔁')} สอนแทน: ${cell.substituteTeacherName.trim()}`);
                 }
-                if (design.density === 'standard') {
+                if (prefs.classReminder.detailLevel === 'standard' || design.density === 'standard') {
                   lines.push(`${icon(design, '📅')} ${formatShortThaiDate(clock.dateStr)}`);
                 }
                 const text = applyHeaderFooter(head, lines, ws.workspaceName, design);
@@ -1063,17 +1190,23 @@ Deno.serve(async (request) => {
           }
         }
 
-        // B. School Calendar Today + Advance Alerts
+        // B. School Calendar & Important Events Advance Alerts
         if (dueCalendar) {
           await ensureCalendarLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
-          const grouped = groupConsecutiveCalendarItems(ws.calendarRows);
+          const allowedTypes = new Set(prefs.calendar.eventTypes);
+          const filteredCalRows = ws.calendarRows.filter((item) => (
+            allowedTypes.has(item.day_type)
+            || (!['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline'].includes(item.day_type) && allowedTypes.has('activity'))
+          ));
+          const grouped = groupConsecutiveCalendarItems(filteredCalRows);
           const todayGroups = prefs.calendar.includeToday
             ? grouped.filter((item) => clock.dateStr >= item.startDate && clock.dateStr <= item.endDate)
             : [];
+          const isFriday = clock.isoWeekday === 5;
           const advSet = new Set(prefs.calendar.advanceDays);
           const upcomingGroups = grouped
             .map((item) => ({ item, diff: diffDaysIso(item.startDate, clock.dateStr) }))
-            .filter(({ diff }) => diff > 0 && advSet.has(diff))
+            .filter(({ diff }) => diff > 0 && (advSet.has(diff) || (prefs.calendar.fridayPreviewForMonday && isFriday && diff === 3)))
             .sort((a, b) => a.diff - b.diff);
 
           if (todayGroups.length > 0 || upcomingGroups.length > 0) {
@@ -1085,12 +1218,12 @@ Deno.serve(async (request) => {
               lines.push(`• วันนี้: ${ev.title}${spanText} [${tag}]${noteText}`);
             }
             for (const { item: ev, diff } of upcomingGroups) {
-              const when = diff === 1 ? 'พรุ่งนี้' : `อีก ${diff} วัน`;
+              const when = diff === 1 ? 'พรุ่งนี้' : isFriday && diff === 3 && !advSet.has(3) ? 'วันจันทร์นี้' : `อีก ${diff} วัน`;
               const tag = getCalendarTypeLabel(ev.dayType);
               const noteText = prefs.calendar.includeNotes && ev.note ? ` — ${ev.note}` : '';
               lines.push(`• ${when} (${formatThaiDayRange(ev.startDate, ev.endDate)}): ${ev.title} [${tag}]${noteText}`);
             }
-            const head = `${icon(design, '📅', '[ปฏิทิน]')} แจ้งเตือนปฏิทินโรงเรียน (${formatShortThaiDate(clock.dateStr)})`;
+            const head = `${icon(design, '🗓️', '[งานสำคัญ]')} เตรียมพร้อมล่วงหน้า (${formatShortThaiDate(clock.dateStr)})`;
             const text = applyHeaderFooter(head, lines, ws.workspaceName, design);
             await sendItem('calendar_reminder', `calendar_reminder:${clock.dateStr}`, text);
           }
@@ -1098,83 +1231,94 @@ Deno.serve(async (request) => {
 
         // C. Morning Digest
         if (dueMorning) {
-          const lines: string[] = [];
-          if (prefs.morningDigest.includeCalendar) {
+          let skipMorningHoliday = false;
+          if (prefs.morningDigest.skipHolidays) {
             await ensureCalendarLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
-            const grouped = groupConsecutiveCalendarItems(ws.calendarRows);
-            const todayEvs = grouped.filter((g) => clock.dateStr >= g.startDate && clock.dateStr <= g.endDate);
-            const soonEvs = grouped.filter((g) => {
-              const d = diffDaysIso(g.startDate, clock.dateStr);
-              return d > 0 && d <= 3;
-            });
-            lines.push(`${icon(design, '📅')} ปฏิทินวันนี้: ${todayEvs.length ? todayEvs.map((e) => e.title).join(', ') : 'เรียนตามปกติ'}`);
-            if (soonEvs.length > 0) {
-              const next = soonEvs[0];
-              const d = diffDaysIso(next.startDate, clock.dateStr);
-              lines.push(`${icon(design, '🗓️')} ใกล้ถึง: ${next.title} (${d === 1 ? 'พรุ่งนี้' : `อีก ${d} วัน`})`);
-            }
-          }
-
-          if (prefs.morningDigest.includeSchedule) {
-            const sched = ws.scheduleSettings;
-            const lessonsToday: Array<{ classroom?: string; start: string; subject: string }> = [];
-            if (sched && Array.isArray(sched.activeDays) && sched.activeDays.includes(clock.thaiDayName)) {
-              for (const period of buildSchedulePeriods(sched)) {
-                const cell = sched.cells?.[`${clock.thaiDayName}-${period.index}`];
-                if (!cell?.subject?.trim() || !matchesRoom(cell.classroom)) continue;
-                lessonsToday.push({ start: period.start, subject: cell.subject.trim(), classroom: cell.classroom });
-              }
-            }
-            if (lessonsToday.length > 0) {
-              lines.push(`${icon(design, '📚')} คาบสอนวันนี้ (${lessonsToday.length} คาบ):`);
-              const maxLines = design.density === 'compact' ? 5 : 10;
-              lessonsToday.slice(0, maxLines).forEach((l) => {
-                lines.push(`  · ${l.start} ${l.subject} (${l.classroom || '-'})`);
-              });
-              if (lessonsToday.length > maxLines) {
-                lines.push(`  · และอีก ${lessonsToday.length - maxLines} คาบ`);
-              }
-            } else {
-              lines.push(`${icon(design, '📚')} คาบสอนวันนี้: ไม่มีคาบสอน`);
-            }
-          }
-
-          if (prefs.morningDigest.includeTasks) {
-            lines.push(
-              `${icon(design, '⚠️')} เด็กเสี่ยง 360°: ${filteredSignals.length} รายการ${highSignals > 0 ? ` (เร่งด่วน ${highSignals})` : ''}`,
+            skipMorningHoliday = ws.calendarRows.some(
+              (item) => item.calendar_date === clock.dateStr && (item.day_type === 'holiday' || item.day_type === 'closed'),
             );
           }
 
-          if (prefs.morningDigest.includeDuty) {
-            await ensureDutyLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
-            const allowedTaskById = new Map<string, string>();
-            for (const task of ws.dutyTasks) {
-              if (selectedRooms !== null && (!task.classroom_id || !selectedRooms.includes(task.classroom_id))) {
-                continue;
+          if (!skipMorningHoliday) {
+            const lines: string[] = [];
+            if (prefs.morningDigest.includeCalendar) {
+              await ensureCalendarLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
+              const grouped = groupConsecutiveCalendarItems(ws.calendarRows);
+              const todayEvs = grouped.filter((g) => clock.dateStr >= g.startDate && clock.dateStr <= g.endDate);
+              const soonEvs = grouped.filter((g) => {
+                const d = diffDaysIso(g.startDate, clock.dateStr);
+                return d > 0 && d <= 3;
+              });
+              lines.push(`${icon(design, '📅')} ปฏิทินวันนี้: ${todayEvs.length ? todayEvs.map((e) => e.title).join(', ') : 'เรียนตามปกติ'}`);
+              if (soonEvs.length > 0) {
+                const next = soonEvs[0];
+                const d = diffDaysIso(next.startDate, clock.dateStr);
+                lines.push(`${icon(design, '🗓️')} ใกล้ถึง: ${next.title} (${d === 1 ? 'พรุ่งนี้' : `อีก ${d} วัน`})`);
               }
-              allowedTaskById.set(task.id, task.name);
             }
-            const dutyCounts = new Map<string, number>();
-            for (const item of ws.dutyAssignments) {
-              const taskName = allowedTaskById.get(item.duty_task_id);
-              if (!taskName) continue;
-              dutyCounts.set(taskName, (dutyCounts.get(taskName) || 0) + 1);
-            }
-            const dutySummaryLines = Array.from(dutyCounts.entries())
-              .slice(0, 4)
-              .map(([name, count]) => `${name} (${count} คน)`);
-            if (dutySummaryLines.length > 0) {
-              lines.push(`${icon(design, '🧹')} เวรวันนี้: ${dutySummaryLines.join(' · ')}`);
-            }
-          }
 
-          if (lines.length === 0) {
-            lines.push(`นักเรียนในความดูแล: ${filteredStudents.length} คน`);
-          }
+            if (prefs.morningDigest.includeSchedule) {
+              const sched = teacherSchedule;
+              const lessonsToday: Array<{ classroom?: string; start: string; subject: string }> = [];
+              if (sched && Array.isArray(sched.activeDays) && sched.activeDays.includes(clock.thaiDayName)) {
+                for (const period of buildSchedulePeriods(sched)) {
+                  const cell = sched.cells?.[`${clock.thaiDayName}-${period.index}`];
+                  if (!cell?.subject?.trim()) continue;
+                  if (prefs.morningDigest.scheduleScope === 'selected_rooms' && !matchesRoom(cell.classroom)) continue;
+                  lessonsToday.push({ start: period.start, subject: cell.subject.trim(), classroom: cell.classroom });
+                }
+              }
+              if (lessonsToday.length > 0) {
+                lines.push(`${icon(design, '📚')} คาบสอนวันนี้ (${lessonsToday.length} คาบ):`);
+                const maxLines = design.density === 'compact' ? 6 : 12;
+                lessonsToday.slice(0, maxLines).forEach((l) => {
+                  lines.push(`  · ${l.start} ${l.subject} (${l.classroom || '-'})`);
+                });
+                if (lessonsToday.length > maxLines) {
+                  lines.push(`  · และอีก ${lessonsToday.length - maxLines} คาบ`);
+                }
+              } else {
+                lines.push(`${icon(design, '📚')} คาบสอนวันนี้: ไม่มีคาบสอน`);
+              }
+            }
 
-          const head = `${icon(design, '☀️', '[เช้า]')} สรุปเช้า · ${formatShortThaiDate(clock.dateStr)}`;
-          const text = applyHeaderFooter(head, lines, ws.workspaceName, design);
-          await sendItem('morning_digest', `morning_digest:${clock.dateStr}`, text);
+            if (prefs.morningDigest.includeTasks) {
+              lines.push(
+                `${icon(design, '⚠️')} เด็กเสี่ยง 360°: ${filteredSignals.length} รายการ${highSignals > 0 ? ` (เร่งด่วน ${highSignals})` : ''}`,
+              );
+            }
+
+            if (prefs.morningDigest.includeDuty) {
+              await ensureDutyLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
+              const allowedTaskById = new Map<string, string>();
+              for (const task of ws.dutyTasks) {
+                if (selectedRooms !== null && (!task.classroom_id || !selectedRooms.includes(task.classroom_id))) {
+                  continue;
+                }
+                allowedTaskById.set(task.id, task.name);
+              }
+              const dutyCounts = new Map<string, number>();
+              for (const item of ws.dutyAssignments) {
+                const taskName = allowedTaskById.get(item.duty_task_id);
+                if (!taskName) continue;
+                dutyCounts.set(taskName, (dutyCounts.get(taskName) || 0) + 1);
+              }
+              const dutySummaryLines = Array.from(dutyCounts.entries())
+                .slice(0, 4)
+                .map(([name, count]) => `${name} (${count} คน)`);
+              if (dutySummaryLines.length > 0) {
+                lines.push(`${icon(design, '🧹')} เวรวันนี้: ${dutySummaryLines.join(' · ')}`);
+              }
+            }
+
+            if (lines.length === 0) {
+              lines.push(`นักเรียนในความดูแล: ${filteredStudents.length} คน`);
+            }
+
+            const head = `${icon(design, '☀️', '[เช้า]')} สรุปเช้า · ${formatShortThaiDate(clock.dateStr)}`;
+            const text = applyHeaderFooter(head, lines, ws.workspaceName, design);
+            await sendItem('morning_digest', `morning_digest:${clock.dateStr}`, text);
+          }
         }
 
         // D. Evening Digest
@@ -1282,6 +1426,70 @@ Deno.serve(async (request) => {
           const body = expand(rule.message);
           const text = applyHeaderFooter(head, body ? [body] : [], ws.workspaceName, design);
           await sendItem('custom_reminder', `custom_reminder:${rule.id}:${clock.dateStr}`, text);
+        }
+
+        // G. Early Warning Statistical Push (new/urgent risk signals in Scope A)
+        if (dueEarlyWarningPush) {
+          const ewCfg = prefs.instantAlerts.earlyWarningPush;
+          const matchingSignals = filteredSignals.filter((sig) => {
+            if (ewCfg.onlyNewToday && sig.evaluation_date !== clock.dateStr) return false;
+            if (ewCfg.minSeverity === 'high' && sig.severity !== 'high' && sig.severity !== 'critical') return false;
+            return true;
+          });
+          if (matchingSignals.length > 0) {
+            const studentById = new Map(filteredStudents.map((s) => [s.id, s]));
+            const urgentCount = matchingSignals.filter((s) => s.severity === 'high' || s.severity === 'critical').length;
+            const head = `${icon(design, '🚨', '[เด็กเสี่ยง]')} พบสัญญาณนักเรียนที่ต้องติดตาม (${matchingSignals.length} รายการ)`;
+            const lines: string[] = [];
+            if (urgentCount > 0) {
+              lines.push(`${icon(design, '🔴')} ระดับเร่งด่วน: ${urgentCount} รายการ`);
+            }
+            if (ewCfg.includeStudentNames && !prefs.summaryOnly) {
+              matchingSignals.slice(0, 5).forEach((sig) => {
+                const st = sig.student_id ? studentById.get(sig.student_id) : undefined;
+                const name = st ? `${st.first_name || ''} ${st.last_name || ''}`.trim() : 'นักเรียน';
+                lines.push(`• ${name}: ${sig.reason}`);
+              });
+              if (matchingSignals.length > 5) {
+                lines.push(`• และอีก ${matchingSignals.length - 5} รายการ (ดูในระบบ)`);
+              }
+            } else {
+              lines.push(`${icon(design, '🔒')} ซ่อนรายชื่อตามโหมดความเป็นส่วนตัว · เปิดแท็บ “เด็กเสี่ยง” เพื่อตรวจสอบ`);
+            }
+            const text = applyHeaderFooter(head, lines, ws.workspaceName, design);
+            await sendItem('early_warning_push', `early_warning_push:${clock.dateStr}`, text);
+          }
+        }
+
+        // H. Smart Nudge: Unchecked Attendance Reminder
+        if (dueNudgeAttendance) {
+          let skipNudgeHoliday = false;
+          if (prefs.smartNudge.uncheckedAttendance.skipHolidays) {
+            await ensureCalendarLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
+            skipNudgeHoliday = ws.calendarRows.some(
+              (item) => item.calendar_date === clock.dateStr && (item.day_type === 'holiday' || item.day_type === 'closed'),
+            );
+          }
+          if (!skipNudgeHoliday) {
+            await ensureAttendanceLoaded(serviceClient, ws, row.workspace_id, clock.dateStr);
+            const scopeRooms =
+              selectedRooms === null
+                ? ws.classrooms
+                : ws.classrooms.filter((r) => selectedRooms.includes(r.id));
+            const checkedRoomIds = new Set(ws.sessionsToday.map((s) => String(s.classroom_id)));
+            const uncheckedRoomNames = scopeRooms
+              .filter((r) => !checkedRoomIds.has(r.id))
+              .map((r) => r.name);
+            if (uncheckedRoomNames.length > 0) {
+              const head = `${icon(design, '📌', '[เตือนกันลืม]')} ยังไม่ได้บันทึกเช็กชื่อวันนี้ (${formatShortThaiDate(clock.dateStr)})`;
+              const lines = [
+                `${icon(design, '🏫')} ห้องที่ยังไม่เช็กชื่อ: ${uncheckedRoomNames.join(', ')}`,
+                `${icon(design, '💡')} กดเข้าเมนู “เช็กชื่อ” เพื่อบันทึกให้เรียบร้อย`,
+              ];
+              const text = applyHeaderFooter(head, lines, ws.workspaceName, design);
+              await sendItem('nudge_attendance', `nudge_attendance:${clock.dateStr}`, text);
+            }
+          }
         }
       }
     }

@@ -173,24 +173,48 @@ export function SchedulePage({ session }: SchedulePageProps) {
 
     async function loadSharedSchedule() {
       if (!supabase || !session.workspace) return;
-      const { data, error } = await supabase
-        .from('workspace_schedule_settings')
-        .select('settings')
-        .eq('workspace_id', session.workspace.id)
-        .maybeSingle();
+      const [personalRes, sharedRes] = await Promise.all([
+        supabase
+          .from('teacher_schedule_settings')
+          .select('settings')
+          .eq('workspace_id', session.workspace.id)
+          .eq('profile_id', session.profile.id)
+          .maybeSingle(),
+        supabase
+          .from('workspace_schedule_settings')
+          .select('settings')
+          .eq('workspace_id', session.workspace.id)
+          .maybeSingle(),
+      ]);
 
-      if (!isMounted || error || !data?.settings || typeof data.settings !== 'object') return;
-      const shared = data.settings as typeof settings;
-      const merged = { ...loadScheduleSettings(session.workspace.classroomName || 'ป.5/1', session.workspace.id), ...shared };
+      const personalSettings =
+        !personalRes.error && personalRes.data?.settings && typeof personalRes.data.settings === 'object'
+          ? (personalRes.data.settings as typeof settings)
+          : null;
+      const sharedSettings =
+        !sharedRes.error && sharedRes.data?.settings && typeof sharedRes.data.settings === 'object'
+          ? (sharedRes.data.settings as typeof settings)
+          : null;
+      const activeCloudSettings = personalSettings || sharedSettings;
+
+      if (!isMounted || !activeCloudSettings) return;
+      const merged = {
+        ...loadScheduleSettings(session.workspace.classroomName || 'ป.5/1', session.workspace.id),
+        ...activeCloudSettings,
+      };
       setSettings(merged);
       setSelectedSubject(merged.subjects[0]?.name || merged.subjectOptions[0] || 'คณิตศาสตร์');
       setSelectedSubjectCode(merged.subjects[0]?.code || '');
-      setNotice('โหลดรายวิชาและตารางสอนกลางของ workspace แล้ว');
+      setNotice(
+        personalSettings
+          ? 'โหลดตารางสอนส่วนตัวของคุณแล้ว'
+          : 'โหลดรายวิชาและตารางสอนกลางของ workspace แล้ว',
+      );
     }
 
     void loadSharedSchedule();
     return () => { isMounted = false; };
-  }, [session.workspace]);
+  }, [session.profile.id, session.workspace]);
 
   useEffect(() => {
     let isMounted = true;
@@ -248,12 +272,29 @@ export function SchedulePage({ session }: SchedulePageProps) {
 
   function persistSharedSchedule(nextSettings: typeof settings) {
     if (!supabase || !session.workspace) return;
-    void supabase
-      .from('workspace_schedule_settings')
-      .upsert({ settings: nextSettings, updated_by: session.profile.id, workspace_id: session.workspace.id })
-      .then(({ error }) => {
-        if (error) setNotice('บันทึกไว้ในเครื่องแล้ว แต่ยัง sync ตารางกลางไม่ได้: ตรวจ migration 0028 และสิทธิ์ owner');
-      });
+    const workspaceId = session.workspace.id;
+    const canWriteShared = session.profile.role === 'teacher_owner' || session.profile.role === 'superadmin';
+    void Promise.all([
+      supabase
+        .from('teacher_schedule_settings')
+        .upsert(
+          {
+            profile_id: session.profile.id,
+            settings: nextSettings,
+            workspace_id: workspaceId,
+          },
+          { onConflict: 'workspace_id,profile_id' },
+        ),
+      canWriteShared
+        ? supabase
+            .from('workspace_schedule_settings')
+            .upsert({ settings: nextSettings, updated_by: session.profile.id, workspace_id: workspaceId })
+        : Promise.resolve({ error: null }),
+    ]).then(([personalRes, sharedRes]) => {
+      if (personalRes.error && sharedRes.error) {
+        setNotice('บันทึกไว้ในเครื่องแล้ว แต่ยัง sync ตารางสอนขึ้นคลาวด์ไม่ได้');
+      }
+    });
   }
 
   const activeView = searchParams.get('scheduleView') === 'settings' ? 'settings' : 'table';

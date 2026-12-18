@@ -44,6 +44,7 @@ import {
   groupConsecutiveCalendarItems,
   mergeNotificationPreferences,
   type CalendarNoticeItem,
+  type DeliveryLogEntry,
   type ScheduleLessonSummary,
   type TeacherNotificationPreferences,
 } from '../../lib/telegramAutomationPreferences';
@@ -379,6 +380,8 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [cloudScheduleSettings, setCloudScheduleSettings] = useState<ScheduleSettings | null>(null);
   const [upcomingCalendarItems, setUpcomingCalendarItems] = useState<CalendarNoticeItem[]>([]);
+  const [deliveryLogs, setDeliveryLogs] = useState<DeliveryLogEntry[]>([]);
+  const [isLoadingDeliveryLogs, setIsLoadingDeliveryLogs] = useState(false);
 
   // Live Task States
   const [attendanceCheckedToday, setAttendanceCheckedToday] = useState<boolean>(true);
@@ -434,6 +437,22 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     return () => { isMounted = false; };
   }, [demoMode, session, workspaceId]);
 
+  const refreshDeliveryLogs = useCallback(async () => {
+    if (demoMode || !supabase || !workspaceId) return;
+    setIsLoadingDeliveryLogs(true);
+    try {
+      const { data, error } = await supabase.rpc('get_my_notification_delivery_log', {
+        limit_rows: 20,
+        target_workspace_id: workspaceId,
+      });
+      if (!error && Array.isArray(data)) {
+        setDeliveryLogs(data as DeliveryLogEntry[]);
+      }
+    } finally {
+      setIsLoadingDeliveryLogs(false);
+    }
+  }, [demoMode, workspaceId]);
+
   useEffect(() => {
     let active = true;
     if (activeTab !== 'settings' || demoMode || !supabase || !workspaceId) return;
@@ -442,7 +461,15 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     endDt.setUTCDate(endDt.getUTCDate() + 14);
     const endDateStr = endDt.toISOString().slice(0, 10);
 
+    void refreshDeliveryLogs();
+
     void Promise.all([
+      supabase
+        .from('teacher_schedule_settings')
+        .select('settings')
+        .eq('workspace_id', workspaceId)
+        .eq('profile_id', session.profile.id)
+        .maybeSingle(),
       supabase.from('workspace_schedule_settings').select('settings').eq('workspace_id', workspaceId).maybeSingle(),
       supabase
         .from('school_calendar_days')
@@ -451,11 +478,19 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
         .gte('calendar_date', todayStr)
         .lte('calendar_date', endDateStr)
         .order('calendar_date', { ascending: true }),
-    ]).then(([scheduleRes, calendarRes]) => {
+    ]).then(([personalScheduleRes, workspaceScheduleRes, calendarRes]) => {
       if (!active) return;
-      if (!scheduleRes.error && scheduleRes.data?.settings && typeof scheduleRes.data.settings === 'object') {
+      const personalCloud =
+        !personalScheduleRes.error && personalScheduleRes.data?.settings && typeof personalScheduleRes.data.settings === 'object'
+          ? (personalScheduleRes.data.settings as Partial<ScheduleSettings>)
+          : null;
+      const workspaceCloud =
+        !workspaceScheduleRes.error && workspaceScheduleRes.data?.settings && typeof workspaceScheduleRes.data.settings === 'object'
+          ? (workspaceScheduleRes.data.settings as Partial<ScheduleSettings>)
+          : null;
+      const cloud = personalCloud || workspaceCloud;
+      if (cloud) {
         const localFallback = loadScheduleSettings(session.workspace?.classroomName, workspaceId);
-        const cloud = scheduleRes.data.settings as Partial<ScheduleSettings>;
         setCloudScheduleSettings({
           ...localFallback,
           ...cloud,
@@ -471,11 +506,19 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     return () => {
       active = false;
     };
-  }, [activeTab, demoMode, session.workspace?.classroomName, workspaceId]);
+  }, [activeTab, demoMode, refreshDeliveryLogs, session.profile.id, session.workspace?.classroomName, workspaceId]);
 
   const todayDateStr = useMemo(() => getBangkokDate(), []);
+  const activeScheduleSettings = useMemo(
+    () => cloudScheduleSettings || loadScheduleSettings(session.workspace?.classroomName, workspaceId),
+    [cloudScheduleSettings, session.workspace?.classroomName, workspaceId],
+  );
+  const totalWeeklyLessonsCount = useMemo(
+    () => Object.values(activeScheduleSettings.cells || {}).filter((cell) => Boolean(cell?.subject?.trim())).length,
+    [activeScheduleSettings],
+  );
   const todayLessonsForPreview = useMemo<ScheduleLessonSummary[]>(() => {
-    const schedule = cloudScheduleSettings || loadScheduleSettings(session.workspace?.classroomName, workspaceId);
+    const schedule = activeScheduleSettings;
     const weekdayByIndex: Record<number, DayName> = {
       0: 'อาทิตย์',
       1: 'จันทร์',
@@ -489,12 +532,13 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
     if (!schedule.activeDays.includes(weekday)) return [];
     const periods = buildSchedulePeriods(schedule);
     const teacherName = (session.profile.displayName || '').trim().toLowerCase();
+    const shouldFilterByRooms = preferences.classReminder.scheduleScope === 'selected_rooms' && preferences.reportClassroomIds !== null;
     return periods
       .map((period) => ({ period, cell: schedule.cells[makeScheduleCellKey(weekday, period.index)] }))
       .filter(({ cell }) => {
         if (!cell?.subject) return false;
         if (
-          preferences.reportClassroomIds !== null
+          shouldFilterByRooms
           && cell.classroom
           && !reportClassrooms.some((room) => room.name === cell.classroom || room.name.split('/')[0] === cell.classroom)
         ) {
@@ -524,15 +568,14 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
             : undefined,
       }));
   }, [
-    cloudScheduleSettings,
+    activeScheduleSettings,
     preferences.classReminder.includeSubstitute,
     preferences.classReminder.onlyMyTeacherName,
+    preferences.classReminder.scheduleScope,
     preferences.reportClassroomIds,
     reportClassrooms,
     session.profile.displayName,
-    session.workspace?.classroomName,
     todayDateStr,
-    workspaceId,
   ]);
 
   async function savePreferences(nextPreferences = preferences) {
@@ -2223,7 +2266,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-black text-slate-950">ขอบเขตห้องเรียนที่รับรายงาน</h3>
+                    <h3 className="font-black text-slate-950">ขอบเขตห้องดูแล (เช็กชื่อ · เงินออม · เด็กเสี่ยง · เวร)</h3>
                     <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-black text-sky-900">
                       {reportClassrooms.length > 0
                         ? `${reportClassrooms.length} ห้อง: ${reportClassrooms.map((room) => room.name).join(', ')}`
@@ -2231,7 +2274,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs font-semibold text-slate-500">
-                    ใช้กับตารางสอน ผลเช็กชื่อ เงินออม และสรุปประจำวัน (ปฏิทินโรงเรียนเป็นข้อมูลระดับโรงเรียน)
+                    ใช้กรองผลเช็กชื่อ เงินออม เด็กเสี่ยง และเวรห้องเรียน · ส่วนตารางสอนดึงจากตารางส่วนตัวของคุณครบทุกห้องที่สอน ({totalWeeklyLessonsCount} คาบ/สัปดาห์)
                   </p>
                 </div>
 
@@ -2329,9 +2372,12 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
             </article>
 
             <TelegramAutomationPanel
+              deliveryLogs={deliveryLogs}
               hasUnsavedChanges={hasUnsavedChanges}
               homeroomClassroomNames={preferenceClassroomScope.homeroomClassrooms.map((room) => room.name)}
+              isLoadingDeliveryLogs={isLoadingDeliveryLogs}
               isSaving={isSavingPreferences}
+              onRefreshDeliveryLogs={() => void refreshDeliveryLogs()}
               onSave={() => savePreferences()}
               onSendPreviewMessage={(title, body) => sendPersonalReport('daily_report_test', title, body)}
               onSendTodayActualReport={sendTodayActualReport}
@@ -2344,6 +2390,7 @@ export function NotificationsPage({ initialTab, session }: NotificationsPageProp
               telegramConnected={telegramStatus === 'connected'}
               todayDateStr={todayDateStr}
               todayLessons={todayLessonsForPreview}
+              totalWeeklyLessonsCount={totalWeeklyLessonsCount}
               upcomingCalendarItems={upcomingCalendarItems}
             />
           </section>

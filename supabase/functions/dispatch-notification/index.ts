@@ -190,6 +190,24 @@ async function decryptTelegramSecret(value: string) {
   return new TextDecoder().decode(clear);
 }
 
+function isPersonalReportAllowed(settings: Record<string, unknown> | null | undefined, type: string): boolean {
+  if (!settings || settings.telegramEnabled !== true) return false;
+  const attendance = settings.attendance as Record<string, unknown> | undefined;
+  const instantAlerts = settings.instantAlerts as Record<string, unknown> | undefined;
+  const savingsMode = typeof instantAlerts?.savingsMode === 'string' ? instantAlerts.savingsMode : '';
+  const savingsEnabled =
+    savingsMode === 'every_batch'
+    || savingsMode === 'anomaly_or_withdrawal'
+    || (savingsMode === '' && settings.afterSavings === true);
+
+  if (type === 'attendance_homeroom') return attendance?.homeroomEnabled === true;
+  if (type === 'attendance_subject') return attendance?.subjectEnabled === true;
+  if (type === 'savings_saved') return savingsEnabled;
+  if (type === 'savings_daily_summary' || type === 'daily_report_test' || type === 'daily_report_today') return true;
+  if (type === 'daily_brief_saved') return settings.afterDailyBrief === true;
+  return false;
+}
+
 async function sendLinkedTelegramMessage(
   serviceClient: ReturnType<typeof createClient>,
   workspaceId: string,
@@ -209,15 +227,8 @@ async function sendLinkedTelegramMessage(
   if (preferenceError || preferences?.telegramEnabled !== true) {
     return { channel: 'telegram', errorMessage: 'Telegram report is not enabled for this teacher', status: 'skipped' };
   }
-  if (personalReport) {
-    const attendance = preferences?.attendance as Record<string, unknown> | undefined;
-    const allowed = type === 'attendance_homeroom' ? attendance?.homeroomEnabled === true
-      : type === 'attendance_subject' ? attendance?.subjectEnabled === true
-      : type === 'savings_saved' ? false
-      : type === 'savings_daily_summary' || type === 'daily_report_test' || type === 'daily_report_today' ? true
-      : type === 'daily_brief_saved' ? preferences?.afterDailyBrief === true
-      : false;
-    if (!allowed) return { channel: 'telegram', errorMessage: 'This report is disabled in the teacher settings', status: 'skipped' };
+  if (personalReport && !isPersonalReportAllowed(preferences, type)) {
+    return { channel: 'telegram', errorMessage: 'This report is disabled in the teacher settings', status: 'skipped' };
   }
 
   const { data: connection, error } = await serviceClient
@@ -392,12 +403,9 @@ Deno.serve(async (request) => {
       if (preferencesError) throw preferencesError;
       const settings = preferences?.preferences as Record<string, unknown> | undefined;
       const attendance = settings?.attendance as Record<string, unknown> | undefined;
-      const enabled = settings?.telegramEnabled === true && (type === 'attendance_homeroom' ? attendance?.homeroomEnabled === true
-        : type === 'attendance_subject' ? attendance?.subjectEnabled === true
-        : type === 'savings_saved' ? false
-        : type === 'savings_daily_summary' || type === 'daily_report_test' || type === 'daily_report_today' ? true
-        : settings?.afterDailyBrief === true);
-      if (!enabled) return jsonResponse({ ok: true, dispatchResults: [{ channel: 'telegram', status: 'skipped', errorMessage: 'Report is disabled in teacher settings' }] });
+      if (!isPersonalReportAllowed(settings, type)) {
+        return jsonResponse({ ok: true, dispatchResults: [{ channel: 'telegram', status: 'skipped', errorMessage: 'Report is disabled in teacher settings' }] });
+      }
 
       const selectedRooms = Array.isArray(settings?.reportClassroomIds) ? settings.reportClassroomIds : null;
       const isAttendanceReport = type === 'attendance_homeroom' || type === 'attendance_subject';
@@ -421,11 +429,14 @@ Deno.serve(async (request) => {
         return jsonResponse({ ok: true, dispatchResults: [{ channel: 'telegram', status: 'skipped', errorMessage: 'กรุณาเลือกห้องเรียนที่ต้องการรับรายงานก่อน' }] });
       }
 
+      const firstBodyLine = (body.split('\n').find((line) => line.trim().length > 0) || '').trim();
+      const summaryPreview = `${title}${firstBodyLine ? ` — ${firstBodyLine}` : ''}`.slice(0, 160);
       const { error: markerError } = await serviceClient.from('teacher_notification_delivery_log').insert({
         workspace_id: workspaceId,
         profile_id: user.id,
         delivery_key: `${type}:${eventId}`,
         delivery_kind: type,
+        summary_preview: summaryPreview,
       });
       if (markerError?.code === '23505') return jsonResponse({ ok: true, duplicate: true, dispatchResults: [] });
       if (markerError) throw markerError;

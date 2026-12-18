@@ -1,6 +1,11 @@
+import type { AttendanceDetailLevel } from './parentReportFormat';
 import type { DayName } from './scheduleSettings';
 
 export type TelegramMessageDensity = 'compact' | 'standard';
+export type ScheduleAlertScope = 'my_timetable' | 'selected_rooms';
+export type ClassDetailLevel = 'minimal' | 'standard';
+export type CalendarEventFilter = 'holiday' | 'closed' | 'exam' | 'activity' | 'home_visit_deadline';
+export type SavingsAlertMode = 'off' | 'every_batch' | 'anomaly_or_withdrawal' | 'daily_evening_only';
 
 export interface CustomTelegramReminder {
   enabled: boolean;
@@ -19,6 +24,16 @@ export interface TelegramMessageDesign {
   showSchoolName: boolean;
 }
 
+export interface DeliveryLogEntry {
+  completed_at: string | null;
+  created_at: string;
+  delivery_key: string;
+  delivery_kind: string;
+  error_message: string | null;
+  status: 'processing' | 'sent' | 'failed' | 'skipped';
+  summary_preview: string | null;
+}
+
 export interface TeacherNotificationPreferences {
   afterDailyBrief: boolean;
   afterSavings: boolean;
@@ -31,16 +46,20 @@ export interface TeacherNotificationPreferences {
   calendar: {
     advanceDays: number[];
     enabled: boolean;
+    eventTypes: CalendarEventFilter[];
+    fridayPreviewForMonday: boolean;
     includeNotes: boolean;
     includeToday: boolean;
     reminderTime: string;
   };
   classReminder: {
     activeDays: DayName[];
+    detailLevel: ClassDetailLevel;
     enabled: boolean;
     includeSubstitute: boolean;
     leadMinutes: number;
     onlyMyTeacherName: boolean;
+    scheduleScope: ScheduleAlertScope;
     skipHolidays: boolean;
   };
   customReminders: CustomTelegramReminder[];
@@ -51,6 +70,17 @@ export interface TeacherNotificationPreferences {
     includeSavings: boolean;
     time: string;
   };
+  instantAlerts: {
+    attendanceDetailLevel: AttendanceDetailLevel;
+    earlyWarningPush: {
+      enabled: boolean;
+      includeStudentNames: boolean;
+      minSeverity: 'high' | 'medium';
+      onlyNewToday: boolean;
+    };
+    savingsAnomalyThreshold: number;
+    savingsMode: SavingsAlertMode;
+  };
   messageDesign: TelegramMessageDesign;
   morningDigest: {
     enabled: boolean;
@@ -58,9 +88,19 @@ export interface TeacherNotificationPreferences {
     includeDuty: boolean;
     includeSchedule: boolean;
     includeTasks: boolean;
+    scheduleScope: ScheduleAlertScope;
+    skipHolidays: boolean;
     time: string;
+    weekdays: number[];
   };
   reportClassroomIds: string[] | null;
+  smartNudge: {
+    uncheckedAttendance: {
+      enabled: boolean;
+      skipHolidays: boolean;
+      time: string;
+    };
+  };
   summaryOnly: boolean;
   telegramEnabled: boolean;
   weeklyLeaderboard: {
@@ -107,12 +147,23 @@ export const ALL_WEEKDAYS_THAI: Array<{ dayName: DayName; iso: number; shortLabe
   { dayName: 'อาทิตย์', iso: 7, shortLabel: 'อา.', label: 'อาทิตย์' },
 ];
 
+export const ALL_CALENDAR_EVENT_FILTERS: Array<{ key: CalendarEventFilter; label: string }> = [
+  { key: 'holiday', label: 'วันหยุด' },
+  { key: 'closed', label: 'ปิดเรียน' },
+  { key: 'exam', label: 'วันสอบ' },
+  { key: 'activity', label: 'กิจกรรมโรงเรียน' },
+  { key: 'home_visit_deadline', label: 'กำหนดส่งเยี่ยมบ้าน' },
+];
+
 export const defaultNotificationPreferences: TeacherNotificationPreferences = {
   telegramEnabled: false,
   reportClassroomIds: null,
   morningDigest: {
     enabled: false,
     time: '06:30',
+    weekdays: [1, 2, 3, 4, 5],
+    skipHolidays: true,
+    scheduleScope: 'my_timetable',
     includeSchedule: true,
     includeCalendar: true,
     includeTasks: true,
@@ -126,10 +177,12 @@ export const defaultNotificationPreferences: TeacherNotificationPreferences = {
   },
   calendar: {
     enabled: false,
-    reminderTime: '07:00',
-    includeToday: true,
-    advanceDays: [1, 3],
-    includeNotes: false,
+    reminderTime: '17:30',
+    includeToday: false,
+    advanceDays: [1],
+    includeNotes: true,
+    fridayPreviewForMonday: true,
+    eventTypes: ['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline'],
   },
   classReminder: {
     enabled: false,
@@ -138,6 +191,26 @@ export const defaultNotificationPreferences: TeacherNotificationPreferences = {
     includeSubstitute: true,
     activeDays: ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์'],
     onlyMyTeacherName: false,
+    scheduleScope: 'my_timetable',
+    detailLevel: 'minimal',
+  },
+  instantAlerts: {
+    attendanceDetailLevel: 'absent_late_names',
+    savingsMode: 'off',
+    savingsAnomalyThreshold: 500,
+    earlyWarningPush: {
+      enabled: false,
+      minSeverity: 'high',
+      onlyNewToday: true,
+      includeStudentNames: false,
+    },
+  },
+  smartNudge: {
+    uncheckedAttendance: {
+      enabled: false,
+      time: '09:30',
+      skipHolidays: true,
+    },
   },
   weeklyLeaderboard: {
     enabled: false,
@@ -194,6 +267,13 @@ function sanitizeDayNames(value: unknown, fallback: DayName[]): DayName[] {
   return clean.length > 0 ? Array.from(new Set(clean)) : fallback;
 }
 
+function sanitizeEventTypes(value: unknown, fallback: CalendarEventFilter[]): CalendarEventFilter[] {
+  const valid = new Set<CalendarEventFilter>(['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline']);
+  if (!Array.isArray(value)) return fallback;
+  const clean = value.filter((item): item is CalendarEventFilter => typeof item === 'string' && valid.has(item as CalendarEventFilter));
+  return clean.length > 0 ? Array.from(new Set(clean)) : fallback;
+}
+
 export function mergeNotificationPreferences(value: unknown): TeacherNotificationPreferences {
   if (!value || typeof value !== 'object') return defaultNotificationPreferences;
   const incoming = value as Partial<TeacherNotificationPreferences>;
@@ -204,6 +284,10 @@ export function mergeNotificationPreferences(value: unknown): TeacherNotificatio
   const rawClass = (incoming.classReminder || {}) as Partial<TeacherNotificationPreferences['classReminder']>;
   const rawLeaderboard = (incoming.weeklyLeaderboard || {}) as Partial<TeacherNotificationPreferences['weeklyLeaderboard']>;
   const rawDesign = (incoming.messageDesign || {}) as Partial<TeacherNotificationPreferences['messageDesign']>;
+  const rawInstant = (incoming.instantAlerts || {}) as Partial<TeacherNotificationPreferences['instantAlerts']>;
+  const rawEw = (rawInstant.earlyWarningPush || {}) as Partial<TeacherNotificationPreferences['instantAlerts']['earlyWarningPush']>;
+  const rawNudge = (incoming.smartNudge || {}) as Partial<TeacherNotificationPreferences['smartNudge']>;
+  const rawNudgeAtt = (rawNudge.uncheckedAttendance || {}) as Partial<TeacherNotificationPreferences['smartNudge']['uncheckedAttendance']>;
 
   const customReminders = Array.isArray(incoming.customReminders)
     ? incoming.customReminders
@@ -226,6 +310,24 @@ export function mergeNotificationPreferences(value: unknown): TeacherNotificatio
     : defaultNotificationPreferences.classReminder.leadMinutes;
 
   const leaderboardDow = Number(rawLeaderboard.dayOfWeek);
+  const thresholdRaw = Number(rawInstant.savingsAnomalyThreshold);
+  const savingsAnomalyThreshold = Number.isFinite(thresholdRaw) && thresholdRaw >= 1
+    ? Math.min(1_000_000, Math.round(thresholdRaw))
+    : defaultNotificationPreferences.instantAlerts.savingsAnomalyThreshold;
+
+  const validAttendanceLevels = new Set<AttendanceDetailLevel>(['summary_only', 'absent_late_names', 'full_roster']);
+  const attendanceDetailLevel: AttendanceDetailLevel = validAttendanceLevels.has(rawInstant.attendanceDetailLevel as AttendanceDetailLevel)
+    ? (rawInstant.attendanceDetailLevel as AttendanceDetailLevel)
+    : incoming.summaryOnly === false
+      ? 'full_roster'
+      : defaultNotificationPreferences.instantAlerts.attendanceDetailLevel;
+
+  const validSavingsModes = new Set<SavingsAlertMode>(['off', 'every_batch', 'anomaly_or_withdrawal', 'daily_evening_only']);
+  const savingsMode: SavingsAlertMode = validSavingsModes.has(rawInstant.savingsMode as SavingsAlertMode)
+    ? (rawInstant.savingsMode as SavingsAlertMode)
+    : incoming.afterSavings === true
+      ? 'every_batch'
+      : defaultNotificationPreferences.instantAlerts.savingsMode;
 
   return {
     ...defaultNotificationPreferences,
@@ -252,6 +354,9 @@ export function mergeNotificationPreferences(value: unknown): TeacherNotificatio
       ...rawMorning,
       enabled: rawMorning.enabled === true,
       time: sanitizeTime(rawMorning.time, defaultNotificationPreferences.morningDigest.time),
+      weekdays: sanitizeWeekdays(rawMorning.weekdays, defaultNotificationPreferences.morningDigest.weekdays),
+      skipHolidays: rawMorning.skipHolidays !== false,
+      scheduleScope: rawMorning.scheduleScope === 'selected_rooms' ? 'selected_rooms' : 'my_timetable',
       includeSchedule: rawMorning.includeSchedule !== false,
       includeCalendar: rawMorning.includeCalendar !== false,
       includeTasks: rawMorning.includeTasks === true,
@@ -262,13 +367,13 @@ export function mergeNotificationPreferences(value: unknown): TeacherNotificatio
       ...rawCalendar,
       enabled: rawCalendar.enabled === true,
       reminderTime: sanitizeTime(rawCalendar.reminderTime, defaultNotificationPreferences.calendar.reminderTime),
-      includeToday: rawCalendar.includeToday !== false,
+      includeToday: rawCalendar.includeToday === true,
       advanceDays: Array.isArray(rawCalendar.advanceDays)
         ? sanitizePositiveIntArray(rawCalendar.advanceDays, [])
-        : rawCalendar.enabled === true
-          ? [1]
-          : defaultNotificationPreferences.calendar.advanceDays,
-      includeNotes: rawCalendar.includeNotes === true,
+        : defaultNotificationPreferences.calendar.advanceDays,
+      includeNotes: rawCalendar.includeNotes !== false,
+      fridayPreviewForMonday: rawCalendar.fridayPreviewForMonday !== false,
+      eventTypes: sanitizeEventTypes(rawCalendar.eventTypes, defaultNotificationPreferences.calendar.eventTypes),
     },
     classReminder: {
       ...defaultNotificationPreferences.classReminder,
@@ -279,6 +384,26 @@ export function mergeNotificationPreferences(value: unknown): TeacherNotificatio
       includeSubstitute: rawClass.includeSubstitute !== false,
       onlyMyTeacherName: rawClass.onlyMyTeacherName === true,
       activeDays: sanitizeDayNames(rawClass.activeDays, defaultNotificationPreferences.classReminder.activeDays),
+      scheduleScope: rawClass.scheduleScope === 'selected_rooms' ? 'selected_rooms' : 'my_timetable',
+      detailLevel: rawClass.detailLevel === 'standard' ? 'standard' : 'minimal',
+    },
+    instantAlerts: {
+      attendanceDetailLevel,
+      savingsMode,
+      savingsAnomalyThreshold,
+      earlyWarningPush: {
+        enabled: rawEw.enabled === true,
+        minSeverity: rawEw.minSeverity === 'medium' ? 'medium' : 'high',
+        onlyNewToday: rawEw.onlyNewToday !== false,
+        includeStudentNames: rawEw.includeStudentNames === true,
+      },
+    },
+    smartNudge: {
+      uncheckedAttendance: {
+        enabled: rawNudgeAtt.enabled === true,
+        time: sanitizeTime(rawNudgeAtt.time, defaultNotificationPreferences.smartNudge.uncheckedAttendance.time),
+        skipHolidays: rawNudgeAtt.skipHolidays !== false,
+      },
     },
     weeklyLeaderboard: {
       ...defaultNotificationPreferences.weeklyLeaderboard,
@@ -342,6 +467,7 @@ export function getCalendarTypeLabel(dayType: string): string {
   if (dayType === 'activity') return 'กิจกรรม';
   if (dayType === 'makeup') return 'เรียนชดเชย';
   if (dayType === 'closed') return 'ปิดเรียน';
+  if (dayType === 'home_visit_deadline') return 'กำหนดส่งเยี่ยมบ้าน';
   return 'กำหนดการ';
 }
 
@@ -416,23 +542,30 @@ function icon(design: TelegramMessageDesign, emoji: string, fallback = '•'): s
 export function buildClassReminderMessage(
   input: {
     dateStr: string;
+    detailLevel?: ClassDetailLevel;
     leadMinutes: number;
     lesson: ScheduleLessonSummary;
     schoolName?: string;
   },
   design: TelegramMessageDesign,
 ): string {
-  const { dateStr, leadMinutes, lesson, schoolName } = input;
+  const { dateStr, detailLevel = 'minimal', leadMinutes, lesson, schoolName } = input;
   const head = `${icon(design, '⏰', '[เตือน]')} อีก ${leadMinutes} นาทีมีสอน · ${lesson.label} (${lesson.start}–${lesson.end})`;
-  const subjectText = lesson.subjectCode ? `${lesson.subject} (${lesson.subjectCode})` : lesson.subject;
-  const lines = [
-    `${icon(design, '📘')} วิชา: ${subjectText}`,
-    `${icon(design, '🏫')} ห้อง: ${lesson.classroom || 'ไม่ระบุห้อง'}`,
-  ];
+  const subjectText = detailLevel === 'standard' && lesson.subjectCode
+    ? `${lesson.subject} (${lesson.subjectCode})`
+    : lesson.subject;
+  const lines = detailLevel === 'minimal'
+    ? [
+        `${icon(design, '📘')} ${subjectText} · ${icon(design, '🏫')} ห้อง ${lesson.classroom || 'ไม่ระบุห้อง'}`,
+      ]
+    : [
+        `${icon(design, '📘')} วิชา: ${subjectText}`,
+        `${icon(design, '🏫')} ห้อง: ${lesson.classroom || 'ไม่ระบุห้อง'}`,
+      ];
   if (lesson.substituteTeacherName) {
     lines.push(`${icon(design, '🔁')} สอนแทน: ${lesson.substituteTeacherName}`);
   }
-  if (design.density === 'standard') {
+  if (detailLevel === 'standard' || design.density === 'standard') {
     lines.push(`${icon(design, '📅')} ${formatShortThaiDate(dateStr)}`);
   }
   return applyHeaderFooter(head, lines, schoolName, design);
@@ -442,6 +575,8 @@ export function buildCalendarReminderMessage(
   input: {
     advanceDays: number[];
     dateStr: string;
+    eventTypes?: CalendarEventFilter[];
+    fridayPreviewForMonday?: boolean;
     includeNotes: boolean;
     includeToday: boolean;
     items: CalendarNoticeItem[];
@@ -449,15 +584,21 @@ export function buildCalendarReminderMessage(
   },
   design: TelegramMessageDesign,
 ): string | null {
-  const grouped = groupConsecutiveCalendarItems(input.items);
+  const allowedTypes = input.eventTypes ? new Set<string>(input.eventTypes) : null;
+  const filteredItems = allowedTypes
+    ? input.items.filter((item) => allowedTypes.has(item.day_type) || (!['holiday', 'closed', 'exam', 'activity', 'home_visit_deadline'].includes(item.day_type) && allowedTypes.has('activity')))
+    : input.items;
+  const grouped = groupConsecutiveCalendarItems(filteredItems);
   const todayGroups = input.includeToday
     ? grouped.filter((item) => input.dateStr >= item.startDate && input.dateStr <= item.endDate)
     : [];
 
+  const dt = new Date(`${input.dateStr}T12:00:00Z`);
+  const isFriday = dt.getUTCDay() === 5;
   const advanceSet = new Set(input.advanceDays);
   const upcomingGroups = grouped
     .map((item) => ({ item, diff: diffDaysIso(item.startDate, input.dateStr) }))
-    .filter(({ diff }) => diff > 0 && advanceSet.has(diff))
+    .filter(({ diff }) => diff > 0 && (advanceSet.has(diff) || (input.fridayPreviewForMonday && isFriday && diff === 3)))
     .sort((a, b) => a.diff - b.diff);
 
   if (todayGroups.length === 0 && upcomingGroups.length === 0) {
@@ -472,14 +613,14 @@ export function buildCalendarReminderMessage(
     lines.push(`• วันนี้: ${ev.title}${spanText} [${tag}]${noteSuffix}`);
   }
   for (const { item: ev, diff } of upcomingGroups) {
-    const when = diff === 1 ? 'พรุ่งนี้' : `อีก ${diff} วัน`;
+    const when = diff === 1 ? 'พรุ่งนี้' : isFriday && diff === 3 && !advanceSet.has(3) ? 'วันจันทร์นี้' : `อีก ${diff} วัน`;
     const dateRange = formatThaiDayRange(ev.startDate, ev.endDate);
     const tag = getCalendarTypeLabel(ev.dayType);
     const noteSuffix = input.includeNotes && ev.note ? ` — ${ev.note}` : '';
     lines.push(`• ${when} (${dateRange}): ${ev.title} [${tag}]${noteSuffix}`);
   }
 
-  const head = `${icon(design, '📅', '[ปฏิทิน]')} แจ้งเตือนปฏิทินโรงเรียน (${formatShortThaiDate(input.dateStr)})`;
+  const head = `${icon(design, '🗓️', '[งานสำคัญ]')} เตรียมพร้อมล่วงหน้า (${formatShortThaiDate(input.dateStr)})`;
   return applyHeaderFooter(head, lines, input.schoolName, design);
 }
 
@@ -519,7 +660,7 @@ export function buildMorningDigestMessage(
   if (input.includeSchedule) {
     if (input.lessons.length > 0) {
       lines.push(`${icon(design, '📚')} คาบสอนวันนี้ (${input.lessons.length} คาบ):`);
-      const maxLessons = design.density === 'compact' ? 5 : 10;
+      const maxLessons = design.density === 'compact' ? 6 : 12;
       input.lessons.slice(0, maxLessons).forEach((lesson) => {
         lines.push(`  · ${lesson.start} ${lesson.subject} (${lesson.classroom || '-'})`);
       });
@@ -586,6 +727,78 @@ export function buildEveningDigestMessage(
   }
 
   const head = `${icon(design, '🌆', '[เย็น]')} สรุปท้ายวัน · ${formatShortThaiDate(input.dateStr)}`;
+  return applyHeaderFooter(head, lines, input.schoolName, design);
+}
+
+export function buildEarlyWarningPushMessage(
+  input: {
+    dateStr: string;
+    includeStudentNames: boolean;
+    items: Array<{ reason: string; severity: string; studentName: string }>;
+    schoolName?: string;
+    summaryOnly: boolean;
+  },
+  design: TelegramMessageDesign,
+): string {
+  const highCount = input.items.filter((i) => i.severity === 'high' || i.severity === 'critical').length;
+  const head = `${icon(design, '🚨', '[เด็กเสี่ยง]')} พบสัญญาณนักเรียนที่ต้องติดตาม (${input.items.length} รายการ)`;
+  const lines: string[] = [];
+  if (highCount > 0) {
+    lines.push(`${icon(design, '🔴')} ระดับเร่งด่วน: ${highCount} รายการ`);
+  }
+  if (input.includeStudentNames && !input.summaryOnly) {
+    input.items.slice(0, 5).forEach((item) => {
+      lines.push(`• ${item.studentName}: ${item.reason}`);
+    });
+    if (input.items.length > 5) {
+      lines.push(`• และอีก ${input.items.length - 5} รายการ (ดูรายละเอียดในระบบ)`);
+    }
+  } else {
+    lines.push(`${icon(design, '🔒')} ซ่อนรายชื่อตามโหมดความเป็นส่วนตัว · เปิดแท็บ “เด็กเสี่ยง” เพื่อตรวจสอบ`);
+  }
+  lines.push(`${icon(design, '📅')} ${formatShortThaiDate(input.dateStr)}`);
+  return applyHeaderFooter(head, lines, input.schoolName, design);
+}
+
+export function buildSmartNudgeMessage(
+  input: {
+    classroomNames: string[];
+    dateStr: string;
+    schoolName?: string;
+  },
+  design: TelegramMessageDesign,
+): string {
+  const head = `${icon(design, '📌', '[เตือนกันลืม]')} ยังไม่ได้บันทึกเช็กชื่อวันนี้ (${formatShortThaiDate(input.dateStr)})`;
+  const lines = [
+    `${icon(design, '🏫')} ห้องที่ยังไม่เช็กชื่อ: ${input.classroomNames.join(', ') || 'ห้องในความดูแล'}`,
+    `${icon(design, '💡')} กดเข้าเมนู “เช็กชื่อ” เพื่อบันทึกให้เรียบร้อย`,
+  ];
+  return applyHeaderFooter(head, lines, input.schoolName, design);
+}
+
+export function buildSavingsAlertPreviewMessage(
+  input: {
+    classroomName: string;
+    dateStr: string;
+    depositCount: number;
+    depositTotal: number;
+    mode: SavingsAlertMode;
+    schoolName?: string;
+    threshold: number;
+    withdrawalTotal?: number;
+  },
+  design: TelegramMessageDesign,
+): string {
+  const money = (v: number) => new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(v);
+  const head = input.mode === 'anomaly_or_withdrawal'
+    ? `${icon(design, '💸', '[เงินออม]')} แจ้งเตือนรายการออม/ถอนผิดปกติ (${input.classroomName})`
+    : `${icon(design, '💰', '[เงินออม]')} บันทึกเงินออมแล้ว (${input.classroomName})`;
+  const lines = [
+    `• ฝากเงิน ${input.depositCount} คน รวม ${money(input.depositTotal)} บาท`,
+    ...(input.withdrawalTotal && input.withdrawalTotal > 0 ? [`• ถอนเงินรวม ${money(input.withdrawalTotal)} บาท`] : []),
+    ...(input.mode === 'anomaly_or_withdrawal' ? [`• เตือนอัตโนมัติเมื่อถอนหรือมียอด ≥ ${money(input.threshold)} บาท`] : []),
+    `${icon(design, '📅')} ${formatShortThaiDate(input.dateStr)}`,
+  ];
   return applyHeaderFooter(head, lines, input.schoolName, design);
 }
 
